@@ -1,18 +1,20 @@
-"""把 DXF 的每個配置（圖紙）轉成 PNG 與 PDF。用法：python preview.py 圖.dxf [輸出資料夾] [--dpi 150] [--pdf]
+"""把 DXF 的每個配置（圖紙）轉成 PNG 與 PDF。用法：python preview.py 圖.dxf [輸出資料夾] [--dpi 150] [--pdf] [--pdf-each]
+--pdf 整套合成一個檔，--pdf-each 一張一個檔，紙張都是實際大小。
 線寬、虛線和文字遮罩照出圖的樣子畫。本機沒有微軟正黑體，預覽時換成 Arial Unicode，不會改到 DXF。"""
 import argparse, io, re
 from pathlib import Path
 import matplotlib
 from PIL import Image
-matplotlib.use("Agg")
+matplotlib.use("Agg"); matplotlib.rcParams["pdf.compression"] = 9
 import matplotlib.pyplot as plt
+from matplotlib.backends.backend_pdf import PdfPages
 from ezdxf.addons.drawing import RenderContext, config
 from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
 from ezdxf_fix import Masked, Pipe
 from handoff_check import read
 
-def render(path, out, dpi=150, pdf=False, only=None):
-    doc = read(path); out = Path(out); out.mkdir(parents=True, exist_ok=True); made = []
+def render(path, out, dpi=150, pdf=False, only=None, each=False):
+    doc = read(path); out = Path(out); out.mkdir(parents=True, exist_ok=True); made = []; book = PdfPages(out/f"{Path(path).stem}.pdf") if pdf else None
     for st in doc.styles: st.dxf.font = "Arial Unicode.ttf"; st.dxf.discard("bigfont")
     for m in doc.query("MTEXT"):
         if "\\f" in m.text or "\\F" in m.text:
@@ -29,10 +31,12 @@ def render(path, out, dpi=150, pdf=False, only=None):
         safe = f"{i:02d}_" + "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
         raw = io.BytesIO(); fig.savefig(raw, format="png", dpi=dpi, facecolor="white")
         Image.open(raw).convert("RGB").quantize(64, dither=Image.Dither.NONE).save(out/f"{safe}.png", optimize=True); made.append(str(out/f"{safe}.png"))  # 64 色就夠，檔案只剩三分之一
-        if pdf: fig.savefig(out/f"{safe}.pdf", facecolor="white")
+        if book: book.savefig(fig, facecolor="white")
+        if each: fig.savefig(out/f"{safe}.pdf", facecolor="white"); made.append(str(out/f"{safe}.pdf"))
         plt.close(fig)
+    if book: book.close(); made.append(str(out/f"{Path(path).stem}.pdf"))
     return made
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(); a.add_argument("dxf"); a.add_argument("out", nargs="?", default="preview"); a.add_argument("--dpi", type=int, default=150); a.add_argument("--pdf", action="store_true"); a.add_argument("--only")
-    a = a.parse_args(); print("\n".join(render(a.dxf, a.out, a.dpi, a.pdf, a.only)))
+    a = argparse.ArgumentParser(); a.add_argument("dxf"); a.add_argument("out", nargs="?", default="preview"); a.add_argument("--dpi", type=int, default=150); a.add_argument("--pdf", action="store_true"); a.add_argument("--pdf-each", action="store_true"); a.add_argument("--only")
+    a = a.parse_args(); print("\n".join(render(a.dxf, a.out, a.dpi, a.pdf, a.only, a.pdf_each)))

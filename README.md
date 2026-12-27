@@ -52,6 +52,7 @@
 | `output.dxf` | 主要成果，AutoCAD 2018 格式。模型空間 1:1，每張圖一個配置，有圖框圖簽 |
 | `notes.md` | 它做的假設、文件的疑問、計算、你該先檢查的地方。**先看這份再看圖** |
 | `preview/*.png` | 不開 CAD 也能看，線寬、虛線和文字遮罩照出圖的樣子畫 |
+| 整套 PDF | 要傳手機或列印時再轉：`python tools/preview.py 圖.dxf 資料夾 --pdf`。A3 實際大小，四張約 2.6 MB。字型是替代的，正式出圖還是用 AutoCAD |
 | `review.html` | 傳給別人審的網頁，另外產生，看下面「給別人審圖」 |
 | `draw.py` | 產生這張圖的程式。人改過 DXF 之後就不要再跑，會蓋掉 |
 
@@ -120,7 +121,9 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 | 審圖頁 | [`tools/review_page.py`](tools/review_page.py) | 單一網頁檔，不連外，不會自己把資料送出去。虛線和填充只存樣式再壓縮，14.7 萬個物件的底圖是 2.4 MB |
 | 轉 DWG | [`tools/dwg.py`](tools/dwg.py)：ACadSharp 3.8（要裝 .NET） | 轉完用 LibreDWG 讀回來比。LibreDWG 自己寫的 DWG 會掉多重引線，所以只拿它來核對。沒裝 .NET 也不影響畫圖和改圖 |
 
-**為什麼不直接操作 AutoCAD**：官方的 AI 介面還不能畫新的線（[2026-12 查證](docs/research/03_建築土木GIS軟體現況.md)），走檔案最穩，也不綁 Windows。
+**跟不跟得上**：2026-12-28 查過，現在用的都是主流或還在活躍維護，只有轉 DWG 用的 .NET 8 要換成 10。逐項和下次什麼時候查，看[技術選型](docs/技術選型.md)。
+
+**為什麼不讓 AI 直接操作 CAD**：AutoCAD 官方的 AI 介面還不能畫新的線；ARES Commander 可以，但要買軟體，也還沒有獨立測試。走檔案不綁軟體，畫完能自動檢查。什麼情況要改，也寫在那份。
 
 ## 4. 已知問題
 
@@ -140,6 +143,7 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 
 | 日期 | 變了什麼 |
 |---|---|
+| 2026-12-28 | 查過用到的技術，寫成[技術選型](docs/技術選型.md)，三個月沒查會提醒。可以輸出整套 PDF |
 | 2026-12-28 | DWG 可以直接收、直接交了，不用再靠 AutoCAD 另存；轉完會自動比對 |
 | 2026-12-28 | 滯洪池配置圖改用水保署規定的圖層和色號，並加進檢查。工具的測試放進 `tests/`，一個指令查完 |
 | 2026-12-28 | 照新規則重畫滯洪池和排水溝：漏寫的問題少很多，但字變亂。加了「被線穿過的字」檢查，把兩套圖改到 0，審圖頁換成新版。`AGENTS.md` 正式加入交件前自查 |
@@ -149,4 +153,4 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 | 2026-12-27 | 訂出五個能力等級和考法，還沒有技師看過，一級都還沒考；下一步改成照等級去考。查出比對工具抓不到圖塊裡面的改動 |
 | 2026-12-27 | 第一版。三題從零畫圖、三題口說微調；查出 LibreDWG 轉 DWG 會掉多重引線 |
 
-其他檔案：[能力等級](docs/能力等級.md)、[循環](docs/循環.md)、[審圖標準](checks/審圖標準.md)、[錯誤清單](docs/錯誤清單.md)、[判分規則](checks/rules.md)、[背景研究](docs/research/README.md)。測試紀錄：[第一輪](docs/測試紀錄/20261227_第一輪.md)、[審圖頁](docs/測試紀錄/20261227_審圖頁.md)、[循環第一圈](docs/測試紀錄/20261227_循環第一圈.md)。
+其他檔案：[能力等級](docs/能力等級.md)、[循環](docs/循環.md)、[審圖標準](checks/審圖標準.md)、[錯誤清單](docs/錯誤清單.md)、[技術選型](docs/技術選型.md)、[判分規則](checks/rules.md)、[背景研究](docs/research/README.md)。測試紀錄：[第一輪](docs/測試紀錄/20261227_第一輪.md)、[審圖頁](docs/測試紀錄/20261227_審圖頁.md)、[循環第一圈](docs/測試紀錄/20261227_循環第一圈.md)。

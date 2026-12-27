@@ -1,7 +1,7 @@
 """轉圖程式的測試：已知的虛線、線寬和文字遮罩，從 PNG 量回來。1:100 的視窗，模型單位公尺，A3。"""
-import sys, tempfile, ezdxf, numpy as np; from pathlib import Path; from PIL import Image; from ezdxf.math import Vec2; from ezdxf.render import mleader
+import re, sys, tempfile, ezdxf, numpy as np; from pathlib import Path; from PIL import Image; from ezdxf.math import Vec2; from ezdxf.render import mleader
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools")); import preview as pv
-T = Path(tempfile.mkdtemp()); DPI = 600; mm = DPI/25.4
+R = Path(__file__).resolve().parents[1]; T = Path(tempfile.mkdtemp()); DPI = 600; mm = DPI/25.4
 def make(ps, lt):
     d = ezdxf.new("R2018", setup=True); d.header["$PSLTSCALE"] = ps; d.header["$LTSCALE"] = lt; d.header["$INSUNITS"] = 6
     d.linetypes.add("D2", pattern=[3.0, 2.0, -1.0]); m = d.modelspace(); p = d.layouts.get("Layout1"); p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
@@ -28,4 +28,6 @@ line(12); q = m.add_multileader_mtext("Standard"); q.set_content(W, char_height=
 s = d.dimstyles.duplicate_entry("Standard", "S"); s.dxf.dimtxt, s.dxf.dimasz, s.dxf.dimexe, s.dxf.dimtad, s.dxf.dimtfill, s.dxf.dimscale = 1, .5, .3, 1, 1, 1; m.add_line((20, 2), (20, 8), dxfattribs={"lineweight": 50}); m.add_linear_dim(base=(10, 4), p1=(10, 7), p2=(30, 7), dimstyle="S").render()
 d.saveas(T/"m.dxf"); im = Image.open(pv.render(T/"m.dxf", T/"m")[0]).convert("L"); z = im.width/420; dark = lambda x, y: min(im.getpixel((round((x*10 + 10)*z) + i, round((297 - (y*10 + 8.5))*z) + j)) for i in (-1, 0, 1) for j in (-1, 0, 1)) < 100
 for name, got in (("有遮罩，線先畫：蓋掉", not dark(13.33, 24) and dark(7, 24)), ("沒有遮罩：線還在", dark(13.33, 20)), ("有遮罩，線後畫：蓋不住", dark(13.33, 16)), ("引線的字有遮罩：蓋掉", not dark(13.33, 12) and dark(22, 12)), ("尺寸數字有遮罩：蓋掉", not dark(20, 4.8) and dark(20, 7.5))): n += 1; ok += got; print("OK " if got else "錯 ", name)
+# 整套 PDF：一個檔，頁數跟圖紙一樣，每頁都是 A3 實際大小
+b = Path(pv.render(R/"cases/02_channel/opus56_r2/output.dxf", T/"p", dpi=30, pdf=True)[-1]).read_bytes(); box = [tuple(map(float, x)) for x in re.findall(rb"/MediaBox \[ 0 0 ([\d.]+) ([\d.]+) \]", b)]; got = len(box) == 3 and all(abs(w/72*25.4 - 420) < .1 and abs(h/72*25.4 - 297) < .1 for w, h in box); n += 1; ok += got; print("OK " if got else "錯 ", "PDF 三頁都是 A3", box[:1])
 print(f"{ok}/{n}")
