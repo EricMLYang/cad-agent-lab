@@ -271,7 +271,7 @@ def across(sh, no, a, b, ends, x0, y0, paper):
         if dz > .15: v.warn(7, (X(out + (-1.4 if left else 1.4)), Y(old(out)) - 5*k))
         D.pl([(X(bw), Y(gz)), (X(bw), Y(25.6))], "C-STRC-VIEW")
     D.ln((X(w0), Y(25.6)), (X(w1), Y(25.6)), "C-STRC-HIDN"); D.ln((X(w0), Y(FL1)), (X(w1), Y(FL1)), "C-STRC-VIEW"); v.label(f"新建集合住宅\\P1FL EL.{FL1:.2f}", (X((w0 + w1)/2), Y(24.95)), 2.3)
-    m = (w0 + w1)/2; v.note("現況地面", (X(m), Y(old(m))), (X(m + 2), Y(old(m) - .5))); q = (s0 + w0)/2 + 1; z = next(g0(L, LineString(list(R.values())).project(g.intersection(LineString(list(R.values()))))) for R, L in ((RB, LNB),)); v.note("設計地面", (X(q), Y(z)), (X(q + 1), Y(z + .5)))
+    m = (w0 + w1)/2; v.note("現況地面", (X(m), Y(old(m))), (X(m + 2), Y(old(m) - .5))); q = s0 + 2.2; z = next(g0(L, LineString(list(R.values())).project(g.intersection(LineString(list(R.values()))))) for R, L in ((RB, LNB),)); v.note("設計地面", (X(q), Y(z)), (X(q + .6), Y(z + .5)))
     for i, s in enumerate(at_(BB.lines("B1-WALL"))[::3]): D.ln((X(s), Y(22.1)), (X(s), Y(23.55)), "C-STRC-HIDN"); v.note("地下室外牆" + ("" if i else f"（B1FL EL.{B1F:.2f}）"), (X(s), Y(23.2)), (X(s + (2 if not i else -2)), Y(22.95)))
     for s in at_(BS.lines("93110_永久性房屋")): D.ln((X(s), Y(old(s))), (X(s), Y(25.9)), "C-EXST"); v.text("鄰房", (X(s) + (-1.2*k if s < n/2 else 1.2*k), Y(25.4)), 2.3, "MR" if s < n/2 else "ML")
     for s in at_(BS.lines("93211_圍牆")): D.ln((X(s), Y(old(s))), (X(s), Y(old(s) + 1.8)), "C-EXST"); v.note("既有磚圍牆 H=1.8 m", (X(s), Y(old(s) + 1.0)), (X(s - 5), Y(25.95)))
@@ -285,7 +285,7 @@ def d04():
     across(sh, 1, at(30, -9), at(30, 45.6), ("南", "北"), x0, 300., 226); across(sh, 2, at(-3.2, 25), at(65.2, 25), ("西", "東"), x0, 270., 157); r, o = W/2, W/2 + T; HA = NODE["A1"][0] - NODE["A1"][1]
     # U 型溝
     X0, Y0 = x0, 240.; v = D.view(sh, (11, 92, 84, 57), (X0 + .06, Y0 - .33), 20); k = v.k; conc([(X0 + x, Y0 + y) for x, y in ((-o, 0), (-o, -HA - T), (o, -HA - T), (o, 0), (r, 0), (r, -HA), (-r, -HA), (-r, 0))]); [D.ln((X0 + g*o, Y0), (X0 + g*(o + .4), Y0), "C-STRC-VIEW") for g in (1, -1)]
-    y = SA[0][4]; v.water((X0 - r, Y0 - HA + y), (X0 + r, Y0 - HA + y), "", (X0, Y0 - HA + y)); v.note(f"設計水深 {y:.2f} m", (X0 + .1, Y0 - HA + y), (X0 + o + .04, Y0 - HA + y + .02)); v.chain([X0 + x for x in (-o, -r, r, o)], Y0 - HA - T, Y0 - HA - T - .12); v.dim((X0 - o, Y0), (X0 - o, Y0 - HA), (X0 - o - .16, Y0), 90, text="H"); v.dim((X0 - o, Y0 - HA), (X0 - o, Y0 - HA - T), (X0 - o - .16, Y0), 90)
+    y = SA[0][4]; v.water((X0 - r, Y0 - HA + y), (X0 + r, Y0 - HA + y), "", (X0, Y0 - HA + y)); v.note(f"設計水深 {y:.2f} m", (X0 + .1, Y0 - HA + y), (X0 + o + .04, Y0 - HA + y + .02)); v.chain([X0 + x for x in (-o, -r, r, o)], Y0 - HA - T, Y0 - HA - T - .12); v.dim((X0 - o, Y0), (X0 - o, Y0 - HA), (X0 - o - .16, Y0), 90, text="H"); v.dim((X0 - o, Y0 - HA), (X0 - o, Y0 - HA - T), (X0 - o - .16, Y0), 90, (X0 - o - .199, Y0 - HA - T - .095))
     dep = [z - b for L in (LNA, LNB) for _, _, z, b in L]; v.note(f"H={min(dep):.2f}～{max(dep):.2f} m\n各節點看 D-02", (X0 + r + .06, Y0 - .1), (X0 + o + .04, Y0 - .1)); D.title(sh, "U 型溝標準斷面", "1:20", 14, 89)
     # 坡道口格柵蓋
     X0 = x0 + 10; q = LNB[1][1] + 9.25 - 1.2; zt, zb = (float(np.interp(q, [i[1] for i in LNB], [i[j] for i in LNB])) for j in (2, 3)); h = zt - zb; v = D.view(sh, (96, 92, 84, 57), (X0 + .06, Y0 - .33), 20); GT = GS = .05
@@ -299,7 +299,7 @@ def d04():
     # 進池前陰井 B2
     gz, pb = NODE["B2"]; X0, Y0 = x0 + PO, 215. - 22; Y = lambda z: Y0 + z; t = PO; v = D.view(sh, (11, 18.5, 165, 67), (X0 + .95, Y(22.675)), 20); T1 = t + .95
     conc([(X0 + a, Y(b)) for a, b in ((-PO, IN_Z - SILT - PITW), (t, IN_Z - SILT - PITW), (t, 22.17), (t + TW, 22.17), (t + TW, IN_Z), (i, IN_Z), (i, IN_Z - SILT), (-i, IN_Z - SILT), (-i, gz), (-PO, gz))]); conc([(X0 + a, Y(b)) for a, b in ((i, IN_Z + IN_H), (t + TW, IN_Z + IN_H), (t + TW, SOFF), (T1, SOFF), (T1, SOFF + TS), (t, SOFF + TS), (t, gz), (i, gz))])
-    D.pl([(X0 - r, Y(gz)), (X0 - r, Y(pb)), (X0 + r, Y(pb)), (X0 + r, Y(gz))], "C-STRC-HIDN"); D.ln((X0 + t, Y(gz)), (X0 + T1, Y(gz)), "C-STRC-VIEW"); D.ln((X0 - PO - .3, Y(gz)), (X0 - PO, Y(gz)), "C-STRC-VIEW"); D.pl([(X0 + r, Y(IN_Z)), (X0 + i, Y(IN_Z))], "C-STRC-VIEW")
+    D.pl([(X0 - r, Y(gz)), (X0 - r, Y(pb)), (X0 + r, Y(pb)), (X0 + r, Y(gz))], "C-STRC-HIDN"); D.ln((X0 + t, Y(gz)), (X0 + T1, Y(gz)), "C-STRC-VIEW"); D.ln((X0 - PO - .3, Y(gz)), (X0 - PO, Y(gz)), "C-STRC-VIEW")
     v.water((X0 + t + TW, Y(HWL)), (X0 + T1, Y(HWL)), f"滿水位 EL.{HWL:.2f}", (X0 + t + TW + .2, Y(HWL))); v.chain([Y(z) for z in (IN_Z - SILT - PITW, IN_Z - SILT, IN_Z, pb, gz)], X0 - PO, X0 - PO - .14, True)
     v.note(f"乙線溝底 EL.{pb:.2f}\n（A2 是 {NODE['A2'][1]:.2f}；虛線在剖面前方）", (X0 + .05, Y(pb)), (X0 + T1 + .08, Y(23.22))); v.note(f"頂版底 EL.{SOFF:.2f}", (X0 + T1 - .12, Y(SOFF)), (X0 + T1 + .08, Y(22.9))); v.note(f"進池孔 寬 {IN_W*100:.0f}×高 {IN_H*100:.0f} cm\n孔底 EL.{IN_Z:.2f}", (X0 + t + .2, Y(IN_Z + .06)), (X0 + t + TW + .08, Y(22.42))); v.warn(4, (X0 + T1 + .62, Y(22.62))); D.title(sh, "進池前陰井 B2 斷面（A2 一樣）", "1:20", 14, 12.8)
     # 同一個陰井的平面，北邊朝上
