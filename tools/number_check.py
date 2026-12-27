@@ -297,6 +297,10 @@ NODE = r"(?<![A-Za-z0-9.\-])([A-Z]{1,3}-?\d{1,3}[a-z]?|BP|EP)(?![A-Za-z0-9.\-])"
 HIGH = {"地面高": r"設計(?:地面|地盤|地坪)高?", "現況地面高": r"(?:現況|原)(?:地面|地盤)高?", "井底": r"(?:陰)?井底高?", "底高": r"(?<![況有進出入流])(?:設計)?(?:溝|渠|管)底高?|(?<![\u4e00-\u9fff])底高"}
 
 
+def mid(e, s):
+    """字的中心，靠左、置中、靠右的欄才對得起來。"""
+    c = e.dxf.halign or e.dxf.valign; q = e.dxf.align_point if c and e.dxf.hasattr("align_point") else e.dxf.insert; w = sum(1.4 if ord(c) > 255 else .75 for c in s)*e.dxf.height; return q.x + (w/2 if e.dxf.halign == 0 else -w/2 if e.dxf.halign == 2 else 0), q.y
+
 def nodes(S, T, count):
     """同一個點（陰井、轉折點、人孔）的地面高和底高，平面圖的引線、坐標表、縱斷面資料列要一樣。"""
     g, line, sheet = defaultdict(list), defaultdict(list), {m[0] for n in S.doc.layout_names_in_taborder() if (m := re.match(r"[A-Z]{1,3}-?\d{1,3}(?!\d)", nfkc(n)))}
@@ -305,8 +309,6 @@ def nodes(S, T, count):
     def names(s, part=""):  # 「W2～W6」是一段：起點看前面那一個，終點看後面那一個（支溝接進來可以比較高，所以兩頭要是同一條線），沒說是哪一頭就不算
         a, to, b = re.match(r"([^~→至到]*)([~→至到]?)(.*)", s, re.S).groups(); find = lambda t: [m[1] for m in re.finditer(NODE, t)]
         return (find(a) if to else []) if part == "起" else [n for n in find(b) if any(n[0] == q[0] for q in find(a))] if part == "終" else [] if to and find(a) else find(s)
-    def mid(e, s):  # 字的中心，靠左、置中、靠右的欄才對得起來
-        c = e.dxf.halign or e.dxf.valign; q = e.dxf.align_point if c and e.dxf.hasattr("align_point") else e.dxf.insert; w = sum(1.4 if ord(c) > 255 else .75 for c in s)*e.dxf.height; return q.x + (w/2 if e.dxf.halign == 0 else -w/2 if e.dxf.halign == 2 else 0), q.y
     for where, model, h, s, p, e in S.txt:
         if e.dxftype() == "TEXT": x, y = mid(e, s.strip()); line[where, model, round(y/S.k if model else y, 1)].append((x, s.strip(), h))
         a = s.split("\n")[0]
@@ -373,10 +375,101 @@ def specs(S, need, count):
             if a not in has[u] and len(a) > 3 and (q := next((x for x in has[u] if sorted(x) == sorted(a)), None)): yield f"寫 {a} {u}，需求是 {q} {u}，像是數字寫顛倒（{where}，物件 {h}）"
 
 
+G = 9.81
+HYD = {"y": "(?:正常|設計)?水深", "V": "(?:平均)?流速|V", "F": "福祿數|Fr", "Q": "(?:設計|尖峰|洪峰)?流量|Q", "i": "(?:溝底|渠底|設計)?坡度|i"}  # 表格的欄名
+SAY = {"y": rf"(?<!臨界)水深[約\s=:]*({N}(?:\s*cm)?)", "V": rf"(?:流速[約\s=:]*|(?<![A-Za-z])V\s*=\s*)({N})\s*m/s", "F": rf"(?:福祿數|(?<![A-Za-z])Fr)[約\s=:]*({N})", "Q": rf"(?:流量|洪峰|(?<![A-Za-z])Q)[約\s=:]*({N})\s*(?:cms|m3/s)", "i": rf"(?<![A-Za-z])i\s*=\s*({N}\s*%|1\s*/\s*{N})"}  # 寫在一段字裡的
+def amount(k, t):
+    """一格的 (字, 值, 四捨五入可能差多少)。"""
+    t = t.strip()
+    if k == "i" and (m := re.fullmatch(rf"1\s*[/:]\s*({N})", t)): return t, 1/val(m[1]), .001/val(m[1])
+    m = re.match(rf"({N})\s*(%|cm(?!s))?", t); u = .01 if m and m[2] else 1
+    return (t, val(m[1])*u, ulp(m[1])*u/2) if m and (k != "i" or m[2] == "%") else None
+
+def hydraulics(S, T, count):
+    """水深、流速、流量、坡度、福祿數互相對得起來嗎（矩形溝）。溝寬和 n 值從圖上找，找不到就不比。"""
+    R, line, flows, wide, rough = [], defaultdict(list), defaultdict(set), set(), set()
+    for where, model, h, s, p, e in S.txt:
+        got = sorted((m.start(), k, m[1]) for k, r in SAY.items() for m in re.finditer(r, s)); row = {}
+        for _, k, t in got:
+            if k in row: R.append((where, h, row)); row = {}
+            row[k] = amount(k, t)
+        R.append((where, h, row)); flows[where] |= {amount("Q", t) for _, k, t in got if k == "Q"}; rough |= {float(a) for a in re.findall(r"(?<![A-Za-z])n\s*=\s*(0\.\d+)", s)}
+        wide |= {val(m[2])*{"cm": .01, "mm": .001}.get(m[3], 1) for m in re.finditer(rf"(陰井|人孔|門|走道|梯|池|孔|箱涵)?[^,。;:、\n]{{0,4}}淨寬[\s=:]*({N})\s*(cm|mm|m)?", s) if not m[1]} | {int(a)/100 for a in re.findall(r"(?<![A-Za-z])U(\d{2,3})\s*型?溝", s)}
+        if e.dxftype() == "TEXT": x, y = mid(e, s.strip()); line[where, model, round(y/S.k if model else y, 1)].append((x, s.strip(), h))
+    kind = lambda t: next((k for k, p in HYD.items() if re.fullmatch(rf"(?:{p})(?:\s*[a-zA-Z]{{1,2}})?\s*\(?\s*(?:m/s|m3/s|cms|m|%)?\s*\)?", t)), None)
+    near = lambda c, X: min(c, key=lambda q: abs(q[0] - X), default=None)
+    for (where, model, y), r in line.items():
+        r.sort(); H = {k: q[0] for q in r if (k := kind(q[1]))}
+        if "V" not in H: continue
+        same_sheet = [(yy, sorted(o)) for (w, m, yy), o in line.items() if (w, m) == (where, model) and yy != y]
+        if len(H) >= 2:  # 表頭在上面，一列是一段溝
+            for yy, o in sorted(same_sheet, reverse=True):
+                if yy > y: continue
+                row = {k: (c, amount(k, c[1])) for k, X in H.items() if (c := near([q for q in o if min(H, key=lambda j: abs(H[j] - q[0])) == k], X))}
+                if "V" not in row or not row["V"][1]: break
+                R.append((where, row["V"][0][2], {k: a for k, (_, a) in row.items() if a}))
+        elif kind(r[0][1]) == "V":  # 名稱在左邊，一欄是一段溝
+            gap = min((abs(yy - y) for yy, _ in same_sheet), default=0)
+            for c in r[1:]:
+                row = {"V": amount("V", c[1])}
+                for yy, o in same_sheet:
+                    if abs(yy - y) < 9*gap and (k := kind(o[0][1])) and len(o) == len(r): row[k] = amount(k, near(o[1:], c[0])[1])
+                if row["V"]: R.append((where, c[2], {k: a for k, a in row.items() if a}))
+    R = [(w, h, r) for w, h, r in R if r.get("y") and r.get("V") and r["y"][1] > 0]; done = set()
+    def meets(f, v, *a): q = [f(*z) for z in product(*[(x - d, x + d) for _, x, d in a])]; return v[1] + v[2] >= min(q)*.995 and v[1] - v[2] <= max(q)*1.005
+    speed = lambda q, b, y: q/(b*y); manning = lambda i, y, b, n: (b*y/(b + 2*y))**(2/3)*math.sqrt(max(i, 0))/n
+    def judge(rows, ok, tell):  # 至少一半對得上，才相信公式用對了；對不上的才報
+        good = [ok(w, r) for w, _, r in rows]
+        if not any(good) or sum(good) < len(good)/2: return
+        count["水深流速"] += len(rows)
+        for (w, h, r), g in zip(rows, good):
+            if not g and h not in done and (t := tell(w, r)): done.add(h); yield f"{t}（{w}，物件 {h}）"
+    Q = lambda w, r: [r["Q"]] if r.get("Q") else list(flows[w]); best = lambda v, c: min(c, key=lambda q: abs(q - v))
+    other = lambda w, r: r.get("i") and any(meets(lambda i, y, q, v: manning(i, y, q/(v*y), n), r["V"], r["i"], r["y"], q, r["V"]) for q in Q(w, r) for n in rough)  # 是另一種寬度的溝，自己對得起來
+    def off(w, r): return None if other(w, r) else f"流速寫 {r['V'][0]}，用流量、溝寬和水深 {r['y'][0]} 算是 {best(r['V'][1], [speed(q[1], b, r['y'][1]) for q in Q(w, r) for b in wide]):.3g} m/s"
+    yield from judge([x for x in R if Q(x[0], x[2]) and wide], lambda w, r: any(meets(lambda q, y: speed(q, b, y), r["V"], q, r["y"]) for q in Q(w, r) for b in wide), off)
+    yield from judge([x for x in R if x[2].get("F")], lambda w, r: meets(lambda v, y: v/math.sqrt(G*y), r["F"], r["V"], r["y"]), lambda w, r: f"流速 {r['V'][0]}、水深 {r['y'][0]}、福祿數 {r['F'][0]} 對不起來，照流速和水深算是 {r['V'][1]/math.sqrt(G*r['y'][1]):.3g}")
+    yield from judge([x for x in R if x[2].get("i") and wide and rough], lambda w, r: any(meets(lambda i, y: manning(i, y, b, n), r["V"], r["i"], r["y"]) for b in wide for n in rough), lambda w, r: None if other(w, r) else f"坡度 {r['i'][0]}、水深 {r['y'][0]}、流速 {r['V'][0]} 對不起來，照曼寧公式流速是 {best(r['V'][1], [manning(r['i'][1], r['y'][1], b, n) for b in wide for n in rough]):.3g} m/s")
+
+
+def holes(S, T, count):
+    """斷面上的鋼筋點，有沒有落在洩水孔或套管裡面。孔的大小照圖上寫的 D75、φ75 去認。"""
+    size = {int(a)/1000*S.k for _, _, _, s, _, _ in S.txt if "孔" in s or "套管" in s for a in re.findall(r"[DφØø⌀]\s*(\d{2,3})(?![\d.@])", s)}; bar = lambda e: re.search("R-?E?BAR|鋼筋", e.dxf.layer, re.I); is_size = lambda d: any(abs(d - q) < .03*q for q in size); box = []
+    for e, q, shut in S.lines():
+        if shut and len(q) in (4, 5) and not bar(e): x, y = zip(*q); d = min(max(x) - min(x), max(y) - min(y)); box += [(min(x), min(y), max(x), max(y), e, d)]*is_size(d)
+    box += [(c.x - r*.9, c.y - r*.9, c.x + r*.9, c.y + r*.9, e, 2*r) for e in S.msp.query("CIRCLE") if not bar(e) and is_size(2*(r := e.dxf.radius)) for c in [e.dxf.center]]
+    dots = [((e.dxf.insert if e.dxftype() == "INSERT" else e.dxf.center), e) for e in S.msp.query("INSERT CIRCLE") if bar(e)]
+    for x0, y0, x1, y1, e, size in box if dots else []:
+        d = .05*size; hit = [b.dxf.handle for p, b in dots if x0 + d < p.x < x1 - d and y0 + d < p.y < y1 - d]; count["鋼筋和孔"] += 1
+        if hit: yield f"有 {len(hit)} 根鋼筋從 {size/S.k*1000:.0f} mm 的孔裡穿過去（{S.on((x0, y0), e.dxf.layer)}，物件 {'、'.join(hit[:4])}）"
+
+
+def north(S, T, count):
+    """指北針的角度。圖是 TWD97 坐標，正北就朝上；是自己的坐標，就跟著 TWD97 的底圖轉。都不是就不比。"""
+    tw = lambda x, y: 1.4e5 < x < 3.6e5 and 2.4e6 < y < 2.85e6; want = {}
+    for name, v, _, w, _ in S.vp:
+        c = ((w[0] + w[2])/2, (w[1] + w[3])/2)
+        if v.dxf.get("view_twist_angle", 0): want[name] = None  # 視窗轉過，還沒做
+        elif tw(c[0]/S.k, c[1]/S.k): want.setdefault(name, 0.0)
+        else:
+            for e in S.msp.query("INSERT"):
+                m = e.matrix44()
+                try: m.inverse()
+                except ZeroDivisionError: continue
+                q = m.transform((*c, 0))
+                if tw(q.x, q.y): want.setdefault(name, e.dxf.rotation); break
+    for lay in S.doc.layouts:
+        for e in lay.query("INSERT"):
+            where = S.on(e.dxf.insert, e.dxf.layer) if lay.name == "Model" else lay.name
+            if not re.search("NORTH|指北|方位", e.dxf.name, re.I) or want.get(where) is None: continue
+            count["指北針"] += 1
+            if abs((e.dxf.rotation - want[where] + 180) % 360 - 180) > .6: yield f"指北針轉了 {e.dxf.rotation:.1f}°，照圖上的 TWD97 坐標應該是 {want[where]:.1f}°（{where}，物件 {e.dxf.handle}）"
+
+
 def check(path, need=None):
     """回傳（對不上的清單, 各種各對過幾個）"""
     S, T, count, out = Sheet(path), list(tables(need)), Counter(), []
-    for f in (typed_dims, sums, survey, flow, slopes, reaches, nodes, levels, contour, rows, sheets): out += f(S, T, count)
+    for f in (typed_dims, sums, survey, flow, slopes, reaches, nodes, levels, contour, rows, sheets, hydraulics, holes, north): out += f(S, T, count)
     for f in (named, specs): out += f(S, need, count)
     return list(dict.fromkeys(out)), count
 
