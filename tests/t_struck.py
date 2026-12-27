@@ -44,4 +44,23 @@ def dim3(d, m, p, v): m.add_line((11.5, 7), (11.5, 9)); dim(d, m, p, v); e = m.q
 go("尺寸數字有遮罩", 0, dim3)
 def ml3(d, m, p, v): ml(d, m, p, v); mt(m, "重疊的字", at=(10.2, 10.05))
 go("引線的字跟別的字重疊", 1, ml3, "text_overlaps")
+two = lambda gap, y=10.0, a="0+089.93", b="0+093.73": lambda d, m, p, v: (m.add_text(a, height=.25).set_placement((10, 10), align=TA.MIDDLE_RIGHT), m.add_text(b, height=.25).set_placement((10 + gap, y), align=TA.MIDDLE_LEFT))
+go("兩個數字黏在一起，讀起來像一個", 1, two(.05), "text_overlaps")
+go("兩個數字中間隔一個字寬", 0, two(.25), "text_overlaps")
+go("兩個數字上下錯開", 0, two(.05, 10.3), "text_overlaps")
+go("數字後面緊接著中文，不算黏住", 0, two(.05, 10, "12.50", "公尺"), "text_overlaps")
+for a, bad in ((0, 0), (90, 0), (100, 0), (280, 0), (180, 1), (268, 1), (-92, 1)): go(f"字轉 {a} 度", bad, lambda d, m, p, v: mt(m, rotation=a), "text_upside_down")
+def symbol(x, both=False):
+    def fn(d, m, p, v):
+        b = d.blocks.new("S"); b.add_circle((0, 0), .5); b.add_attdef("NO", (0, 0), dxfattribs={"height": .25}); m.add_blockref("S", (x, 10)).add_auto_attribs({"NO": "A"})
+        if both: p.add_viewport(center=(210, 148.5), size=(100, 100), view_center_point=(x, 10), view_height=10)
+    return fn
+go("剖面記號的圈被視窗切掉一半，字還在", 1, symbol(39.7), "text_cut")
+go("剖面記號整個在視窗裡", 0, symbol(39.4), "text_cut")
+go("在別的視窗看得到完整的，不算", 0, symbol(39.7, True), "text_cut")
+edge = lambda dy, both=False: lambda d, m, p, v: (m.add_line((5, dy), (30, dy)), both and p.add_viewport(center=(210, 148.5), size=(100, 100), view_center_point=(15, 0), view_height=10))   # 視窗下緣在 y=0
+go("表格最下面那條線剛好在視窗外 1 mm", 1, edge(-.1), "lines_cut")
+go("線在視窗裡", 0, edge(.1), "lines_cut")
+go("線離視窗 20 mm，不是漏畫", 0, edge(-2), "lines_cut")
+go("在別的視窗看得到的線", 0, edge(-.1, True), "lines_cut")
 print(f"{ok}/{n}")

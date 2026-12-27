@@ -294,7 +294,7 @@ def reaches(S, T, count):
 
 
 NODE = r"(?<![A-Za-z0-9.\-])([A-Z]{1,3}-?\d{1,3}[a-z]?|BP|EP)(?![A-Za-z0-9.\-])"  # A1、B1a、MH-1、IP2
-HIGH = {"地面高": r"設計(?:地面|地盤|地坪)高?", "現況地面高": r"(?:現況|原)(?:地面|地盤)高?", "底高": r"(?<![況有進出入流])(?:設計)?(?:溝|渠|管)底高?|(?<![\u4e00-\u9fff])底高"}
+HIGH = {"地面高": r"設計(?:地面|地盤|地坪)高?", "現況地面高": r"(?:現況|原)(?:地面|地盤)高?", "井底": r"(?:陰)?井底高?", "底高": r"(?<![況有進出入流])(?:設計)?(?:溝|渠|管)底高?|(?<![\u4e00-\u9fff])底高"}
 
 
 def nodes(S, T, count):
@@ -340,7 +340,7 @@ def nodes(S, T, count):
 def levels(S, T, count):
     """剖面和縱斷面上，標高寫的數字要跟它在圖上的高度一致；引線指的那一點要真的有線。"""
     def z(s):  # 引線的第一行除了名稱和高程還有別的（像「孔口 φ0.30」），指的是整個構件，不比
-        m = re.match(rf"[^\d\n]*EL\.?\s*({N})\s*(?:\n|$)", s) or re.fullmatch(rf"[\u4e00-\u9fff]{{2,6}}\s*(\d{{2,4}}\.\d{{2,3}})", s.strip()) or re.search(r"(?:^|\s)([±+-]\d+\.\d+)$", s.strip())
+        s = re.sub(NODE, "點", s); m = re.match(rf"[^\d\n]*EL\.?\s*({N})\s*(?:\n|$)", s) or re.fullmatch(rf"[\u4e00-\u9fff]{{2,6}}\s*(\d{{2,4}}\.\d{{2,3}})", s.strip()) or re.search(r"(?:^|\s)([±+-]\d+\.\d+)$", s.strip())
         return m and float(m[1].replace("±", "").replace(",", ""))
     marks = [(p, z(s), h, " ".join(s.split()), e) for _, model, h, s, p, e in S.txt if model and e.dxftype() in ("INSERT", "MULTILEADER") and z(s) is not None]; view = defaultdict(list)
     for name, _, s, w, frozen in S.vp: view[name, round(w[1]/S.k, 1), round(w[3]/S.k, 1), round(s, 6)] += [m for m in marks if w[0] <= m[0][0] <= w[2] and w[1] <= m[0][1] <= w[3] and m[4].dxf.layer.lower() not in frozen]  # 一條縱斷面常拆成幾個視窗

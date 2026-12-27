@@ -152,8 +152,8 @@ class View:
     def text(s, t, p, h=2.5, al="ML", rot=0, layer=None): return s.D.text(t, p, s.k, h, al, rot, layer or s.TX)
     def label(s, t, p, h=2.5, rot=0, al=5, layer=None):
         """有遮罩的字，壓在線上也看得清楚。al 是九宮格位置，5 是正中間。"""
-        s.D.late.append(lambda: s.D.msp.add_mtext(t, dxfattribs={"layer": layer or s.TX, "style": FONT, "char_height": h*s.k, "insert": tuple(p)[:2], "attachment_point": al, "rotation": rot}).set_bg_color("canvas", scale=1.15))
-    def dim(s, a, b, base, ang=0, loc=None, text="<>"): s.D.late.insert(0, lambda: s.D.msp.add_linear_dim(text=text, base=base, p1=a, p2=b, angle=ang, dimstyle=s.style, location=loc, dxfattribs={"layer": s.DM}).render())
+        s.D.late.append(lambda: s.D.msp.add_mtext(t, dxfattribs={"layer": layer or s.TX, "style": FONT, "char_height": h*s.k, "insert": tuple(p)[:2], "attachment_point": al, "rotation": upright(rot) if al == 5 else rot}).set_bg_color("canvas", scale=1.15))
+    def dim(s, a, b, base, ang=0, loc=None, text="<>"): s.D.late.insert(0, lambda: s.D.msp.add_linear_dim(text=text, base=base, p1=a, p2=b, angle=upright(ang), dimstyle=s.style, location=loc, dxfattribs={"layer": s.DM}).render())
     def chain(s, vals, fixed, base, vert=False):
         """一排連續尺寸。fixed 是被量的線的位置，base 是尺寸線。放不下數字的窄段，數字會移到旁邊。"""
         k = s.k; free = 1 if base > fixed else -1; up = -1 if vert else 1; n = len(vals) - 1; used = {}
@@ -209,8 +209,10 @@ def crossed(S, g):
     a, b = S[:, :2], S[:, 2:]; p, q = np.array(g[:2]), np.array(g[2:]); c = lambda u, v, w: (v[..., 0] - u[..., 0])*(w[..., 1] - u[..., 1]) - (v[..., 1] - u[..., 1])*(w[..., 0] - u[..., 0]); return np.flatnonzero((c(p, q, a)*c(p, q, b) < 0) & (c(a, b, p)*c(a, b, q) < 0))
 def cross(g, h): return bool(len(crossed(np.array([h], float), g)))
 
+upright = lambda a: 90 - (90 - a) % 180   # 字的角度轉成從下面或右邊看得順的方向：-90 < 角度 <= 90
+
 def spread(xs, gap):
-    """一排字太擠時往兩邊推開，保持順序，每個至少隔 gap。"""
+    """一排字太擠時往兩邊推開，保持順序，每個至少隔 gap（可以給一串，照左到右每兩個之間的距離）。"""
     x = np.array(xs, float); o = np.argsort(x); y = x[o]
     for _ in range(200):
         d = gap - np.diff(y); d[d < 0] = 0
@@ -226,11 +228,12 @@ def profile(v, x0, y0, zlo, zhi, ve, nodes, rows, length=None, grid=.5, ground=N
     D.ln((x0, Y(zlo)), (x0, Y(zhi)), "G-TABL"); v.text("EL.", (x0 - 2.2*k, Y(zhi) + 3*k), 2.2, "MR")
     for P, l in ((ground, "C-EXST"), (top, "C-STRC-VIEW"), (bed, "C-STRC"), (water, "C-WATR")):
         if P: D.pl([(X(a), Y(z)) for a, z in P], l)
-    xs = spread([X(q) for q, _ in nodes], 4.2*k); y = y0 - 2*k; D.ln((hx, y), (X(end) + 7*k, y), "G-TABL")
+    big = lambda q: max([2.2*(1.4 if up else wid(t)) for _, _, cells in rows for p, t, up in cells if p == q], default=2.6)   # 這一欄最寬的字
+    w = [big(q) for q in sorted(q for q, _ in nodes)]; xs = spread([X(q) for q, _ in nodes], np.array([(a + b)/2 + 1.6 for a, b in zip(w, w[1:])])*k); y = y0 - 2*k; rx = max(X(end) + 7*k, xs.max() + (w[-1]/2 + 1.2)*k); D.ln((hx, y), (rx, y), "G-TABL")
     for (q, n), x in zip(nodes, xs): D.ln((X(q), y0 - 2*k), (X(q), Y(zhi)), "C-CNTR")
     at = dict(zip([q for q, _ in nodes], xs))
     for name, hh, cells in rows:
         v.text(name, (hx + 1*k, y - hh*k/2), 2.4)
         for q, t, up in cells: v.text(t, (at.get(q, X(q)), y - hh*k/2), 2.2, "MC", 90 if up else 0)
-        y -= hh*k; D.ln((hx, y), (X(end) + 7*k, y), "G-TABL")
-    D.ln((hx, y0 - 2*k), (hx, y), "G-TABL"); D.ln((X(end) + 7*k, y0 - 2*k), (X(end) + 7*k, y), "G-TABL"); return X, Y, y
+        y -= hh*k; D.ln((hx, y), (rx, y), "G-TABL")
+    D.ln((hx, y0 - 2*k), (hx, y), "G-TABL"); D.ln((rx, y0 - 2*k), (rx, y), "G-TABL"); return X, Y, y

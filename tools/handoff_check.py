@@ -73,14 +73,23 @@ def vports(lay):
         t = v.dxf.get("view_target_point", (0, 0, 0)); cx, cy = c[0] + t[0], c[1] + t[1]
         yield v, s, (cx - w, cy - h, cx + w, cy + h)
 
+def near_miss(name, G, A, w, e, drawn, miss):
+    """整個物件都在視窗外，但離邊不到 e，左右（或上下）又對得上的，多半是視窗開太小。看得到的記進 drawn。"""
+    ids = {}; k = np.array([ids.setdefault(id(g[1]), len(ids)) for g in G]); own = [None]*len(ids)
+    for g in G: own[ids[id(g[1])]] = g[1]
+    B = np.full((4, len(ids)), np.inf); [np.minimum.at(B[j], k, q) for j, q in enumerate((A[:, [0, 2]].min(1), -A[:, [0, 2]].max(1), A[:, [1, 3]].min(1), -A[:, [1, 3]].max(1)))]; x0, x1, y0, y1 = B[0], -B[1], B[2], -B[3]
+    seen = (x0 <= w[2]) & (x1 >= w[0]) & (y0 <= w[3]) & (y1 >= w[1]); drawn.update(id(own[i]) for i in np.flatnonzero(seen))
+    inx, iny = (x0 >= w[0]) & (x1 <= w[2]), (y0 >= w[1]) & (y1 <= w[3])
+    for i in np.flatnonzero(~seen & (x0 <= w[2] + e) & (x1 >= w[0] - e) & (y0 <= w[3] + e) & (y1 >= w[1] - e) & (inx | iny)): o = own[i]; miss.setdefault(id(o), (name, f"{o.dxftype()}（{layer_of(o)}，{o.dxf.handle}）"))
+
 def overlaps(items):
-    """兩個字疊在一起的配對。先照左邊排好，只跟左右有重疊的比，字多的圖才不會等很久。"""
-    out, live = [], []
+    """兩個字疊在一起的配對；同一行的兩個數字黏在一起（讀起來像一個數字）也算。先照左邊排好，只跟左右靠近的比，字多的圖才不會等很久。"""
+    out, live = [], []; flat = lambda q, h: q[3] - q[1] < 1.6*h and q[2] - q[0] > 1.3*(q[3] - q[1])
     for i in sorted(range(len(items)), key=lambda i: items[i][2][0]):
-        a = items[i][2]; live = [j for j in live if items[j][2][2] - a[0] > .3]
+        a = items[i][2]; live = [j for j in live if items[j][2][2] - a[0] > -.45*items[j][1]]
         for j in live:
             b = items[j][2]; ox, oy = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
-            if ox > .3 and oy > .3 and ox*oy > .12*min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1])): out.append((min(i, j), max(i, j)))
+            if ox > .3 and oy > .3 and ox*oy > .12*min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1])) or items[j][0][-1:].isdigit() and items[i][0][:1].isdigit() and ox > -.45*items[i][1] and oy > .6*items[i][1] and flat(a, items[i][1]) and flat(b, items[j][1]): out.append((min(i, j), max(i, j)))
         live.append(i)
     return sorted(out)
 
@@ -132,7 +141,7 @@ def check(path):
     pl = [e for e in ents if e.dxftype() == "LWPOLYLINE" and e.dxf.layer in ("A-WALL", "A-COLS", "C-STRC")]
     r["outline_closed"] = f"{sum(e.closed for e in pl)}/{len(pl)}"
     r["fonts"] = {s.dxf.name: s.dxf.font for s in doc.styles}; r["current_styles"] = current(doc); r["plot_setup"] = plot(doc); r["swc_format"] = swc(doc, doc.layout_names() + [t for l in doc.layouts for _, _, e in pieces(l) if e.dxftype() in ("TEXT", "MTEXT", "ATTRIB") for t in [words(e)[0]] if t]); r["layouts"] = []
-    small = []; over = []; cut = []; struck = []; whole = set(); TEXT = ("TEXT", "MTEXT", "ATTRIB"); model = None; hidden = {l.dxf.name for l in doc.layers if l.is_off() or l.is_frozen()}
+    small = []; over = []; cut = []; struck = []; whole = set(); down = {}; part_of = {}; full = set(); drawn = set(); miss = {}; TEXT = ("TEXT", "MTEXT", "ATTRIB"); model = None; hidden = {l.dxf.name for l in doc.layers if l.is_off() or l.is_frozen()}
     order = {}  # 誰先畫。遮罩只蓋得住比它先畫的線
     def sort_out(ents, tol):  # 分成字和線
         ents = list(ents); order.update((id(e), i) for i, e in enumerate(ents))
@@ -144,7 +153,9 @@ def check(path):
             if model is None: model = sort_out(msp.entities_in_redraw_order(), .1/max(s, 1e-9))  # 只展開一次，每個視窗都用同一份
             fz = set(v.frozen_layers or ()); views.append((v, s, w, *([x for x in m if x[0] not in fz] for m in model)))
         for v, s, w, T, G in views:
-            A = np.array([g for *_, g in G], float).reshape(-1, 4)
+            A = np.array([g for *_, g in G], float).reshape(-1, 4); own = {}
+            if w: [own.setdefault(id(g[1]), []).append(i) for i, g in enumerate(G) if g[1].dxftype() == "INSERT" and g[1].attribs]
+            if w and len(A): near_miss(name, G, A, w, 2.5/s, drawn, {} if v.dxf.get("view_twist_angle", 0) else miss)
             for l, o, t, h, mask, b in T:
                 if not t: continue
                 q = around(b); key = (t[:24], round(q[0], 3), round(q[1], 3))
@@ -153,14 +164,19 @@ def check(path):
                     if .1 < part < .95: cut.append((name, key))  # 只有一部分在視窗裡，印出來會被切掉
                     if part < .95: continue
                     whole.add(key); c = v.dxf.center; f = lambda x, y: (c.x + (x - (w[0]+w[2])/2)*s, c.y + (y - (w[1]+w[3])/2)*s); q = (*f(q[0], q[1]), *f(q[2], q[3]))
+                    if S := own.pop(id(o), None):  # 剖面記號、標高這類有字的符號，外框也要整個在視窗裡
+                        a = A[S]; e = .3/s; ok = a[:, [0, 2]].min() > w[0] - e and a[:, [0, 2]].max() < w[2] + e and a[:, [1, 3]].min() > w[1] - e and a[:, [1, 3]].max() < w[3] + e; full.add(id(o)) if ok else part_of.setdefault(id(o), (name, f"符號「{t[:12]}」"))
                 items.append((t, h*s, q))
+                if 110 < math.degrees(b[4]) % 360 < 271: down[key] = (name, t[:24])
                 if n := sorted({g[0] for g in (G[i] for i in through(A, b, h)) if (order[id(g[1])] > order[id(o)] if mask else g[1] is not o or o.dxftype() == "DIMENSION")}): struck.append((name, t[:24], "、".join(n[:3])))
         small += [(name, t, round(h, 2)) for t, h, _ in items if h < 1.95]; over += [(name, items[i][0][:24], items[j][0][:24]) for i, j in overlaps(items)]
         r["layouts"].append({"name": name, "paper": [round(lay.dxf.paper_width), round(lay.dxf.paper_height)], "viewport_scales": [f"1:{(1000 if r['insunits'] == 6 else 1)/s:.4g}" for _, s, _ in vs], "locked": [bool(v.dxf.flags & 16384) for v, _, _ in vs], "texts": len(items)})
     r["text_below_2mm"] = len(small); r["text_below_2mm_examples"] = small[:8]; r["text_overlaps"] = len(over); r["text_overlap_examples"] = over[:25]
     seen = whole | {t for _, t in cut}; lost = [t[:24] for _, _, t, _, _, b in model[0] if t and (t[:24], *(round(x, 3) for x in around(b)[:2])) not in seen] if model else []
     r["text_hidden"] = len(lost); r["text_hidden_examples"] = lost[:12]  # 寫在模型裡，但哪一張圖都印不出來的字：多半是落在視窗外面，或圖層被凍結
-    cut = [(n, t[0]) for n, t in cut if t not in whole]; r["text_cut"] = len(cut); r["text_cut_examples"] = cut[:8]  # 在別的視窗看得到完整的不算
+    gone = [v for i, v in miss.items() if i not in drawn]; r["lines_cut"] = len(gone); r["lines_cut_examples"] = gone[:8]  # 整條線剛好落在視窗邊外面一點點，像表格最下面那條線。離得遠的（等高線、別張圖的東西）不算
+    cut = [(n, t[0]) for n, t in cut if t not in whole] + [v for i, v in part_of.items() if i not in full]; r["text_cut"] = len(cut); r["text_cut_examples"] = cut[:8]  # 在別的視窗看得到完整的不算
+    r["text_upside_down"] = len(down); r["text_upside_down_examples"] = list(down.values())[:8]  # 上下顛倒，或要從左邊看的字。直的字要從右邊看得順
     r["text_struck"] = len(struck); r["text_struck_examples"] = struck[:40]  # 被線穿過的字：（圖紙, 字, 線的圖層）。移開、改引線，或給文字加遮罩
     return r
 

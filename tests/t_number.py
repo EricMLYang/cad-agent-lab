@@ -21,7 +21,8 @@ T = [("坡度標錯", C, CN, lambda d: settext(d, "24D", "1/400", "1/300"), "1/3
      ("視窗比例跟圖名不同", D, DN, lambda d: [v.dxf.__setattr__("view_height", v.dxf.view_height * 1.25) for v in d.paperspace("D-02 滯洪沉砂池平面圖").query("VIEWPORT") if v.dxf.handle == "81A"], "比例|視窗是"), ("座標標註沒有點", D, DN, lambda d: settext(d, "168", "(14, 42)", "(14, 24)"), "座標標註"), ("池底標錯", D, DN, lambda d: settext(d, "127", "100.00", "100.50"), "池底"),
      ("平面圖的坡度跟縱斷面不同", B, BN, lambda d: swap(d, "U30 溝　i=1.75%", "U30 溝　i=1.57%"), "同一段"), ("一張圖兩條縱斷面，第二條坡度標錯", B, BN, lambda d: swap(d, "i=1.75%　L=40.08 m\\PQ", "i=1.57%　L=40.08 m\\PQ"), "1.57% 跟資料列"), ("一張圖兩條縱斷面，第二條溝底寫錯", B, BN, lambda d: swap(d, "23.10", "23.01"), "23.01|1.75%"),
      ("陰井地面高只改了縱斷面", B, BN, lambda d: swap(d, "23.30", "23.35"), "B2 的地面高.*23.35（D-02"), ("陰井地面高只改了坐標表", B, BN, lambda d: next(e for e in d.paperspace(d.layout_names_in_taborder()[1]).query("TEXT") if e.dxf.text == "23.30").dxf.__setattr__("text", "23.35"), "B2 的地面高.*23.35（D-01"),
-     ("陰井溝底只改了平面圖的引線", B, BN, lambda d: settext(d, next(e for e in d.modelspace().query("MULTILEADER") if "陰井 B2" in e.context.mtext.default_content).dxf.handle, "22.72", "22.70"), "B2 的底高.*22.70（D-01")]
+     ("陰井溝底只改了平面圖的引線", B, BN, lambda d: settext(d, next(e for e in d.modelspace().query("MULTILEADER") if "陰井 B2" in e.context.mtext.default_content).dxf.handle, "22.72", "22.70"), "B2 的底高.*22.70（D-01"),
+     ("陰井井底跟縱斷面的資料列不一樣", B, BN, lambda d: settext(d, next(e for e in d.modelspace().query("MULTILEADER") if "B2 井底" in e.context.mtext.default_content).dxf.handle, "22.35", "22.57"), "B2 的井底.*22.57（D-03")]
 r = [case(*t) for t in T]
 for c in ("01_house", "02_channel", "03_detention", "04_site_drainage"):   # 沒改過的圖不能亂報。第一輪的滯洪池真的有一個錯，留著當回歸題
     for f in sorted(Path(R, "cases", c).glob("*/output.dxf")):
