@@ -27,4 +27,7 @@ a = next(a for q in d.paperspace(f"T-02 {long}").query("INSERT") for a in q.attr
 pts = [[tuple(np.round(p, 6)) for p in q.get_points("xy")] for q in m.query("LWPOLYLINE")]; say(all([tuple(np.round(p, 6)) for p in b] in pts for b in bed.values()) and abs((bed[0][0][1] - bed[0][3][1]) - .8*6) < 1e-9, "縱斷面的溝底線在算出來的位置，垂直放大 6 倍")
 bad, count = nc.check(str(T/"k.dxf")); say(not bad and count["各段坡度"] == 6, "兩條縱斷面的坡度都對得起來", bad)
 q = wrap("說明文字很長，需要斷行，TWD97 坐標 2690012.140，155050.089。後面還有字", 40); say(all(x[0] not in "，。；、）：」" for x in q) and any("2690012.140" in x for x in q) and any("TWD97" in x for x in q), "斷行不拆數字，標點不放行首", q)
+D = Drawing("測試"); g = D.sheet("T-03", "體積曲線", "如圖示"); A = lambda z: (8 + 3*z)*(15 + 3*z); true = sum(A((i + .5)*2.3/20000) for i in range(20000))*2.3/20000   # 邊坡 1:1.5 的池，拿積分當答案
+f1, _ = D.storage(g, 40, 280, [(21.35, 70.04), (22.85, 70.04)], 22.60, need=82); f2, _ = D.storage(g, 185, 280, [(z/2, A(z/2)) for z in range(7)], 2.3, need=600); D.save(T/"s.dxf"); say(abs(f1(22.60) - 70.04*1.25) < 1e-9 and abs(f2(2.3)/true - 1) < 1e-3, "體積曲線：直牆池剛好，邊坡池跟積分差不到 0.1%", (round(f2(2.3), 2), round(true, 2)))
+c = hc.check(T/"s.dxf"); m = [q.plain_text() for q in ezdxf.readfile(T/"s.dxf").paperspace("T-03 體積曲線").query("MTEXT")]; say(not (c["text_overlaps"] or c["text_struck"]) and any("需要 82 m³" == q for q in m) and any("需要 600 m³，不夠" == q for q in m), "體積曲線：字不壓線；體積不夠會寫「不夠」", [q for q in m if "需要" in q])
 print(f"{sum(r)}/{len(r)}")

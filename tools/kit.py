@@ -8,6 +8,7 @@
 字和尺寸掛在視窗（v）上：大小照比例算，放在自己的圖層，別的視窗自動看不到。
 note() 不用給位置，save() 時會自己找空位，躲開字和線；要固定位置就給 at=。"""
 import math
+from bisect import bisect_right
 from pathlib import Path
 import ezdxf, numpy as np
 from ezdxf.enums import TextEntityAlignment as TA
@@ -127,6 +128,30 @@ class Drawing:
             for j, t in enumerate(r):
                 if str(t): l = j in left and i; s.text(str(t), (X[j] + 1.2 if l else (X[j] + X[j + 1])/2, y - (i + .5)*rh), 1, h, "ML" if l else "MC", sp=sheet)
         return y - rh*len(rows)
+    def storage(s, sheet, x, y, levels, hwl, need=None, outlet=None, w=100, h=70, step=None):
+        """滯洪池的體積-深度-面積曲線圖和表格，畫在圖紙上。(x, y) 是圖框左上角。
+        levels 是由低到高的 [(水位, 那個水位的淨面積)]：直牆池給池底和池頂兩筆；有邊坡的每 0.5 m 和每個轉折都給一筆（中間用稜台公式算，給太少體積會差一點）。
+        hwl 滿水位，need 需要的體積，outlet 給水深回傳放流量的函式。回傳（算體積的函式, 表格最底下的 y）。"""
+        L = sorted(levels); z0 = L[0][0]; top = L[-1][0]
+        if not z0 < hwl <= top: raise ValueError(f"滿水位 {hwl} 不在 {z0}～{top} 之間")
+        def area(z): i = max(0, min(len(L) - 2, bisect_right([q[0] for q in L], z) - 1)); (a, A), (b, B) = L[i:i + 2]; t = (z - a)/(b - a); return (A**.5 + (B**.5 - A**.5)*t)**2
+        def vol(z): Z = [z0, *(q[0] for q in L if z0 < q[0] < z), z]; return sum((b - a)/3*(P + Q + (P*Q)**.5) for a, b in zip(Z, Z[1:]) for P, Q in [(area(a), area(b))])
+        nice = lambda v: next(m*10**e for e in range(-3, 7) for m in (1, 2, 5) if m*10**e >= v); V = vol(hwl); far = max(V, area(hwl), need or 0)*1.12; g = nice(far/7); far = math.ceil(far/g)*g; dz = step or nice((top - z0)/7); oy = y - h; X = lambda q: x + q/far*w; Y = lambda z: oy + (z - z0)/(top - z0)*h; tx = lambda t, a, b, al="MC", rot=0, k=2.3: s.text(t, (a, b), 1, k, al, rot, sp=sheet)
+        for i in range(round(far/g) + 1): s.ln((X(i*g), oy), (X(i*g), y), "G-GRID", sheet); tx(f"{i*g:g}", X(i*g), oy - 3)
+        for i in range(int((top - z0)/dz + 1e-6) + 1): z = z0 + i*dz; s.ln((x, Y(z)), (x + w, Y(z)), "G-GRID", sheet); tx(f"{z:.2f}", x - 1.5, Y(z), "MR")
+        s.box(x, oy, x + w, y, "G-TABL", sheet); Q = np.linspace(z0, hwl, 25 if len({q[1] for q in L}) > 1 else 2); s.pl([(X(vol(z)), Y(z)) for z in Q], "C-STRC", sp=sheet); s.pl([(X(area(z)), Y(z)) for z in Q], "C-STRC-HIDN", sp=sheet); s.ln((x, Y(hwl)), (x + w, Y(hwl)), "C-WATR", sheet)
+        R = [[(X(vol(z)), Y(z)) for z in Q], [(X(area(z)), Y(z)) for z in Q], [(x, Y(hwl)), (x + w, Y(hwl))]]
+        if need: zz = np.linspace(z0, top, 400); zn = float(np.interp(need, [vol(z) for z in zz], zz)); R.append([(X(need), oy), (X(need), Y(zn)), (x, Y(zn))]); s.pl(R[-1], "C-CNTR", sp=sheet)
+        P = np.array([(a[0] + (b[0] - a[0])*k/60, a[1] + (b[1] - a[1])*k/60) for r in R for a, b in zip(r, r[1:]) for k in range(61)]); put = []; e = 2.4*(top - z0)/h
+        def tag(t, spots):   # 每個位置試一次，挑不壓線、不壓別的字、不超出圖框的
+            n = wid(t)*2.3; box = lambda a, b, al: (a - n*(al == 6) - .5, b - 1.8, a + n*(al == 4) + .5, b + 1.8)
+            def bad(q): B = box(*q); return np.sum((P[:, 0] > B[0]) & (P[:, 0] < B[2]) & (P[:, 1] > B[1]) & (P[:, 1] < B[3])) + 999*(B[0] < x or B[2] > x + w or B[3] > y) + 999*sum(B[0] < o[2] and o[0] < B[2] and B[1] < o[3] and o[1] < B[3] for o in put)
+            q = min(spots, key=bad); put.append(box(*q)); sheet.add_mtext(t, dxfattribs={"layer": "G-TEXT", "style": FONT, "char_height": 2.3, "insert": q[:2], "attachment_point": q[2]}).set_bg_color("canvas", scale=1.1)
+        beside = lambda f, F: [q for k in F for z in [z0 + k*(hwl - z0)] for q in ((X(min(f(max(z - e, z0)), f(min(z + e, hwl)))) - 1.2, Y(z), 6), (X(max(f(max(z - e, z0)), f(min(z + e, hwl)))) + 1.2, Y(z), 4))]
+        tag(f"滿水位 EL.{hwl:.2f}", [(a, Y(hwl) + b, 4) for b in (2.6, -2.6) for a in (x + 2, x + w*.3, x + w*.6)]); tag(f"體積（到滿水位 {V:.1f} m³）", beside(vol, (.7, .6, .5, .4, .8, .3, .2, .1))); tag("面積", beside(area, (.3, .2, .4, .5, .6, .7, .1)))
+        if need: tag(f"需要 {need:g} m³" + ("，不夠" if need > V else ""), [(X(need) + a, oy + b, al) for b in (3, 8, 14, 20) for a, al in ((1.2, 4), (-1.2, 6))])
+        tx("體積（m³）、面積（m²）", x + w/2, oy - 7.5, k=2.5); tx("水位 EL.（m）", x - 13.5, y - h/2, rot=90, k=2.5); Z = [z0 + i*dz for i in range(int((hwl - z0)/dz - 1e-6) + 1)] + [hwl]
+        return vol, s.table(sheet, x - 16, oy - 12, (22, 20, 24, 24) + (26,)*bool(outlet), [("水位 EL.", "水深 m", "面積 m²", "體積 m³") + ("放流量 cms",)*bool(outlet)] + [(f"{z:.2f}", f"{z - z0:.2f}", f"{area(z):.2f}", f"{vol(z):.1f}") + ((f"{outlet(z - z0):.4f}",) if outlet else ()) for z in Z])
     def legend(s, sheet, x, y, items, w=62, rh=5.2):
         """圖例：(圖層或圖塊名稱, 說明)。圖塊給 ("FLOW", 說明)。"""
         s.text("圖例", (x, y), 1, 3.2, "TL", sp=sheet); y -= 8

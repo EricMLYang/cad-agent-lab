@@ -46,6 +46,15 @@ def words(e):
         x = -w/2 if "RIGHT" in v else 0 if "CENTER" in v or v == "MIDDLE" else w/2; y = -h/2 if v.startswith("TOP") else 0 if v.startswith("MIDDLE") else h/2
     c, d = math.cos(r), math.sin(r); return s.strip(), h, e.dxftype() == "MTEXT" and bool(e.dxf.get("bg_fill", 0) & 3), (p.x + x*c - y*d, p.y + x*d + y*c, w/2, H/2, r)
 
+def rows(e, b):
+    """一行一行的外框，寫法跟整段的外框 b 一樣。多行文字每行長短不同，整段的外框會把沒字的地方也算進去。"""
+    L = e.plain_text(split=True) if e.dxftype() == "MTEXT" and not e.dxf.get("width", 0) else []
+    if len(L) < 2: return [b]
+    x, y, w, k, r = b; c, d = math.cos(r), math.sin(r); h = e.dxf.char_height; al = (e.dxf.get("attachment_point", 1) - 1) % 3; out = []
+    for i, l in enumerate(L):
+        if l.strip(): q = wide(l)*h/2; u, v = (q - w, 0, w - q)[al], k - h/2 - i*1.67*h*e.dxf.get("line_spacing_factor", 1); out.append((x + u*c - v*d, y + u*d + v*c, q, h/2, r))
+    return out or [b]
+
 def around(b):
     """轉過的外框，正著框起來的範圍。"""
     x, y, w, h, r = b; c, s = abs(math.cos(r)), abs(math.sin(r)); u, v = w*c + h*s, w*s + h*c; return x - u, y - v, x + u, y + v
@@ -83,7 +92,7 @@ def vports(lay):
 
 def turned(m, v):
     """把模型的字和線換成視窗看到的方向，後面就能當作沒轉過來比。"""
-    f, r, w = facing(v); T, G = m; return w, [(*t[:5], (*f(*t[5][:2]), *t[5][2:4], t[5][4] + r), t[6]) for t in T], [(l, o, (*f(*g[:2]), *f(*g[2:]))) for l, o, g in G]
+    f, r, w = facing(v); T, G = m; g = lambda b: (*f(*b[:2]), *b[2:4], b[4] + r); return w, [(*t[:5], g(t[5]), t[6], [g(b) for b in t[7]]) for t in T], [(l, o, (*f(*g[:2]), *f(*g[2:]))) for l, o, g in G]
 
 def near_miss(name, G, A, w, e, drawn, miss):
     """整個物件都在視窗外，但離邊不到 e，左右（或上下）又對得上的，多半是視窗開太小。剛好壓在視窗邊上的線也算，印不印得出來看運氣。看得到的記進 drawn。"""
@@ -94,6 +103,10 @@ def near_miss(name, G, A, w, e, drawn, miss):
     inx, iny = (x0 >= w[0]) & (x1 <= w[2]), (y0 >= w[1]) & (y1 <= w[3])
     for i in np.flatnonzero(~seen & (x0 <= w[2] + e) & (x1 >= w[0] - e) & (y0 <= w[3] + e) & (y1 >= w[1] - e) & (inx | iny)): o = own[i]; miss.setdefault(id(o), (name, f"{o.dxftype()}（{layer_of(o)}，{o.dxf.handle}）"))
 
+def hit(p, q, h):
+    """兩行字有沒有疊到：蓋掉半個字，或疊到的地方超過小的那行 12%。h 是小的字高。"""
+    x, y = min(p[2], q[2]) - max(p[0], q[0]), min(p[3], q[3]) - max(p[1], q[1]); return x > .3 and y > .3 and (x > .5*h and y > .2*h or x*y > .12*min((p[2]-p[0])*(p[3]-p[1]), (q[2]-q[0])*(q[3]-q[1])))
+
 def overlaps(items):
     """兩個字疊在一起的配對；同一行的兩個數字黏在一起（讀起來像一個數字）也算。先照左邊排好，只跟左右靠近的比，字多的圖才不會等很久。"""
     out, live = [], []; flat = lambda q, h: q[3] - q[1] < 1.6*h and q[2] - q[0] > 1.3*(q[3] - q[1])
@@ -101,7 +114,7 @@ def overlaps(items):
         a = items[i][2]; live = [j for j in live if items[j][2][2] - a[0] > -.45*items[j][1]]
         for j in live:
             b = items[j][2]; ox, oy = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
-            if ox > .3 and oy > .3 and ox*oy > .12*min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1])) or items[j][0][-1:].isdigit() and items[i][0][:1].isdigit() and ox > -.45*items[i][1] and oy > .6*items[i][1] and flat(a, items[i][1]) and flat(b, items[j][1]): out.append((min(i, j), max(i, j)))
+            if any(hit(p, q, min(items[i][1], items[j][1])) for p in items[i][3] for q in items[j][3]) or items[j][0][-1:].isdigit() and items[i][0][:1].isdigit() and ox > -.45*items[i][1] and oy > .6*items[i][1] and flat(a, items[i][1]) and flat(b, items[j][1]): out.append((min(i, j), max(i, j)))
         live.append(i)
     return sorted(out)
 
@@ -136,6 +149,19 @@ def swc(doc, texts):
     if xy and not any("TWD97" in t for t in texts) and not (15e4 < np.median([p.x for p in xy])*k < 35e4 and 24e5 < np.median([p.y for p in xy])*k < 28e5): out.append("座標不是 TWD97，圖上也沒寫。核定時要交 TWD97 坐標的檔")
     return out
 
+SWC_SHEETS = {n: k for k, t in {5000: "地理位置圖 環境水系圖", 1200: "土地使用計畫圖 現況地形圖 坡度圖 坡向圖 基地地質圖 地質剖面圖 開挖整地縱、橫斷面剖面圖 整地平面配置圖 水土保持設施配置圖 排水系統配置圖 植生設計範圍及配置圖 道路平面配置圖 臨時性安全排水平面配置圖 攔砂設施平面配置圖 施工便道平面配置圖", 1000: "道路縱斷面圖",
+    200: "排水系統設計圖 永久性滯洪池設計圖 臨時性滯洪池設計圖 永久性沉砂池設計圖 臨時性沉砂池設計圖 坡腳及坡面穩定工程設計圖 坡面截水及排水處理設計圖 植生方法設計圖 道路橫斷面圖 道路排水工程圖 構造物之設計圖 防災設施構造物設計圖",
+    0: "環境地質圖 基地土壤圖 土地利用現況圖 基地現況照片 開挖整地前、後等高線地形對照圖 挖、填土石方區位圖 賸餘土石方之處理位置圖 預定施工作業流程圖 分期施工之預定施工作業流程圖"}.items() for n in t.split()}   # 水土保持計畫格式的統一圖名和最小比例（0 是沒有規定），出處在 common/cad-standard.md
+def swc_sheets(doc):
+    """山坡地水保案的圖名要用統一圖名，比例不能比規定的小。不是水保案回 None。"""
+    L = doc.layout_names_in_taborder()[1:]; out = []
+    if not any("水土保持設施配置" in n for n in L): return None
+    for n in L:
+        t = n.replace(" ", ""); hit = [k for k in SWC_SHEETS if k in t]; lim = max([SWC_SHEETS[k] for k in hit], default=0); sc = sorted({round(1000/s) for _, s, _ in vports(doc.paperspace(n))})
+        if not hit: out.append(f"{n}：不是水土保持計畫格式的統一圖名")
+        elif lim and sc and sc[-1] > lim*1.001: out.append(f"{n}：有 1:{sc[-1]} 的圖，規定不能小於 1/{lim}")
+    return out
+
 def check(path):
     doc = read(path); msp = doc.modelspace(); aud = doc.audit(); r = {"file": Path(path).name, "dxf_version": doc.acad_release}
     ents = list(msp); types = Counter(e.dxftype() for e in ents)
@@ -152,12 +178,12 @@ def check(path):
     r["blocks"] = dict(Counter(e.dxf.name for e in ins).most_common()); r["attribs"] = sum(len(e.attribs) for e in ins)
     pl = [e for e in ents if e.dxftype() == "LWPOLYLINE" and e.dxf.layer in ("A-WALL", "A-COLS", "C-STRC")]
     r["outline_closed"] = f"{sum(e.closed for e in pl)}/{len(pl)}"
-    r["fonts"] = {s.dxf.name: s.dxf.font for s in doc.styles}; r["current_styles"] = current(doc); r["plot_setup"] = plot(doc); r["swc_format"] = swc(doc, doc.layout_names() + [t for l in doc.layouts for _, _, e in pieces(l) if e.dxftype() in ("TEXT", "MTEXT", "ATTRIB") for t in [words(e)[0]] if t]); r["layouts"] = []
+    r["fonts"] = {s.dxf.name: s.dxf.font for s in doc.styles}; r["current_styles"] = current(doc); r["plot_setup"] = plot(doc); r["swc_format"] = swc(doc, doc.layout_names() + [t for l in doc.layouts for _, _, e in pieces(l) if e.dxftype() in ("TEXT", "MTEXT", "ATTRIB") for t in [words(e)[0]] if t]); r["swc_sheets"] = swc_sheets(doc); r["layouts"] = []
     small = []; over = []; cut = []; struck = []; whole = set(); down = {}; part_of = {}; full = set(); drawn = set(); miss = {}; TEXT = ("TEXT", "MTEXT", "ATTRIB"); model = None; hidden = {l.dxf.name for l in doc.layers if l.is_off() or l.is_frozen()}
     order = {}  # 誰先畫。遮罩只蓋得住比它先畫的線
     def sort_out(ents, tol):  # 分成字和線
         ents = list(ents); order.update((id(e), i) for i, e in enumerate(ents))
-        ps = [p for p in pieces(ents) if p[0] not in hidden]; return [(l, o, *(q := words(e)), (q[0][:24], *(round(x, 3) for x in around(q[3])[:2]))) for l, o, e in ps if e.dxftype() in TEXT], [(l, o, g) for l, o, e in ps for g in segments(e, tol)]
+        ps = [p for p in pieces(ents) if p[0] not in hidden]; return [(l, o, *(q := words(e)), (q[0][:24], *(round(x, 3) for x in around(q[3])[:2])), rows(e, q[3])) for l, o, e in ps if e.dxftype() in TEXT], [(l, o, g) for l, o, e in ps for g in segments(e, tol)]
     for name in doc.layout_names_in_taborder():
         if name == "Model": continue
         lay = doc.paperspace(name); vs = list(vports(lay)); items = []; T, G = sort_out((e for e in lay.entities_in_redraw_order() if e.dxftype() != "VIEWPORT"), .1); views = [(None, 1, None, T, G)]
@@ -168,20 +194,20 @@ def check(path):
             G = [g for g in G if g[0] != "G-REVC"]; A = np.array([g for *_, g in G], float).reshape(-1, 4); own = {}   # 修訂雲形本來就會跨過別的東西，不算
             if w: [own.setdefault(id(g[1]), []).append(i) for i, g in enumerate(G) if g[1].dxftype() == "INSERT" and g[1].attribs]
             if w and len(A): near_miss(name, G, A, w, 2.5/s, drawn, miss)
-            for l, o, t, h, mask, b, key in T:   # key 是字在模型裡的位置，不管視窗怎麼轉都一樣
+            for l, o, t, h, mask, b, key, R in T:   # key 是字在模型裡的位置，不管視窗怎麼轉都一樣
                 if not t: continue
-                q = around(b)
+                q = around(b); R = [around(u) for u in R]
                 if w:
                     part = max(0, min(q[2], w[2]) - max(q[0], w[0]))*max(0, min(q[3], w[3]) - max(q[1], w[1]))/max((q[2]-q[0])*(q[3]-q[1]), 1e-9)
                     if .1 < part < .95: cut.append((name, key))  # 只有一部分在視窗裡，印出來會被切掉
                     if part < .95: continue
-                    whole.add(key); c = v.dxf.center; f = lambda x, y: (c.x + (x - (w[0]+w[2])/2)*s, c.y + (y - (w[1]+w[3])/2)*s); q = (*f(q[0], q[1]), *f(q[2], q[3]))
+                    whole.add(key); c = v.dxf.center; f = lambda x, y: (c.x + (x - (w[0]+w[2])/2)*s, c.y + (y - (w[1]+w[3])/2)*s); q, *R = ((*f(u[0], u[1]), *f(u[2], u[3])) for u in (q, *R))
                     if S := own.pop(id(o), None):  # 剖面記號、標高這類有字的符號，外框也要整個在視窗裡
                         a = A[S]; e = .3/s; ok = a[:, [0, 2]].min() > w[0] - e and a[:, [0, 2]].max() < w[2] + e and a[:, [1, 3]].min() > w[1] - e and a[:, [1, 3]].max() < w[3] + e; full.add(id(o)) if ok else part_of.setdefault(id(o), (name, f"符號「{t[:12]}」"))
-                if l != "G-REVC": items.append((t, h*s, q))   # 版次三角常放在一段說明右邊的空白，整段的外框蓋得到，其實沒壓到
+                if l != "G-REVC": items.append((t, h*s, q, R))   # 版次三角常放在一段說明右邊的空白，整段的外框蓋得到，其實沒壓到
                 if 110 < math.degrees(b[4]) % 360 < 271: down[key] = (name, t[:24])
                 if n := sorted({g[0] for g in (G[i] for i in through(A, b, h)) if (order[id(g[1])] > order[id(o)] if mask else g[1] is not o or o.dxftype() == "DIMENSION")}): struck.append((name, t[:24], "、".join(n[:3])))
-        small += [(name, t, round(h, 2)) for t, h, _ in items if h < 1.95]; over += [(name, items[i][0][:24], items[j][0][:24]) for i, j in overlaps(items)]
+        small += [(name, t, round(h, 2)) for t, h, *_ in items if h < 1.95]; over += [(name, items[i][0][:24], items[j][0][:24]) for i, j in overlaps(items)]
         r["layouts"].append({"name": name, "paper": [round(lay.dxf.paper_width), round(lay.dxf.paper_height)], "viewport_scales": [f"1:{(1000 if r['insunits'] == 6 else 1)/s:.4g}" for _, s, _ in vs], "locked": [bool(v.dxf.flags & 16384) for v, _, _ in vs], "texts": len(items)})
     r["text_below_2mm"] = len(small); r["text_below_2mm_examples"] = small[:8]; r["text_overlaps"] = len(over); r["text_overlap_examples"] = over[:25]
     seen = whole | {t for _, t in cut}; lost = [t[2][:24] for t in model[0] if t[2] and t[6] not in seen] if model else []

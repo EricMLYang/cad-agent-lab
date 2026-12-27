@@ -88,8 +88,9 @@ ASK = [
     f"汽車坡道（{RAMP[2] - RAMP[0]:.1f}×{RAMP[3] - RAMP[1]:.1f} m，露天，往下進地下室）上的雨水流不到這兩條溝，會流進地下室。要在坡道底另外截水、抽水，這套圖沒有。",
     f"孔口只有 φ{OD*100:.0f} cm，開在池底，沒有攔污柵，計算書也沒有給淤砂深度。樹葉、泥沙堵住就排不掉，要不要加攔污柵、把孔墊高？",
     f"放流管有 {OUT:.1f} m 在地界外的道路上，要挖路、接既有雨水人孔。要跟誰申請、能不能接這裡，請確認。",
+    "沒有給地下水位，池體剖面沒有標。地下水位高的時候，空的池子會不會浮起來（抗浮），這套圖沒有檢核。",
 ]
-AT = [Vec2(SITE.exterior.coords[BAD]) + Vec2(-3.2, 2.2), Vec2(POWER.centroid.x, POWER.centroid.y) + Vec2(3.4, 1.6), Vec2(TKO[2] - 1.2, TKO[3] - 1.6), Vec2(A2) + Vec2(2.2, 2.5), P9 + Vec2(-1.2, -2.6), XW[1] + Vec2(-3.6, -1.0), Vec2(at(21, 41.6)) + Vec2(0, 2.4), Vec2(at(37.6, 11.8)), Vec2(CI[0] - 1.9, CI[1] + .9), Vec2(at(4.2, 8.0)), None, Vec2(at(64.7, -2.3))]     # None：不標在 D-01，標在 D-03
+AT = [Vec2(SITE.exterior.coords[BAD]) + Vec2(-3.2, 2.2), Vec2(POWER.centroid.x, POWER.centroid.y) + Vec2(3.4, 1.6), Vec2(TKO[2] - 1.2, TKO[3] - 1.6), Vec2(A2) + Vec2(2.2, 2.5), P9 + Vec2(-1.2, -2.6), XW[1] + Vec2(-3.6, -1.0), Vec2(at(21, 41.6)) + Vec2(0, 2.4), Vec2(at(37.6, 11.8)), Vec2(CI[0] - 1.9, CI[1] + .9), Vec2(at(4.2, 8.0)), None, Vec2(at(64.7, -2.3)), None]     # None：不標在 D-01，標在 D-03
 
 def ditch_plan(route, skip=()):
     """溝：兩條內緣（水走的寬度）和兩條外緣，在陰井處斷開。"""
@@ -142,7 +143,7 @@ def d01():
     D.table(sh, 141, 58, C, [H] + [row(f"池{n}角（外緣）", p, 0, BED) for n, p in (("西南", TKO[:2]), ("東南", (TKO[2], TKO[1])), ("東北", TKO[2:]), ("西北", (TKO[0], TKO[3])))] + [row("放流管起點", P0, 0, PIE), row("放流管末端", P9, 0, END), row("MH-1（既有）", MH, 0, MH_IE)], left=(0,))
     y = D.legend(sh, RX + 3, 283, [("C-BNDY", "地界（照測量圖）"), ("C-DRAN", "新設 U 型溝、陰井"), ("C-DRAN-PIPE", "新設暗管"), ("FLOW", "流向"), ("C-POND", "地下滯洪池"), ("G-XREF-ARCH", "底圖（建築、測量）"), ("G-SECT", "剖面線"), ("WARN", "待設計者決定")])
     y = D.para(sh, "說明", ["1. 底圖是外部參照：base_arch（建築）、base_b1（地下室）、base_survey（測量），三個 DWG 要跟這個檔放在一起。", f"2. 圖面坐標跟建築圖一樣（公分換成公尺）。測量圖用 P1、P2、P4 對位，轉 {abs(ROT):.2f}°。TWD97 坐標看左下表。", "3. 建築圖的檔頭寫公釐，實際是公分；地下室畫在另一張，用軸線疊上來。", f"4. 滯洪池淨面積扣掉放流井 {ACH:.2f} m²，{ANET:.2f}×{DEPTH:.2f}={VOL:.1f} m³，需要 {NEED:.0f} m³。", "5. 溝中心線離地界 1.2 m，四邊一樣。A1a、B1a 是配合轉角加的陰井，高程照前後兩點內插。", "6. 溝、陰井、池的細部看 D-02～D-04。D-03 的剖面用 1:50，1:100 看不清楚陰井和孔口。", "7. 沒有集水分區圖，尖峰流量照計算書。"], RX + 3, y - 1.5)
-    D.para(sh, "待設計者決定（圖上三角形，第 11 項在 D-03）", [f"{i}. {t}" for i, t in enumerate(ASK, 1)], RX + 3, y - 1, layer="G-TEXT")
+    D.para(sh, "待設計者決定（圖上三角形，第 11、13 項在 D-03）", [f"{i}. {t}" for i, t in enumerate(ASK, 1)], RX + 3, y - 1, layer="G-TEXT")
     return sh
 
 def d02():
@@ -186,7 +187,7 @@ def d03():
     v.chain([TKO[0], CI[0] - CW, TKO[2]], TKO[1], TKO[1] - 1.25); v.chain([TKO[0], TKO[2]], TKO[3], TKO[3] + 2.0); v.chain([O.y, TKO[1], TKO[3]], TKO[2], TKO[2] + .9, True)   # 牆厚和放流井的尺寸在剖面和放流井平面圖，不重複標
     v.chain([TKO[0], A2[0], TKO[2]], TKO[3], TKO[3] + 1.3); v.chain([TKO[1], B2[1]], TKO[0], TKO[0] - 1.2, True)
     bx = BSMT.bounds[2]; ex = SITE.exterior.intersection(LineString([(TKO[2], TKO[1]), (TKO[2] + 5, TKO[1])])).x; v.dim((bx, TKO[3] - 2.4), (TKO[0], TKO[3] - 2.4), (bx, TKO[3] - 2.4)); v.dim((TKO[2], TKO[1]), (ex, TKO[1]), (ex, TKO[1] - .5), 0, (TKO[2] + 1.45, TKO[1] - .305)); v.text("地下室外牆", (bx + .27, TKO[3] - 3.7), 2.3, "MC", 90)
-    v.note(f"進池孔\n{IN_W*100:.0f}×{IN_H*100:.0f} cm\n孔底 EL.{IN_Z:.2f}", (A2[0] + .1, TKO[3] - .2), (A2[0] + .4, TKO[3] - 1.0)); v.note("人孔 φ60、爬梯", (M2[0] + .3, M2[1]), (M2[0] + .7, M2[1] - .75)); v.note("人孔 φ60\n（放流井上方）", (M1[0] - .3, M1[1])); v.note("集水坑 50×50×30 cm", (SUMP[0], SUMP[1] + .4)); v.note(f"孔口 φ{OD*100:.0f} cm", (M1[0], CI[3] + CW/2), (M1[0] - .85, CI[3] + CW/2 + .05)); v.note(f"隔牆頂（溢流堰）\nEL.{CREST:.2f}", (CI[0] - CW/2, CI[1] + .8)); v.note("放流管 φ300", P0 + PU*.9)
+    v.note(f"進池孔\n{IN_W*100:.0f}×{IN_H*100:.0f} cm\n孔底 EL.{IN_Z:.2f}", (A2[0] + .1, TKO[3] - .2), (A2[0] + .4, TKO[3] - 1.0)); v.note("人孔 φ60、爬梯", (M2[0] + .3, M2[1]), (M2[0] + .7, M2[1] - 1.4)); v.note("人孔 φ60\n（放流井上方）", (M1[0] - .3, M1[1])); v.note("集水坑 50×50×30 cm", (SUMP[0], SUMP[1] + .4)); v.note(f"孔口 φ{OD*100:.0f} cm", (M1[0], CI[3] + CW/2), (M1[0] - .85, CI[3] + CW/2 + .05)); v.note(f"隔牆頂（溢流堰）\nEL.{CREST:.2f}", (CI[0] - CW/2, CI[1] + .8)); v.note("放流管 φ300", P0 + PU*.9)
     v.label(f"池底 EL.{BED:.2f}\\P淨 {TKI[2] - TKI[0]:.2f}×{TKI[3] - TKI[1]:.2f} m", (cx - .6, cy + 2.4), 2.5); v.text("地界", (TKO[0] - 2.1, O.y + .22), 2.5); v.text("陰井 A2", (A2[0] - .55, A2[1] + .05), 2.3, "MR"); v.label("陰井\\PB2", (B2[0], B2[1] + .95), 2.3)
     v.D.layer("G-SECT-D03", 1, 35, "CENTER", "剖面線（D03 專用）"); v.own.add("G-SECT-D03")
     def cut(no, a, b, side):
@@ -215,6 +216,7 @@ def d03():
     w.el((X(TKI[1] + 7.6), Y(BED)), BED); w.note(f"池頂 EL.{SOFF + TS:.2f}，覆土 {COVER*100:.0f}～{(GA - SOFF - TS)*100:.0f} cm", (X(TKO[1] + 8.6), Y(SOFF + TS)), (X(TKO[1] + 8.8), Y(23.75)))
     w.text(f"設計地面 EL.{GB:.2f}（南）～{GA:.2f}（北）", (X(TKO[1] + 4.4), Y(gl(TKO[1] + 4.4) + .12)), 2.5, "BL")
     w.note(f"孔口 φ{OD*100:.0f} cm\n孔底 EL.{BED:.2f}", (X(CI[3] + CW), Y(BED + OD/2))); w.note(f"放流管 φ300\n管底 EL.{PIE:.2f}", (X(TKO[1] + .15), Y(PIE + .12)), (X(TKI[1] + .06), Y(21.95))); w.note("集水坑", (X(s1 - .1), Y(BED - .28)), (X(s1 + .4), Y(20.72))); w.note(f"頂版底 EL.{SOFF:.2f}", (X(TKO[1] + 9.0), Y(SOFF))); w.text("放流井", (X((TKI[1] + CI[3])/2), Y(22.35)), 2.5, "MC"); w.note("爬梯", (X(M2[1] + .2), Y(21.9))); w.note(f"PC 厚 {PC*100:.0f} cm", (X(TKO[1] + 9.6), Y(BED - TB - PC/2)))
+    w.warn(13, (X(TKO[1] + 4.0), Y(20.72))); w.text("地下水位沒有給，池體會不會上浮沒有檢核", (X(TKO[1] + 4.3), Y(20.72)), 2.5)
     D.title(sh, "A-A 剖面圖", "1:50", 132, 196)
 
     # B-B：從南往北看，左邊是西
@@ -222,7 +224,7 @@ def d03():
     cutout([(TKO[0], BED - TB), (TKO[2], BED - TB), (TKO[2], SOFF), (TKI[2], SOFF), (TKI[2], BED), (TKI[0], BED), (TKI[0], IN_Z), (TKO[0], IN_Z)]); cutout([(TKO[0], IN_Z + IN_H), (TKI[0], IN_Z + IN_H), (TKI[0], SOFF), (TKO[0], SOFF)]); slab(X, TKO[0], TKO[2], [])
     pb = NODE["B2"][1]; r = PIT/2; c = B2[0]; cutout([(c - PO, IN_Z - SILT - PITW), (TKO[0], IN_Z - SILT - PITW), (TKO[0], IN_Z), (c + r, IN_Z), (c + r, IN_Z - SILT), (c - r, IN_Z - SILT), (c - r, yb), (c - PO, yb)]); cutout([(c + r, IN_Z + IN_H), (TKO[0], IN_Z + IN_H), (TKO[0], yb), (c + r, yb)])
     D.pl([(X(c - .15), Y(yb)), (X(c - .15), Y(pb)), (X(c + .15), Y(pb)), (X(c + .15), Y(yb))], "C-STRC-HIDN"); D.ln((X(c + r), Y(yb)), (X(TKO[2] + .7), Y(yb)), "C-STRC-VIEW"); D.ln((X(c - PO - .6), Y(yb)), (X(c - PO), Y(yb)), "C-STRC-VIEW")
-    u.water((X(TKI[0]), Y(HWL)), (X(TKI[2]), Y(HWL)), f"HWL EL.{HWL:.2f}", (X(TKO[0] + 3.4), Y(HWL))); u.chain([X(q) for q in (TKO[0], TKI[0], TKI[2], TKO[2])], Y(BED - TB - PC), Y(BED - .85)); u.chain([Y(z) for z in (BED - TB, BED, SOFF, SOFF + TS, yb)], X(TKO[2]), X(TKO[2] + .45), True)
+    u.water((X(TKI[0]), Y(HWL)), (X(TKI[2]), Y(HWL)), f"HWL EL.{HWL:.2f}", (X(TKO[0] + 4.4), Y(HWL))); u.water((X(TKO[0] - 1.18), Y(TWL)), (X(TKO[0]), Y(TWL)), f"EL.{TWL:.2f}", (X(TKO[0] - 1.0), Y(TWL))); u.text("外水位", (X(TKO[0] - .89), Y(TWL) + 6.4*u.k), 2.5); u.chain([X(q) for q in (TKO[0], TKI[0], TKI[2], TKO[2])], Y(BED - TB - PC), Y(BED - .97)); u.chain([Y(z) for z in (BED - TB, BED, SOFF, SOFF + TS, yb)], X(TKO[2]), X(TKO[2] + .45), True)
     u.el((X(TKO[0] + 3.4), Y(BED)), BED); u.note(f"進池孔 {IN_W*100:.0f}×{IN_H*100:.0f} cm\n孔底 EL.{IN_Z:.2f}", (X(TKO[0] + .2), Y(IN_Z + .1)), (X(TKI[0] + .3), Y(22.25))); D.box(X(A2[0] - IN_W/2), Y(IN_Z), X(A2[0] + IN_W/2), Y(IN_Z + IN_H), "C-STRC-VIEW"); u.note("進池孔（甲線）", (X(A2[0] + IN_W/2), Y(IN_Z + .06)), (X(A2[0] + .6), Y(22.2))); D.ln((X(TKI[0] + .15), Y(BED + .05)), (X(TKI[0] + .15), Y(SOFF)), "C-STRC-VIEW"); [D.ln((X(TKI[0]), Y(BED + .2 + .3*i)), (X(TKI[0] + .15), Y(BED + .2 + .3*i)), "C-STRC-VIEW") for i in range(4)]; u.note("爬梯", (X(TKI[0] + .15), Y(BED + .3)), (X(TKI[0] + .45), Y(BED + .15)))   # 北牆的孔、西牆的爬梯，往北看得到
     u.note(f"乙線溝底 EL.{pb:.2f}\n（虛線：在剖面前方）", (X(c + .1), Y(pb)), (X(c + .55), Y(yb + .3))); u.note(f"陰井 B2 井底 EL.{IN_Z - SILT:.2f}", (X(c + .1), Y(IN_Z - SILT)), (X(TKI[0] + .3), Y(21.75))); u.text(f"設計地面 EL.{yb:.2f}", (X(TKO[0] + 4.6), Y(yb) + 1.2*u.k), 2.5, "BL"); u.warn(4, (X(TKO[0] + 2.75), Y(22.18)))
     D.title(sh, "B-B 剖面圖", "1:50", 132, 106)
