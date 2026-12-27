@@ -4,7 +4,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools")); from hando
 F = Path(tempfile.mkdtemp())/"t.dxf"; ok = n = 0
 def go(name, want, fn, key="text_struck"):
     global ok, n; d = ezdxf.new("R2018", setup=True); d.header["$INSUNITS"] = 6; d.layers.add("X"); p = d.layouts.get("Layout1"); p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm"); [p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]
-    v = p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28); fn(d, d.modelspace(), p, v); d.saveas(F); r = check(F, False); n += 1; good = r[key] == want; ok += good; print("OK " if good else "錯 ", name, r[key], r[key + "_examples"] if not good else "")
+    v = p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28); fn(d, d.modelspace(), p, v); d.saveas(F); r = check(F); n += 1; good = r[key] == want; ok += good; print("OK " if good else "錯 ", name, r[key], r[key + "_examples"] if not good else "")
 mt = lambda m, s="測試文字 EL.100", at=(10, 10), **k: m.add_mtext(s, dxfattribs={"char_height": .25, "insert": at, "attachment_point": 1, **k})
 go("線橫穿多行文字", 1, lambda d, m, p, v: (mt(m), m.add_line((9, 9.87), (14, 9.87))))
 go("線在字下面當底線", 0, lambda d, m, p, v: (mt(m), m.add_line((9, 9.74), (14, 9.74))))

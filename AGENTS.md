@@ -29,7 +29,9 @@
 
 ## 交 DWG
 
-用 AutoCAD 開 DXF 再另存。LibreDWG 會掉多重引線（MULTILEADER），`handoff_check.py` 的 `libredwg_dwg_roundtrip` 會列出掉了什麼。
+用 `python tools/dwg.py 圖.dxf` 轉。它會用另一套程式讀回來，逐個物件跟原檔比，**列出不同就不要交**。沒裝 .NET 就請人用 AutoCAD 開 DXF 再另存。轉出來的 DWG 還沒有人在 AutoCAD 開過，所以 DXF 要一起交。不要用 LibreDWG 寫 DWG，會掉多重引線（MULTILEADER）。
+
+收到別人的 DWG，用 `python tools/dwg.py 底圖.dwg` 轉成 DXF 再讀，原檔不要動。
 
 ## 維護主檔
 

@@ -1,7 +1,7 @@
 """交接檢查：這個 DXF 交給用 AutoCAD 的人，改不改得動？只查檔案事實，不評設計好壞。
-用法：python handoff_check.py 圖.dxf [--json 輸出.json] [--dwg | --no-dwg]
-DWG 來回轉很慢，超過 20 MB 的檔預設不轉，要轉就加 --dwg。"""
-import argparse, json, math, re, subprocess, shutil, tempfile
+用法：python handoff_check.py 圖.dxf [--json 輸出.json]
+要 DWG 用 dwg.py 轉，它會自己比對有沒有掉東西。"""
+import argparse, json, math, re
 from collections import Counter
 from pathlib import Path
 import ezdxf
@@ -115,7 +115,7 @@ def swc(doc, texts):
     if xy and not any("TWD97" in t for t in texts) and not (15e4 < np.median([p.x for p in xy])*k < 35e4 and 24e5 < np.median([p.y for p in xy])*k < 28e5): out.append("座標不是 TWD97，圖上也沒寫。核定時要交 TWD97 坐標的檔")
     return out
 
-def check(path, dwg=None):
+def check(path):
     doc = read(path); msp = doc.modelspace(); aud = doc.audit(); r = {"file": Path(path).name, "dxf_version": doc.acad_release}
     ents = list(msp); types = Counter(e.dxftype() for e in ents)
     r["audit_errors"] = len(aud.errors); r["audit_fixes"] = len(aud.fixes); r["insunits"] = doc.header.get("$INSUNITS"); r["entities"] = dict(types.most_common())
@@ -158,18 +158,8 @@ def check(path, dwg=None):
     r["text_below_2mm"] = len(small); r["text_below_2mm_examples"] = small[:8]; r["text_overlaps"] = len(over); r["text_overlap_examples"] = over[:25]
     cut = [(n, t[0]) for n, t in cut if t not in whole]; r["text_cut"] = len(cut); r["text_cut_examples"] = cut[:8]  # 在別的視窗看得到完整的不算
     r["text_struck"] = len(struck); r["text_struck_examples"] = struck[:40]  # 被線穿過的字：（圖紙, 字, 線的圖層）。移開、改引線，或給文字加遮罩
-    if dwg is None: dwg = Path(path).stat().st_size < 2e7
-    if not dwg: r["libredwg_dwg_roundtrip"] = {"converted": None, "lost": "沒有轉（檔案太大或指定不轉）。要轉就加 --dwg"}
-    elif shutil.which("dxf2dwg"):
-        with tempfile.TemporaryDirectory() as d:
-            q = subprocess.run(["dxf2dwg", "-y", "-o", f"{d}/a.dwg", str(path)], capture_output=True, text=True, errors="replace")
-            subprocess.run(["dwg2dxf", "-y", "-o", f"{d}/b.dxf", f"{d}/a.dwg"], capture_output=True)
-            try:  # 轉過去再轉回來，數量少了就是掉東西；只看程式有沒有報錯會漏掉
-                back = Counter(e.dxftype() for l in recover.readfile(f"{d}/b.dxf")[0].layouts for e in l); now = Counter(e.dxftype() for l in doc.layouts for e in l); lost = {k: n - back[k] for k, n in now.items() if back[k] < n}
-                r["libredwg_dwg_roundtrip"] = {"converted": q.returncode == 0, "lost": lost}
-            except Exception as x: r["libredwg_dwg_roundtrip"] = {"converted": q.returncode == 0, "lost": f"轉回來讀不到：{x}"}
     return r
 
 if __name__ == "__main__":
-    a = argparse.ArgumentParser(); a.add_argument("dxf"); a.add_argument("--json"); a.add_argument("--dwg", action=argparse.BooleanOptionalAction); a = a.parse_args(); r = check(a.dxf, a.dwg); s = json.dumps(r, ensure_ascii=False, indent=1)
+    a = argparse.ArgumentParser(); a.add_argument("dxf"); a.add_argument("--json"); a = a.parse_args(); r = check(a.dxf); s = json.dumps(r, ensure_ascii=False, indent=1)
     Path(a.json).write_text(s) if a.json else None; print(s)

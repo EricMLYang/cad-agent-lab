@@ -4,3 +4,5 @@ __pycache__/
 *.bak
 *.err
 work/
+tools/dwg_src/bin/
+tools/dwg_src/obj/

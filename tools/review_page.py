@@ -261,7 +261,7 @@ def build(path, items=None, brief="", notes="", title=""):
 
     sys.path.insert(0, str(HERE)); from handoff_check import check
     try:
-        r = check(path, dwg=False)  # 審圖用不到 DWG 來回轉
+        r = check(path)
     except Exception as e: r = None; warn.append(f"handoff_check.py 跑不完：{type(e).__name__} {e}")
     unit = UNITS.get(doc.header.get("$INSUNITS", 0), "")
     gone = "、".join(f"「{re.sub(chr(10), ' ', words(e)).strip()[:20]}」" for e in lost if e.dxftype() in ("TEXT", "MTEXT"))[:120]; gone = f"，內容是{gone}" if gone else ""

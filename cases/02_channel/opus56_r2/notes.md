@@ -90,5 +90,5 @@
 
 - 尺寸是標註物件，數字由 CAD 量，但沒有綁在輪廓上，移動輪廓後要一起拉。
 - 資料列、水理表和引線裡的數字是文字，改高程後要自己改。
-- 交 DWG 請用 AutoCAD 另存。LibreDWG 轉檔會掉多重引線。
+- 要 DWG 用 `python tools/dwg.py output.dxf` 轉，讀回來比對全部一樣。還沒在 AutoCAD 開過，DXF 一起給。
 - 重跑 `draw.py` 會蓋掉在 AutoCAD 改過的 `output.dxf`。
