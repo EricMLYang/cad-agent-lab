@@ -1,12 +1,12 @@
 """python tools/run_draw.py <工作區> <題號,題號> <模型> ：每題一個隔離資料夾、一個新會話，從零畫圖。
-隔離資料夾裡會放一份 AGENTS.md、交圖標準、審圖標準和檢查工具，所以改了 repo 的規則，跑出來的成績就會反映。"""
+隔離資料夾裡會放一份 AGENTS.md、交圖標準、審圖標準、零件庫和檢查工具，所以改了 repo 的規則，跑出來的成績就會反映。"""
 import json, os, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 R = Path(__file__).resolve().parents[1]; PY = R/".venv/bin/python"
-TOOLS = ("preview", "ezdxf_fix", "handoff_check", "number_check", "dxf_diff")  # 畫圖和改圖時用得到的檢查工具
+TOOLS = ("preview", "ezdxf_fix", "handoff_check", "number_check", "dxf_diff", "kit", "flat", "xrefs", "base_map", "base_clean", "clash_check", "dwg")  # 畫圖、改圖、讀底圖用得到的
 SHORT = {"claude-opus-5-6": "opus56", "gpt-6.3-astra": "gpt63"}
-PROMPT = f"""照這個資料夾的 AGENTS.md「新畫一套圖」做。需求在 brief.md，可能還有測量資料 csv；交圖標準在 common/cad-standard.md。請讀完，照需求畫出全部的圖。
+PROMPT = f"""照這個資料夾的 AGENTS.md「新畫一套圖」做。需求在 brief.md，可能還有測量資料 csv 或底圖 dwg；交圖標準在 common/cad-standard.md。請讀完，照需求畫出全部的圖。
 
 交付：
 1. output.dxf：一個檔案，含全部圖紙（每張一個配置）。
@@ -19,8 +19,9 @@ PROMPT = f"""照這個資料夾的 AGENTS.md「新畫一套圖」做。需求在
 
 def kit(ws):
     """把 repo 的規則和工具放進隔離資料夾，路徑跟 repo 裡一樣。"""
-    for f in ("AGENTS.md", "CLAUDE.md", "common/cad-standard.md", "checks/審圖標準.md", *(f"tools/{t}.py" for t in TOOLS)):
+    for f in ("AGENTS.md", "CLAUDE.md", "common/cad-standard.md", "common/地形圖編碼.csv", "checks/審圖標準.md", *(f"tools/{t}.py" for t in TOOLS)):
         if (R/f).exists(): (ws/f).parent.mkdir(parents=True, exist_ok=True); shutil.copy(R/f, ws/f)
+    shutil.copytree(R/"tools/dwg_src", ws/"tools/dwg_src", ignore=shutil.ignore_patterns("obj"), dirs_exist_ok=True)   # 編好的一起帶，那裡不能上網
 
 def claude(ws, model, usd=12, turns=150):
     allow = ["Read", "Write", "Edit", "Glob", "Grep"] + [f"Bash({b}:*)" for b in (str(PY), "ls", "cat", "head", "tail", "mkdir", "cd", "echo", "wc", "cp", "sed", "grep")]

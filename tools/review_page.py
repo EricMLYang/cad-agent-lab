@@ -255,7 +255,7 @@ def build(path, items=None, brief="", notes="", title=""):
     while todo:
         n = todo.pop().dxf.name
         if n not in use and n in doc.blocks: use[n] = 1; todo += doc.blocks[n].query("INSERT")
-    every = [e for p in [*doc.layouts, *(doc.blocks[n] for n in use)] for e in p]; frame = Counter(FRAME[e.dxftype()] for e in every if e.dxftype() in FRAME); dims = [e.dxf.get("text", "") for e in every if e.dxftype() == "DIMENSION"]; typed = [t for t in dims if t not in ("", "<>") and "<>" not in t]; xref = sorted(n for n in use if doc.blocks[n].block.is_xref or doc.blocks[n].block.is_xref_overlay)
+    every = [e for p in [*doc.layouts, *(doc.blocks[n] for n in use)] for e in p]; frame = Counter(FRAME[e.dxftype()] for e in every if e.dxftype() in FRAME); dims = [e.dxf.get("text", "") for e in every if e.dxftype() == "DIMENSION"]; typed = [t for t in dims if "<>" not in t and any(c.isdigit() for c in t)]; xref = sorted(n for n in use if doc.blocks[n].block.is_xref or doc.blocks[n].block.is_xref_overlay)
     known = {e.dxf.handle for e in lost}; bad = Counter(TYPES.get(e.dxftype(), e.dxftype()) for e in lost if e.dxftype() not in FRAME and not (e.dxftype() == "INSERT" and e.dxf.name in xref))
     bad += Counter(TYPES.get(t, t) for h, t in dict.fromkeys((h, t) for h, m, t in skips if m != "invisible") if t not in FRAME and h not in known)
     names = lambda c: "、".join(f"{k} {n} 個" for k, n in c.most_common(5)); by = lambda es: names(Counter(layer_of(e) for e in es))

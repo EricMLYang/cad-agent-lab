@@ -24,6 +24,7 @@ KIND = {
     "地下室、開挖範圍": ("要避開", r"地下(?!水|道)|開挖|連續壁|筏基|擋土樁|BASEMENT|BSMT|DIAPH|(?<![A-Z0-9])B[1-6]F?(?![A-Z0-9])", r"地下(室|[一二三四五\d]+[層樓F])|開挖(範圍|線|面)|連續壁|(?<![A-Z0-9])B[1-6]F(?!L)"),
     "排水": ("要接或要避開", r"溝|渠|排水|雨水|污水|箱涵|管涵|陰井|集水|滯洪|沉砂|暗管|RCP|HDPE|DRAI?N|DITCH|STRM|STORM|SEWER|SWR|(?<![A-Z])(DRN|RD)(?![A-Z])", r"(?<![A-Z])RD\s*[⌀Φφ∅%]|落水管|[水側明暗邊]溝|排水|陰井|集水井|雨水|污水|箱涵|溝底|滯洪|RCP|HDPE"),
     "其他管線、人孔": ("要避開", r"人孔|電力|電信|瓦斯|自來水|管線|消防|弱電|變壓器|配電|受電|化糞|電桿|電線桿|水管|油管|UTIL|ELEC|TELE|(?<![A-Z])GAS|PIPE|MANHOLE", r"瓦斯|電信|電力|台電|自來水|消防栓|管溝|變壓器|配電箱|受電箱|化糞池"),
+    "河川、水體": ("要接或要避開", r"(?<!路)堤|護岸|河|溪|湖泊|池塘|乾池|蓄水池|埤|圳|水[庫壩閘系]|洩洪道|攔[河砂沙]|防砂|固床|蛇籠|沼澤|濕地|引水槽|RIVER|CREEK|STREAM|LEVEE|REVET", r"野溪|河川|護岸|堤防|池塘|水圳|埤塘"),
     "等高線、高程": ("查高程", r"等高線|計曲線|首曲線|間曲線|助曲線|高程|標高|測點|TOPO|CONTOUR|SPOT|(?<![A-Z])EL(?![A-Z])", r"(?<![A-Z])[EGF]\.?L\.?\s*[-+±]?\s*\d|^[-+±]\d{1,2}\.\d{2}$"),
     "坡頂、坡面": ("要避開", r"坡(頂|趾|面)|邊坡|示坡|SLOP|(?<![A-Z])GRAD(?!E)", r"坡頂|坡趾"),
     "道路、車道": ("查高程和路權", r"道路|車道|坡道|人行|路緣|緣石|停車|國道|省道|縣道|鄉道|小徑|路面|ROAD|RAMP|PARKING|CURB|PAVE", r"計畫道路|道路|車道|坡道|停車|人行道|\d\s*[mM公]尺?寬?.?路"),
@@ -41,11 +42,12 @@ NEED = {"地界": "溝和池不能超出去", "建築線": "", "建物、牆、�
 UNIT = {1: ("英吋", .0254), 2: ("英呎", .3048), 4: ("公釐", .001), 5: ("公分", .01), 6: ("公尺", 1.0)}
 CODES = {r["編碼"]: r["名稱"] for r in csv.DictReader(open(ROOT/"common/地形圖編碼.csv", encoding="utf-8"))}
 
-def by_name(s): return next((k for k, (_, n, _) in KIND.items() if re.search(n, s, re.I)), None)
+def same(s): return unicodedata.normalize("NFKC", s)   # 看起來一樣、內碼不同的字（從 PDF 貼來的「路」、全形英數）換成一般的字再比
+def by_name(s): s = same(s); return next((k for k, (_, n, _) in KIND.items() if re.search(n, s, re.I)), None)
 
 def guess(layer, texts, types):
     """回傳（是什麼, 怎麼猜的, 多確定）。"""
-    m = re.match(r"\s*(9\d{4}(?:\d\d)?[a-z]?)(?:\s*_\s*(.*))?$", layer); own = (m[2] or CODES.get(m[1], "")) if m else ""
+    layer, texts = same(layer), [same(t) for t in texts]; m = re.match(r"\s*(9\d{4}(?:\d\d)?[a-z]?)(?:\s*_\s*(.*))?$", layer); own = (m[2] or CODES.get(m[1], "")) if m else ""
     if own: k = by_name(own); return (k or f"其他（{own}）"), f"地形圖官方編碼 {m[1]}：{own}", "高"
     name = by_name(layer); hit = Counter(k for t in texts for k, (_, _, p) in KIND.items() if p and re.search(p, t)); top = hit.most_common(1)[0] if hit else None; total = sum(types.values())
     if types["DIMENSION"] > .5*total: return "尺寸", "大部分是標註物件", "高"

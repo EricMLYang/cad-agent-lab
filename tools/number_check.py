@@ -293,6 +293,50 @@ def reaches(S, T, count):
             if len({i for i, _, _ in v}) > 1: yield f"同一段（長 {L} m）標的坡度不一樣：" + "、".join(f"{i}（{w}，物件 {h}）" for i, w, h in v)
 
 
+NODE = r"(?<![A-Za-z0-9.\-])([A-Z]{1,3}-?\d{1,3}[a-z]?|BP|EP)(?![A-Za-z0-9.\-])"  # A1、B1a、MH-1、IP2
+HIGH = {"地面高": r"設計(?:地面|地盤|地坪)高?", "現況地面高": r"(?:現況|原)(?:地面|地盤)高?", "底高": r"(?<![況有進出入流])(?:設計)?(?:溝|渠|管)底高?|(?<![\u4e00-\u9fff])底高"}
+
+
+def nodes(S, T, count):
+    """同一個點（陰井、轉折點、人孔）的地面高和底高，平面圖的引線、坐標表、縱斷面資料列要一樣。"""
+    g, line, sheet = defaultdict(list), defaultdict(list), {m[0] for n in S.doc.layout_names_in_taborder() if (m := re.match(r"[A-Z]{1,3}-?\d{1,3}(?!\d)", nfkc(n)))}
+    def put(name, kind, s, where, h):
+        if name not in sheet and (v := re.findall(N, s)): g[name, kind].append((v, where, h))
+    def names(s, part=""):  # 「W2～W6」是一段：起點看前面那一個，終點看後面那一個（支溝接進來可以比較高，所以兩頭要是同一條線），沒說是哪一頭就不算
+        a, to, b = re.match(r"([^~→至到]*)([~→至到]?)(.*)", s, re.S).groups(); find = lambda t: [m[1] for m in re.finditer(NODE, t)]
+        return (find(a) if to else []) if part == "起" else [n for n in find(b) if any(n[0] == q[0] for q in find(a))] if part == "終" else [] if to and find(a) else find(s)
+    def mid(e, s):  # 字的中心，靠左、置中、靠右的欄才對得起來
+        c = e.dxf.halign or e.dxf.valign; q = e.dxf.align_point if c and e.dxf.hasattr("align_point") else e.dxf.insert; w = sum(1.4 if ord(c) > 255 else .75 for c in s)*e.dxf.height; return q.x + (w/2 if e.dxf.halign == 0 else -w/2 if e.dxf.halign == 2 else 0), q.y
+    for where, model, h, s, p, e in S.txt:
+        if e.dxftype() == "TEXT": x, y = mid(e, s.strip()); line[where, model, round(y/S.k if model else y, 1)].append((x, s.strip(), h))
+        a = s.split("\n")[0]
+        if len(s) < 80 and (q := names(a)):  # 長的說明會提到很多點，不猜
+            for k, r in HIGH.items():
+                for m in re.finditer(rf"(?:{r})[^\d\n]{{0,6}}({N})", s[a.rindex(q[-1]) + len(q[-1]):]): [put(n, k, m[1], where, h) for n in q]
+    near = lambda c, X: min(c, key=lambda q: abs(q[0] - X), default=None)
+    for (where, model, y), r in line.items():
+        r.sort(); cols = [(q, k, q[1][:1] if q[1][0] in "起終" else "") for q in r for k, p in HIGH.items() if re.fullmatch(rf"(?:起點|終點)?(?:{p}|底高)\D*", q[1]) and (k == "底高" or "底高" not in q[1])]
+        if not cols: continue
+        if len(r) >= 3 and not any(re.fullmatch(rf"{N}\D?", t) for _, t, _ in r):  # 表頭：往下每一列是一個點，到下一個表頭為止
+            low = max((yy for (w, m, yy), o in line.items() if (w, m) == (where, model) and yy < y and len(o) >= 3 and not any(re.fullmatch(rf"{N}\D?", t) for _, t, _ in o) and sum(bool(re.search(r"[\u4e00-\u9fff]", t)) for _, t, _ in o) >= 3), default=-math.inf)
+            for (w, m, yy), o in line.items():
+                if (w, m) != (where, model) or not low < yy < y: continue
+                cell = lambda c: near([q for q in o if near(r, q[0]) is c], c[0])
+                for c, k, part in cols:
+                    a, b = cell(max((q for q in r if q[0] < c[0] and re.search("位置|節點|點號|編號|名稱|人孔|陰井|溝段|^點$", q[1])), default=r[0])), cell(c)
+                    if a and b and a is not b and re.match(rf"(?:EL\.?\s*)?{N}", b[1]): [put(n, k, b[1], where, b[2]) for n in names(a[1], part)]
+        elif len(cols) == 1 and cols[0][0] is r[0]:  # 縱斷面的資料列：找最近的、寫著點名的那一列
+            top = min(((abs(yy - y), o) for (w, m, yy), o in line.items() if (w, m) == (where, model) and sum(bool(re.fullmatch(NODE, t)) for _, t, _ in o) >= 2 and min(q[0] for q in o) < r[-1][0] and max(q[0] for q in o) > r[0][0]), default=(0, []), key=lambda q: q[0])[1]
+            for c in top:
+                if re.fullmatch(NODE, c[1]) and (b := near([q for q in r[1:] if near(top, q[0]) is c], c[0])): put(c[1], cols[0][1], b[1], where, b[2])
+    ok = lambda a, b: any(abs(val(s) - val(t)) <= max(ulp(s), ulp(t))*.5001 + 1e-6 for s in a[0] for t in b[0])
+    for (name, kind), v in g.items():
+        v = list({(q[2], *q[0]): q for q in v}.values())
+        if len(v) < 2: continue
+        count["同一個點的高程"] += len(v); top = max(v, key=lambda a: sum(ok(a, b) for b in v)); odd = [b for b in v if not ok(top, b)]
+        if odd: yield f"{name} 的{kind}寫得不一樣：{'/'.join(top[0])}（{'、'.join(dict.fromkeys(b[1] for b in v if ok(top, b)))}），" + "，".join(f"{'/'.join(b[0])}（{b[1]}，物件 {b[2]}）" for b in odd)
+
+
 def levels(S, T, count):
     """剖面和縱斷面上，標高寫的數字要跟它在圖上的高度一致；引線指的那一點要真的有線。"""
     def z(s):  # 引線的第一行除了名稱和高程還有別的（像「孔口 φ0.30」），指的是整個構件，不比
@@ -332,7 +376,7 @@ def specs(S, need, count):
 def check(path, need=None):
     """回傳（對不上的清單, 各種各對過幾個）"""
     S, T, count, out = Sheet(path), list(tables(need)), Counter(), []
-    for f in (typed_dims, sums, survey, flow, slopes, reaches, levels, contour, rows, sheets): out += f(S, T, count)
+    for f in (typed_dims, sums, survey, flow, slopes, reaches, nodes, levels, contour, rows, sheets): out += f(S, T, count)
     for f in (named, specs): out += f(S, need, count)
     return list(dict.fromkeys(out)), count
 

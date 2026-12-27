@@ -1,5 +1,5 @@
 """讀底圖、清圖、外部參照、碰撞檢查。用第 4 題的虛構底圖考：單位寫錯、三張圖擺一起、地下室在另一張、掉了外部參照。"""
-import csv, importlib.util, io, sys, tempfile
+import csv, importlib.util, io, sys, tempfile, unicodedata
 from contextlib import redirect_stdout
 from pathlib import Path
 R = Path(__file__).resolve().parent.parent; sys.path.insert(0, str(R/"tools"))
@@ -19,6 +19,8 @@ with tempfile.TemporaryDirectory() as T:
     t("三張圖切得開，圖名對", [x[3][:1] for x in pa] == [["一層平面圖兼配置圖"], ["地下一層平面圖"], ["A-A 剖面圖"]], [x[3] for x in pa]); t("沒有圖框的測量圖是一整塊", len(ps) == 1, len(ps))
     want = {"地界線": "地界", "建築線": "建築線", "A-WALL": "建物、牆、柱", "A-COL": "建物、牆、柱", "B1-WALL": "地下室、開挖範圍", "E-EQUIP": "其他管線、人孔", "P-RD": "排水", "車道": "道路、車道", "TREE": "植栽、景觀"}; t("建築圖的圖層認得對", all(a[k] == v for k, v in want.items()), {k: a[k] for k in want if a[k] != want[k]})
     want = {"地籍線": "地界", "95117_小水溝": "排水", "96924_雨水下水道人孔": "排水", "96230_瓦斯管": "其他管線、人孔", "自來水管": "其他管線、人孔", "98120_獨立標高點": "等高線、高程", "93110_永久性房屋": "建物、牆、柱"}; t("測量圖的圖層認得對", all(s[k] == v for k, v in want.items()), {k: s[k] for k in want if s[k] != want[k]})
+    G = lambda l: base_map.guess(l, [], base_map.Counter(LINE=9))[0]; q = [c for c, n in base_map.CODES.items() if unicodedata.normalize("NFC", n) != n]; t("官方編碼表沒有「看起來一樣」的怪字", not q and G("9420906") == G("人" + chr(0xFA08) + "道") == "道路、車道", (q[:5], G("9420906")))
+    want = {"9510107": "排水", "9690204": "排水", "9690205_污水下水道人孔": "排水", "9150200": "地界", "9310600": "建物、牆、柱", "9610100": "其他管線、人孔", "9510302": "河川、水體", "95111": "河川、水體", "9440304": "其他（路堤）"}; t("臺北市現行的 7 碼認得；河川、護岸自成一類，路堤不算", all(G(k) == v for k, v in want.items()), {k: G(k) for k in want if G(k) != want[k]})
     t("剖面圖裡的高程基準挑得出來，樓層換算對", all(x in ta for x in ("高程基準：GL ±0 = EL. 24.05", "第 3 塊圖", "1FL EL. 24.35", "B1FL EL. 20.55")) and "高程基準" not in ts, [x for x in ta.splitlines() if "GL" in x]); q = [("L", 0, 0, 1, x) for x in ("1FL +30", "GL ±0")]; t("只有相對高程就寫要問；兩個基準不一樣也要問", "要問" in base_map.datum(q, [], .01) and "好幾個" in base_map.datum(q + [("L", 0, 0, 1, "GL±0=EL.24.05"), ("L", 0, 0, 1, "GL±0.00 = 24.50")], [], .01)); t("看不懂的寫不知道，不亂猜", a["LAYER7"] == "不知道"); t("掉了的外部參照有列出來", "TITLE-A1" in ta and "沒有一起給" in ta); t("提醒地下室畫在另一塊圖", "地下室畫在第 2 塊圖" in ta and "-9,000.0" in ta); t("少的東西寫要問", "**沒找到，要問**" in ta and "| 圍牆、擋土牆 | **沒找到" in ta)
 
     r = base_clean.clean(T/"base_arch.dxf", T/"a/圖層對照.csv", T/"arch.dxf", 5, 1); d = ezdxf.readfile(T/"arch.dxf"); L = {e.dxf.layer for e in d.modelspace()}
@@ -40,6 +42,7 @@ with tempfile.TemporaryDirectory() as T:
     x = f([(1.2, 40), (1.2, 1.2), (50, 1.2)]); t("沿西側的溝撞到變壓器，抓得到", any("E-EQUIP" in b for b in x[0]) and len(x[0]) == 1, x[0]); x = f([(4.2, 40), (4.2, 1.2), (50, 1.2)]); t("讓開就不報", not x[0], x[0])
     x = f([(5, 20), (20, 20)]); t("溝穿過地下室和一樓，兩個都抓到", any("B1-WALL" in b for b in x[0]) and any("A-WALL" in b for b in x[0]), x[0]); x = f([(30, 11), (40, 11)]); t("整段在地下室上面、沒碰到牆線，也抓得到", any("B1-WALL" in b and "裡面" in b for b in x[0]), x[0])
     x = f([(4.2, 5), (-3, 5), (-3, 20), (4.2, 20)]); t("跑出地界抓得到", any("跨過地界 2 處" in b for b in x[0]), x[0])
+    d = ezdxf.readfile(T/"survey.dxf"); d.modelspace().add_line(mk.world(10, -5), mk.world(10, 45), dxfattribs={"layer": "9510302_護岸"}); d.saveas(T/"river.dxf"); (T/"river.dwg").touch(); h = ezdxf.new("R2018", units=6); h.modelspace().add_line(mk.world(5, 20), mk.world(15, 20), dxfattribs={"layer": "C-DRAN"}); xrefs.attach(h, "R", "river.dwg"); h.saveas(T/"r.dxf"); x = clash_check.check(T/"r.dxf"); t("溝碰到護岸會說要確認，不當成撞到", any("護岸" in q for q in x[1]) and not any("護岸" in q for q in x[0]), x[:2])
     d = ezdxf.readfile(host([(1, 1), (2, 2)])); lost = xrefs.load(d, T/"out.dxf"); B = flat(d, d.modelspace()); P = B.lines(next(l for l in B.seg if l.endswith("地界線"))); t("掛 DWG，自己會找旁邊的 DXF，位置和比例對", not lost and np.allclose(P.reshape(-1, 2).min(0), (112, 215), atol=1e-6), (lost, P[:1]))
     d = ezdxf.readfile(host([(1, 1), (2, 2)], ref="gone.dwg")); t("外部參照不見了會說", xrefs.load(d, T/"out.dxf") == [("BASE", "gone.dwg")])
     import preview, handoff_check; from PIL import Image

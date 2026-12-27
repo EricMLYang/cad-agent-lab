@@ -12,7 +12,7 @@ from base_map import KIND, by_name
 from flat import flat
 from handoff_check import read
 
-MINE = r"排水設施|滯洪沉砂池|DRAI?N$|DRAI?N-(?!EXST)|SUMP|POND"; HIT = [k for k, v in KIND.items() if v[0] == "要避開"]; INSIDE = {"地下室、開挖範圍", "建物、牆、柱"}
+MINE = r"排水設施|滯洪沉砂池|DRAI?N$|DRAI?N-(?!EXST)|SUMP|POND"; HIT = [k for k, v in KIND.items() if v[0] == "要避開"]; JOIN = ("排水", "河川、水體"); INSIDE = {"地下室、開挖範圍", "建物、牆、柱"}
 
 def load(path, table):
     """回傳新設排水 [(圖層, 線段, 物件)] 和要比的東西 {類別: [(名稱, 線段)]}，都換成我們這張圖的坐標。"""
@@ -28,7 +28,7 @@ def load(path, table):
         d = xrefs.open_ref(f); C = flat(d, d.modelspace()); M = e.matrix44()
         for l in C.seg:
             k = table.get(l) or by_name(l)
-            if k == "地界" or k in HIT or k == "排水": S = C.lines(l); P = np.array([(v.x, v.y) for v in M.transform_vertices([(x, y, 0) for x, y in S.reshape(-1, 2)])]); other[k].append((f"{f.stem}:{l}", P.reshape(-1, 4)))
+            if k == "地界" or k in HIT or k in JOIN: S = C.lines(l); P = np.array([(v.x, v.y) for v in M.transform_vertices([(x, y, 0) for x, y in S.reshape(-1, 2)])]); other[k].append((f"{f.stem}:{l}", P.reshape(-1, 4)))
     return new, other
 
 def spots(P, gap=2.0):
@@ -54,7 +54,7 @@ def check(path, table=None):
                 t = G(T); i, j = STRtree(t).query(g, predicate="intersects"); P = spots(get_coordinates(intersection(g[i], t[j]))) if len(i) else []; who = "、".join(dict.fromkeys(own[q] for q in i if own[q]))
                 if k == "地界":
                     if P: (bad if len(P) > 1 else ask).append(f"{l} 跨過地界 {len(P)} 處：{at(P)}。只有放流口可以" + (f"（物件 {who[:60]}）" if len(P) > 1 else ""))
-                elif k == "排水": ask += [f"{l} 碰到既有的 {name} {len(P)} 處：{at(P)}。確認是要接進去，不是交叉"] if P else []
+                elif k in JOIN: ask += [f"{l} 碰到既有的 {name} {len(P)} 處：{at(P)}。確認是要接進去，不是交叉"] if P else []
                 elif P: bad.append(f"{l} 跨過 {name}（{k}）{len(P)} 處：{at(P)}，物件 {who[:60]}")
                 else: s = shortest_line(union_all(g), union_all(t)); near.append((s.length, f"{l} 離 {name}（{k}）{s.length:.2f}，在 ({s.coords[0][0]:.1f}, {s.coords[0][1]:.1f})"))
                 if k in INSIDE and not P:
