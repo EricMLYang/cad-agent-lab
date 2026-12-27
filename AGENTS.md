@@ -21,6 +21,7 @@
 4. 清圖：`python tools/base_clean.py 底圖.dxf 圖層對照.csv base.dxf --unit 公分 --sheet 1`，用不到的圖層會凍結，原檔不動。地下室在別塊圖的，那一塊也清一份。兩份圖坐標不同時，加 `--pair` 給共同點，它會算出要掛的位置、角度和**對不上多少**；差超過幾公分就要問。
 5. 我們的圖另外開一個檔，單位公尺，用 `tools/xrefs.py` 的 `attach()` 把清好的底圖掛成外部參照。**掛 DWG，AutoCAD 看不到 DXF 的外部參照**；同名的 DXF 放旁邊給我們的工具讀，檔名用英文。
 6. 畫完跑 `python tools/clash_check.py 圖.dxf --map 圖層對照.csv`。「撞到」的要改；真的得跨過去的，在圖上寫怎麼處理。
+7. **建築師改版時**，先跑 `python tools/base_diff.py 舊.dwg 新.dwg work/案子/改版 --ours 我們的圖.dxf --map 圖層對照.csv`，看 `改版說明.md` 和 `改版比較.png`：改了哪裡、離我們畫的多遠、高程的字有沒有變。有疑問先問是不是故意改的，再換底圖、改我們的圖。
 
 ## 口說微調
 
