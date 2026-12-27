@@ -12,9 +12,10 @@ from ezdxf.addons.drawing import RenderContext, config
 from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
 from ezdxf_fix import Masked, Pipe
 from handoff_check import read
+import xrefs
 
 def render(path, out, dpi=150, pdf=False, only=None, each=False):
-    doc = read(path); out = Path(out); out.mkdir(parents=True, exist_ok=True); made = []; book = PdfPages(out/f"{Path(path).stem}.pdf") if pdf else None
+    doc = read(path); out = Path(out); out.mkdir(parents=True, exist_ok=True); made = []; [print(f"外部參照 {n} 找不到 {p}，圖上會少這一塊") for n, p in xrefs.load(doc, path)]; book = PdfPages(out/f"{Path(path).stem}.pdf") if pdf else None
     for st in doc.styles: st.dxf.font = "Arial Unicode.ttf"; st.dxf.discard("bigfont")
     for m in doc.query("MTEXT"):
         if "\\f" in m.text or "\\F" in m.text:

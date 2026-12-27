@@ -126,6 +126,8 @@ def check(path):
     r["dims"] = len(dims); r["dims_typed_over"] = sum(e.dxf.get("text", "") not in ("", "<>") and "<>" not in e.dxf.get("text", "") for e in dims)
     r["dims_unassociated_note"] = "ezdxf 產生的標註量得到數字，但沒有綁在物件上；拉動牆線時標註不會自己跟著動"
     ins = [e for l in doc.layouts for e in l.query("INSERT")]
+    import xrefs
+    r["xrefs"] = [f"{b.name}：{xrefs.path_of(b)}" + ("" if xrefs.find(path, b) else "，**找不到檔案**") + ("" if xrefs.path_of(b).lower().endswith(".dwg") else "，**不是 DWG，AutoCAD 看不到**") for b in xrefs.blocks(doc)]
     r["blocks"] = dict(Counter(e.dxf.name for e in ins).most_common()); r["attribs"] = sum(len(e.attribs) for e in ins)
     pl = [e for e in ents if e.dxftype() == "LWPOLYLINE" and e.dxf.layer in ("A-WALL", "A-COLS", "C-STRC")]
     r["outline_closed"] = f"{sum(e.closed for e in pl)}/{len(pl)}"

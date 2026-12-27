@@ -195,6 +195,7 @@ def build(path, items=None, brief="", notes="", title=""):
     raw = Path(path).read_bytes(); random.seed(0)  # ezdxf 會把填充的起點隨機挪一點點，固定住，同一份圖才會產生一樣的檔
     try: doc = ezdxf.readfile(path)
     except ezdxf.DXFStructureError: doc = recover.readfile(path)[0]
+    sys.path.insert(0, str(HERE)); import xrefs; xrefs.load(doc, path)   # 底圖一起放進來看
     msp = doc.modelspace(); warn = []; text = {e.dxf.handle: words(e) for l in doc.layouts for e in l}; kind = {e.dxf.handle: e.dxftype() for l in doc.layouts for e in l}
     up = {a.dxf.handle: e.dxf.handle for l in doc.layouts for e in l.query("INSERT") for a in e.attribs}  # 圖塊屬性算在圖塊上
     fonts = lambda s: re.sub(r"\\[fF][^;]*;", "", s)  # 跟 preview.py 一樣用替代字型

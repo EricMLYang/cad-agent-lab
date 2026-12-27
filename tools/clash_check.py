@@ -6,6 +6,7 @@ import argparse, csv, re, sys
 from collections import defaultdict
 from pathlib import Path
 import numpy as np
+import xrefs
 from shapely import STRtree, contains_xy, get_coordinates, intersection, linestrings, polygonize, shortest_line, union_all
 from base_map import KIND, by_name
 from flat import flat
@@ -19,13 +20,12 @@ def load(path, table):
     for l in B.seg:
         k = by_name(l)
         if l not in new and (k == "地界" or k in HIT): other[k].append((l, B.lines(l)))
+    refs = {b.name: xrefs.find(path, b) for b in xrefs.blocks(doc)}
     for e in m.query("INSERT"):
-        b = doc.blocks.get(e.dxf.name)
-        if b is None or not b.block.is_xref: continue
-        p = b.block.dxf.get("xref_path", "").replace("\\", "/"); f = next((q for q in (path.parent/p, path.parent/Path(p).name) if q.exists()), None)
-        if f is None: sys.exit(f"外部參照 {p} 不在旁邊，沒辦法比")
-        if f.suffix.lower() == ".dwg": sys.exit(f"{f.name} 先用 tools/dwg.py 轉成 DXF，放在同一個資料夾")
-        d = read(f); C = flat(d, d.modelspace()); M = e.matrix44()
+        if e.dxf.name not in refs: continue
+        f = refs[e.dxf.name]
+        if f is None: sys.exit(f"外部參照 {e.dxf.name} 的檔不在旁邊，沒辦法比")
+        d = xrefs.open_ref(f); C = flat(d, d.modelspace()); M = e.matrix44()
         for l in C.seg:
             k = table.get(l) or by_name(l)
             if k == "地界" or k in HIT or k == "排水": S = C.lines(l); P = np.array([(v.x, v.y) for v in M.transform_vertices([(x, y, 0) for x, y in S.reshape(-1, 2)])]); other[k].append((f"{f.stem}:{l}", P.reshape(-1, 4)))

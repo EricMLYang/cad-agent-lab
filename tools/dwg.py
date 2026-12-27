@@ -11,7 +11,7 @@ from ezdxf import recover
 
 SRC = Path(__file__).resolve().parent/"dwg_src"; EXE = SRC/"bin"/"dwg.dll"
 SKIP = {"SEQEND", "VERTEX", "DICTIONARY", "XRECORD", "ACDBDICTIONARYWDFLT", "ACDBPLACEHOLDER", "LAYOUT", "MATERIAL", "VISUALSTYLE", "SCALE", "PLOTSETTINGS", "MLINESTYLE", "TABLESTYLE", "MLEADERSTYLE", "BLOCK_RECORD", "BLOCK", "ENDBLK", "VPORT", "APPID", "DICTIONARYVAR", "LAYER", "STYLE", "DIMSTYLE", "LTYPE", "SORTENTSTABLE", "UCS", "VIEW", "FIELD", "FIELDLIST", "RASTERVARIABLES", "SUN", "DIMASSOC", "CELLSTYLEMAP", "WIPEOUTVARIABLES"}
-SAFE = {"owner", "handle", "paperspace", "actual_measurement", "shadow_mode", "material_handle", "plotstyle_handle", "visualstyle_handle", "visual_style_handle", "default_lighting_flag", "default_lighting_type", "bg_fill_transparency", "text_direction", "rotation", "dimtype", "status", "id", "unknown1", "dimfit", "dimjogang", "frozen_layers", "block_color", "text_color", "leader_line_color", "extrusion", "proxy_graphic", "text_width", "text_height"}   # 換算方式不同、或不影響畫面的
+SAFE = {"owner", "handle", "paperspace", "actual_measurement", "shadow_mode", "material_handle", "plotstyle_handle", "visualstyle_handle", "visual_style_handle", "default_lighting_flag", "default_lighting_type", "bg_fill_transparency", "text_direction", "rotation", "dimtype", "status", "id", "unknown1", "dimfit", "dimjogang", "frozen_layers", "block_color", "text_color", "leader_line_color", "extrusion", "proxy_graphic", "pixel_size", "text_width", "text_height"}   # 換算方式不同、或不影響畫面的
 
 def build():
     if EXE.exists() and EXE.stat().st_mtime > max(p.stat().st_mtime for p in SRC.glob('*.cs*')): return
@@ -70,6 +70,8 @@ def compare(a, b, limit=12):
         A, O = e.dxfattribs(), o.dxfattribs()
         for k in {*A, *O} - SAFE:
             dv = e.dxf.dxf_default_value(k) if e.dxf.is_supported(k) else None; x, y = val(A.get(k, dv), k), val(O.get(k, dv), k)
+            if k == "line_spacing_factor": x, y = (v or 1.0 for v in (x, y))   # 沒寫就是 1.0
+            if k == "flags" and t == "SPLINE": x, y = ((v or 0) & 7 for v in (x, y))   # 8 只是註明在同一平面
             if k == "transparency": x, y = (None if v == 0x20000FF else v for v in (x, y))   # 完全不透明，跟沒寫一樣
             if not same(x, y) and not (k not in O and zero(x)): add(f"{t} 的 {k} 變了", h, x, y)
         X, Y = facts(e), facts(o)
@@ -94,6 +96,8 @@ def compare(a, b, limit=12):
         if g(l) != g(m): add(f"{l.name} 的上下順序變了")
         for k in ("paper_size", "plot_configuration_file", "current_style_sheet", "plot_rotation", "scale_numerator", "scale_denominator"):
             if l.name != "Model" and not same(l.dxf.get(k), m.dxf.get(k)): add(f"配置的 {k} 變了", l.name, l.dxf.get(k), m.dxf.get(k))
+    ref = lambda d: {b.name: (b.block.dxf.get("xref_path", ""), b.block.dxf.flags & 12) for b in d.blocks if b.block is not None and b.block.dxf.flags & 12}
+    if ref(a) != ref(b): add("外部參照變了", "", ref(a), ref(b))
     for k in ("$INSUNITS", "$LTSCALE", "$PSLTSCALE", "$MEASUREMENT", "$DIMSTYLE", "$TEXTSTYLE", "$CLAYER"):
         if not same(a.header.get(k), b.header.get(k)): add(f"檔頭 {k} 變了", "", a.header.get(k), b.header.get(k))
     return [f"{c} 個 {k}" + (f"（像 {'：'.join(map(str, ex[k]))}）" if any(ex[k]) else "") for k, c in out.most_common(limit)] + ([f"還有 {len(out) - limit} 種"] if len(out) > limit else []), n
@@ -127,14 +131,20 @@ def counts(f):
             elif c == "2" and typ == "SECTION": sec = v
     return +n
 
+def to_dwg(src, out):
+    """DXF 轉成 DWG，再用另一套程式讀回來比。回傳（改了什麼, 哪裡不同, 比了幾個物件, 用誰讀的）。"""
+    other = shutil.which("dwg2dxf")
+    with tempfile.TemporaryDirectory() as t:
+        doc = read(src); changed = list(header(doc)); Path(t, "fix").write_text("\n".join(fixes(doc)), encoding="utf-8"); doc.saveas(f"{t}/a.dxf"); convert(f"{t}/a.dxf", out, Path(t, "fix")); back = Path(t, "back.dxf")
+        if other: subprocess.run([other, "-y", "-o", str(back), str(out)], capture_output=True)
+        else: convert(out, back)
+        return changed, *compare(doc, read(back)), "LibreDWG" if other else "ACadSharp 自己（沒裝 LibreDWG，比較不保險）"
+
 def main():
     p = argparse.ArgumentParser(); p.add_argument("src"); p.add_argument("-o", "--out"); a = p.parse_args(); src = Path(a.src); to = ".dwg" if src.suffix.lower() == ".dxf" else ".dxf"; out = Path(a.out or src.with_suffix(to)); other = shutil.which("dwg2dxf")
     with tempfile.TemporaryDirectory() as t:
         if to == ".dwg":
-            doc = read(src); changed = list(header(doc)); Path(t, "fix").write_text("\n".join(fixes(doc)), encoding="utf-8"); doc.saveas(f"{t}/a.dxf"); convert(f"{t}/a.dxf", out, Path(t, "fix")); back = Path(t, "back.dxf")
-            if other: subprocess.run([other, "-y", "-o", str(back), str(out)], capture_output=True)
-            else: convert(out, back)
-            bad, n = compare(doc, read(back)); print(f"{out}　{out.stat().st_size/1e3:.0f} KB（DXF 是 {src.stat().st_size/1e3:.0f} KB）"); who = "LibreDWG" if other else "ACadSharp 自己（沒裝 LibreDWG，比較不保險）"
+            changed, bad, n, who = to_dwg(src, out); print(f"{out}　{out.stat().st_size/1e3:.0f} KB（DXF 是 {src.stat().st_size/1e3:.0f} KB）")
             print(f"用 {who} 讀回來比：{n} 個物件" + ("，全部一樣" if not bad else "，有不同：")); [print("  ", b) for b in changed + bad]; print("沒在 AutoCAD 開過，DXF 要一起交。"); return bool(bad)
         log = convert(src, out); print(f"{out}　{out.stat().st_size/1e6:.1f} MB"); [print("  ", n, "個", m[:150]) for n, m in log[:8]]
         if other:

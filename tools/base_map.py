@@ -18,12 +18,12 @@ from handoff_check import read
 ROOT = Path(__file__).resolve().parents[1]
 # 類別：（畫排水時怎麼用, 圖層名稱像什麼, 圖上的字像什麼）。由上往下比，先中先贏。
 KIND = {
-    "地界": ("不能超出", r"地界|基地線|基地範圍|界樁|用地範圍|計畫範圍|PROP|BNDY|BOUND|LOT.?LINE", r"地界|基地界線|基地範圍|界樁|境界線"),
+    "地界": ("不能超出", r"地界|地籍|基地線|基地範圍|界樁|用地範圍|計畫範圍|PROP|BNDY|BOUND|LOT.?LINE", r"地界|基地界線|基地範圍|界樁|境界線"),
     "建築線": ("要避開", r"建築線|退縮|SETB|BLDG?.?LINE", r"建築線|退縮"),
     "圍牆、擋土牆": ("要避開", r"圍牆|擋土|駁坎|FENCE|RETAIN|板牆|土牆|圍籬|柵欄", r"圍牆|擋土牆|駁坎"),
     "地下室、開挖範圍": ("要避開", r"地下(?!水|道)|開挖|連續壁|筏基|擋土樁|BASEMENT|BSMT|DIAPH|(?<![A-Z0-9])B[1-6]F?(?![A-Z0-9])", r"地下(室|[一二三四五\d]+[層樓F])|開挖(範圍|線|面)|連續壁|(?<![A-Z0-9])B[1-6]F(?!L)"),
-    "排水": ("要接或要避開", r"溝|渠|排水|雨水|污水|箱涵|管涵|陰井|集水|滯洪|沉砂|暗管|RCP|HDPE|DRAI?N|DITCH|STRM|STORM|SEWER|SWR|(?<![A-Z])DRN", r"[水側明暗邊]溝|排水|陰井|集水井|雨水|污水|箱涵|溝底|滯洪|RCP|HDPE"),
-    "其他管線、人孔": ("要避開", r"人孔|電力|電信|瓦斯|自來水|管線|消防|弱電|電桿|電線桿|水管|油管|UTIL|ELEC|TELE|(?<![A-Z])GAS|PIPE|MANHOLE", r"瓦斯|電信|電力|自來水|消防栓|管溝"),
+    "排水": ("要接或要避開", r"溝|渠|排水|雨水|污水|箱涵|管涵|陰井|集水|滯洪|沉砂|暗管|RCP|HDPE|DRAI?N|DITCH|STRM|STORM|SEWER|SWR|(?<![A-Z])(DRN|RD)(?![A-Z])", r"(?<![A-Z])RD\s*[⌀Φφ∅%]|落水管|[水側明暗邊]溝|排水|陰井|集水井|雨水|污水|箱涵|溝底|滯洪|RCP|HDPE"),
+    "其他管線、人孔": ("要避開", r"人孔|電力|電信|瓦斯|自來水|管線|消防|弱電|變壓器|配電|受電|化糞|電桿|電線桿|水管|油管|UTIL|ELEC|TELE|(?<![A-Z])GAS|PIPE|MANHOLE", r"瓦斯|電信|電力|台電|自來水|消防栓|管溝|變壓器|配電箱|受電箱|化糞池"),
     "等高線、高程": ("查高程", r"等高線|計曲線|首曲線|間曲線|助曲線|高程|標高|測點|TOPO|CONTOUR|SPOT|(?<![A-Z])EL(?![A-Z])", r"(?<![A-Z])[EGF]\.?L\.?\s*[-+±]?\s*\d|^[-+±]\d{1,2}\.\d{2}$"),
     "坡頂、坡面": ("要避開", r"坡(頂|趾|面)|邊坡|示坡|SLOP|(?<![A-Z])GRAD(?!E)", r"坡頂|坡趾"),
     "道路、車道": ("查高程和路權", r"道路|車道|坡道|人行|路緣|緣石|停車|國道|省道|縣道|鄉道|小徑|路面|ROAD|RAMP|PARKING|CURB|PAVE", r"計畫道路|道路|車道|坡道|停車|人行道|\d\s*[mM公]尺?寬?.?路"),
@@ -55,6 +55,7 @@ def guess(layer, texts, types):
     if name and top and top[1] >= 2: return name, f"圖層名稱；但{said}，像「{top[0]}」", "低"
     if name: return name, "圖層名稱", "中"
     if top and top[1] >= max(2, .3*len(texts)): return top[0], said, "中"
+    if top and top[1] >= .6*len(texts): return top[0], said, "低"
     if types["HATCH"] > .6*total: return "填充", "大部分是填充", "中"
     return "不知道", said and f"只有{said}", ""
 
@@ -116,7 +117,10 @@ def sheets(E, texts):
         if k.sum() >= 20 and (y1 - y0 > .4*tall or k.sum() >= least): out.append((int(k.sum()), np.array([x0, y0]), np.array([x1, y1]))); left &= ~k
     Q = Q[left]
     if len(Q) >= least:
-        cell = max(min(hi - lo)/150, w/2500); K = ((Q - lo)/cell).astype(int); G = np.zeros(((hi - lo)/cell).astype(int) + 2, int); np.add.at(G, tuple(K.T), 1); lab, _ = ndimage.label(ndimage.binary_dilation(G > 0, np.ones((3, 3)), 3))
+        cell = max(min(hi - lo)/150, w/2500); K = ((Q - lo)/cell).astype(int); size = ((hi - lo)/cell).astype(int) + 2; G = np.zeros(size, int); np.add.at(G, tuple(K.T), 1); ink = G > 0; R = E[ok][left]; n = np.minimum(np.ceil(np.hypot(R[:, 2] - R[:, 0], R[:, 3] - R[:, 1])/cell), 3000).astype(int) + 1   # 整條線都塗，不然稀疏的測量圖會碎掉
+        i = np.repeat(np.arange(len(R)), n); t = (np.arange(len(i)) - np.repeat(np.cumsum(n) - n, n))/np.maximum(n[i] - 1, 1); L = ((R[i, :2] + (R[i, 2:] - R[i, :2])*t[:, None] - lo)/cell).astype(int); L = L[((L >= 0) & (L < size)).all(1)]; ink[tuple(L.T)] = True
+        for x in texts: k = ((np.array(x[1:3]) - lo)/cell).astype(int); ink[tuple(k)] |= bool(((k >= 0) & (k < size)).all()) if ((k >= 0) & (k < size)).all() else False
+        lab, _ = ndimage.label(ndimage.binary_dilation(ink, np.ones((3, 3)), 5))
         for i, sl in enumerate(ndimage.find_objects(lab), 1):
             c = int(G[sl][lab[sl] == i].sum())
             if c >= max(least, .01*len(P)): out.append((c, lo + np.array([s.start for s in sl])*cell, lo + np.array([s.stop for s in sl])*cell))
@@ -171,20 +175,22 @@ def main(src, out, pick=0):
 
     x = [(b.name, b.block.dxf.get("xref_path", "")) for b in doc.blocks if b.block is not None and b.block.is_xref]; odd = Counter(); size = lambda a, b: f"{(b - a)[0]*k:,.1f} × {(b - a)[1]*k:,.1f}"; no = [r for r in rows if r[7] == "不知道"]; hid = [r for r in rows if r[1] != "開"]
     for (_, t), n in B.n.items(): odd[t] += n*(t == "不認得" or "壞掉" in t or t in ("IMAGE", "OLE2FRAME", "ACAD_TABLE"))
-    hand = [e.dxf.text for e in m.query("DIMENSION") if e.dxf.get("text", "") not in ("", "<>", " ")]; loose = sum(types[r[0]]["TEXT"] + types[r[0]]["MTEXT"] for r in rows if r[7] == "尺寸" and not types[r[0]]["DIMENSION"]); ele = [t[4].replace("\n", " ")[:16] for t in B.txt if re.search(KIND["等高線、高程"][2], t[4])]; z = {round(e.dxf.elevation, 2) for l in types if by_name(l) == "等高線、高程" for e in m.query(f'LWPOLYLINE[layer=="{l}"]')} if any(by_name(l) == "等高線、高程" and '"' not in l for l in types) else set()
+    hand = [e.dxf.text for e in m.query("DIMENSION") if e.dxf.get("text", "") not in ("", "<>", " ")]; loose = sum(types[r[0]]["TEXT"] + types[r[0]]["MTEXT"] for r in rows if r[7] == "尺寸" and not types[r[0]]["DIMENSION"]); top = {r[0] for r in rows if r[7] == "等高線、高程"}; ele = [t[4].replace("\n", " ")[:16] for t in B.txt if re.search(KIND["等高線、高程"][2], t[4]) or t[0] in top and re.fullmatch(r"\s*-?\d+\.\d+\s*", t[4])]; on = lambda k: {int(i) for r in rows if r[7] == k for i in r[6].split("、") if i}; lot, under = on("地界"), on("地下室、開挖範圍"); z = {round(e.dxf.elevation, 2) for l in types if by_name(l) == "等高線、高程" for e in m.query(f'LWPOLYLINE[layer=="{l}"]')} if any(by_name(l) == "等高線、高程" and '"' not in l for l in types) else set()
     M = [f"# 底圖說明：{src.name}", "", "> 程式猜的初稿。**要有人確認過，才能拿去畫圖。** 原檔沒有動。", "", "## 單位和坐標", "", f"**{'看不出單位，要問' if not unit else f'應該是{uname}，乘 {k:g} 變成公尺'}**" + ("，**跟檔案寫的不一樣**" if unit and head and unit != head else ""), "", *[f"- {c}" for c in clue],
         "- 坐標：" + ("像二度分帶坐標。分不出 TWD97 還是 TWD67（差約 800 公尺），要問" if grid else "不是二度分帶坐標，是自己訂的。要跟測量圖對位，至少要兩個共同點"), *([f"- 有 {far:,} 個線段離主要的圖很遠，可能是誤畫的"] if far else []), "",
         f"## 這個檔裡有 {len(parts)} 塊圖", "", f"編號看 `總覽.png`，圖名是從裡面最大的字猜的。`圖層縮圖.png` 畫的是第 {num} 塊，要換就加 `--sheet`。", "", "| # | 圖名 | 寬 × 高（公尺） | 左下角（原坐標） | 線段 |", "|---|---|---|---|---|", *[f"| {i} | {'／'.join(n) or '看不出來'} | {size(a, b)} | {a[0]:,.1f}, {a[1]:,.1f} | {c:,} |" for i, (c, a, b, n) in enumerate(parts, 1)], *(["", f"另外有 {lost:,} 個線段零散，沒有歸到任何一塊。"] if lost else []), "",
         "## 畫基地排水要找的東西", "", "| 要找的 | 可能在哪個圖層 | 多確定 |", "|---|---|---|"]
     for a, why in NEED.items(): r = [r for r in rows if r[7] == a]; M.append(f"| {a}{f'（{why}）' if why else ''} | {'、'.join(f'`{v[0]}`' for v in r[:6]) or '**沒找到，要問**'} | {'、'.join(dict.fromkeys(v[10] for v in r)) or '—'} |")
     M += ["", "## 要注意的", "", *[f"- 外部參照 `{n}`，原本的路徑 `{p}`。{'檔案在旁邊' if (src.parent/Path(p.replace(chr(92), '/')).name).exists() else '**檔案沒有一起給**，那部分看不到'}" for n, p in x]]
+    if under and lot and not under & lot:
+        i, j = min(under), min(lot); d = parts[i - 1][1] - parts[j - 1][1]; M.append(f"- **地下室畫在第 {i} 塊圖，地界在第 {j} 塊**，要用軸線對起來，才知道溝和池有沒有壓到地下室。照兩塊圖的左下角算，要搬 ({-d[0]:,.1f}, {-d[1]:,.1f})，用軸線核對過再用")
     if hid: M.append(f"- {len(hid)} 個圖層關閉或凍結，但裡面有東西：" + "、".join(f"`{r[0]}`" for r in hid[:8]))
     if +odd: M.append("- 看不到內容的物件：" + "、".join(f"{t} {n} 個" for t, n in (+odd).most_common(6)))
     if hand: M.append(f"- {len(hand)} 個標註的數字是手打的，不一定等於實際長度，例如「{hand[0][:20]}」")
     if loose > 20: M.append(f"- 標註被炸開了，只剩散的線和 {loose} 個數字，長度要自己量")
     M.append(f"- 高程文字 {len(ele)} 個，例如 {'、'.join(list(dict.fromkeys(ele))[:6])}" if ele else "- **圖上沒有高程文字**。沒有高程就排不了水，要另外拿測量資料")
     if z: M.append("- 等高線" + ("都沒有帶高程，只有平面位置" if z == {0} else f"有帶高程，{min(z):g}～{max(z):g}"))
-    M += [f"- {len(rows)} 個圖層有東西，{len(no)} 個看不出是什麼" + ("：" + "、".join(f"`{r[0]}`" for r in no[:12]) + ("…" if len(no) > 12 else "") if no else ""), "", "## 接下來", "", "1. 看兩張 PNG，在 `圖層對照.csv` 最後一欄寫下對的類別。不用的寫「不用」。", "2. 上面寫「要問」的，問給圖的人。", f"3. 我們的圖另外開一個檔，把這份底圖當外部參照掛進來，比例 {k:g}。**不要在底圖上直接畫。**", ""]
+    M += [f"- {len(rows)} 個圖層有東西，{len(no)} 個看不出是什麼" + ("：" + "、".join(f"`{r[0]}`" for r in no[:12]) + ("…" if len(no) > 12 else "") if no else ""), "", "## 接下來", "", "1. 看兩張 PNG，在 `圖層對照.csv` 最後一欄寫下對的類別。不用的寫「不用」。", "2. 上面寫「要問」的，問給圖的人。", f"3. 跑 `tools/base_clean.py` 留下要用的那一塊，存成 DWG。我們的圖另外開一個檔，把它掛成外部參照，比例 {k:g}。**不要在底圖上直接畫。**", ""]
     (out/"底圖說明.md").write_text("\n".join(M), encoding="utf-8"); print(f"{out}：底圖說明.md、圖層對照.csv、總覽.png、圖層縮圖.png（第 {num} 塊圖）"); return rows, unit, parts
 
 if __name__ == "__main__":
