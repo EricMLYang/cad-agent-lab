@@ -34,14 +34,15 @@ def pieces(ents, own=None):
             except Exception: pass
         elif t != "ATTDEF": yield lay, src, e
 
+def wide(l): return sum(1.4 if ord(c) > 255 else .95 if c.isupper() else .4 if c in " .,:;'|/()-ijlt" else .77 for c in l)   # 一行字的寬，單位是字高
+
 def words(e):
     """文字物件的內容、字高、有沒有遮罩、外框（中心 x、y、半寬、半高、角度）。字寬用估的：CAD 的字高是大寫字母的高度，所以中文寬約 1.4 倍、大寫 0.95、標點 0.4、其他 0.77。"""
-    wide = lambda l: sum(1.4 if ord(c) > 255 else .95 if c.isupper() else .4 if c in " .,:;'|/()-ijlt" else .77 for c in l) * h
     if e.dxftype() == "MTEXT":
-        ls = e.plain_text(split=True); s = "\n".join(ls); h = e.dxf.char_height; W = [wide(l) for l in ls] or [0]; cw = e.dxf.get("width", 0); w = min(max(W), cw) if cw else max(W); n = sum(max(1, math.ceil(x/cw)) for x in W) if cw else len(ls)
+        ls = e.plain_text(split=True); s = "\n".join(ls); h = e.dxf.char_height; W = [wide(l)*h for l in ls] or [0]; cw = e.dxf.get("width", 0); w = min(max(W), cw) if cw else max(W); n = sum(max(1, math.ceil(x/cw)) for x in W) if cw else len(ls)
         H = h*(1 + 1.67*e.dxf.get("line_spacing_factor", 1)*(n - 1)); a = e.dxf.get("attachment_point", 1) - 1; x, y = w*(1 - a % 3)/2, H*(a//3 - 1)/2; r = math.radians(e.get_rotation()); p = e.dxf.insert
     else:
-        s = e.dxf.text; h = H = e.dxf.height; w = wide(s)*e.dxf.get("width", 1); r = math.radians(e.dxf.get("rotation", 0)); al, p, _ = e.get_placement(); v = al.name
+        s = e.dxf.text; h = H = e.dxf.height; w = wide(s)*h*e.dxf.get("width", 1); r = math.radians(e.dxf.get("rotation", 0)); al, p, _ = e.get_placement(); v = al.name
         x = -w/2 if "RIGHT" in v else 0 if "CENTER" in v or v == "MIDDLE" else w/2; y = -h/2 if v.startswith("TOP") else 0 if v.startswith("MIDDLE") else h/2
     c, d = math.cos(r), math.sin(r); return s.strip(), h, e.dxftype() == "MTEXT" and bool(e.dxf.get("bg_fill", 0) & 3), (p.x + x*c - y*d, p.y + x*d + y*c, w/2, H/2, r)
 
@@ -164,7 +165,7 @@ def check(path):
             if model is None: model = sort_out(msp.entities_in_redraw_order(), .1/max(s, 1e-9))  # 只展開一次，每個視窗都用同一份
             fz = set(v.frozen_layers or ()); m = [[x for x in m if x[0] not in fz] for m in model]; views.append((v, s, *(turned(m, v) if v.dxf.get("view_twist_angle", 0) else (w, *m))))
         for v, s, w, T, G in views:
-            A = np.array([g for *_, g in G], float).reshape(-1, 4); own = {}
+            G = [g for g in G if g[0] != "G-REVC"]; A = np.array([g for *_, g in G], float).reshape(-1, 4); own = {}   # 修訂雲形本來就會跨過別的東西，不算
             if w: [own.setdefault(id(g[1]), []).append(i) for i, g in enumerate(G) if g[1].dxftype() == "INSERT" and g[1].attribs]
             if w and len(A): near_miss(name, G, A, w, 2.5/s, drawn, miss)
             for l, o, t, h, mask, b, key in T:   # key 是字在模型裡的位置，不管視窗怎麼轉都一樣
@@ -177,7 +178,7 @@ def check(path):
                     whole.add(key); c = v.dxf.center; f = lambda x, y: (c.x + (x - (w[0]+w[2])/2)*s, c.y + (y - (w[1]+w[3])/2)*s); q = (*f(q[0], q[1]), *f(q[2], q[3]))
                     if S := own.pop(id(o), None):  # 剖面記號、標高這類有字的符號，外框也要整個在視窗裡
                         a = A[S]; e = .3/s; ok = a[:, [0, 2]].min() > w[0] - e and a[:, [0, 2]].max() < w[2] + e and a[:, [1, 3]].min() > w[1] - e and a[:, [1, 3]].max() < w[3] + e; full.add(id(o)) if ok else part_of.setdefault(id(o), (name, f"符號「{t[:12]}」"))
-                items.append((t, h*s, q))
+                if l != "G-REVC": items.append((t, h*s, q))   # 版次三角常放在一段說明右邊的空白，整段的外框蓋得到，其實沒壓到
                 if 110 < math.degrees(b[4]) % 360 < 271: down[key] = (name, t[:24])
                 if n := sorted({g[0] for g in (G[i] for i in through(A, b, h)) if (order[id(g[1])] > order[id(o)] if mask else g[1] is not o or o.dxftype() == "DIMENSION")}): struck.append((name, t[:24], "、".join(n[:3])))
         small += [(name, t, round(h, 2)) for t, h, _ in items if h < 1.95]; over += [(name, items[i][0][:24], items[j][0][:24]) for i, j in overlaps(items)]

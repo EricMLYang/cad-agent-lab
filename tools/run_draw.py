@@ -4,7 +4,7 @@ import json, os, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 R = Path(__file__).resolve().parents[1]; PY = R/".venv/bin/python"
-TOOLS = ("preview", "ezdxf_fix", "handoff_check", "number_check", "dxf_diff", "kit", "template", "terrain", "flat", "xrefs", "base_map", "base_clean", "base_diff", "clash_check", "dwg")  # 畫圖、改圖、讀底圖用得到的
+TOOLS = ("preview", "ezdxf_fix", "handoff_check", "number_check", "dxf_diff", "rev_cloud", "kit", "template", "terrain", "flat", "xrefs", "base_map", "base_clean", "base_diff", "clash_check", "dwg")  # 畫圖、改圖、讀底圖用得到的
 SHORT = {"claude-opus-5-6": "opus56", "gpt-6.3-astra": "gpt63"}
 PROMPT = f"""照這個資料夾的 AGENTS.md「新畫一套圖」做。需求在 brief.md，可能還有測量資料 csv 或底圖 dwg；交圖標準在 common/cad-standard.md。請讀完，照需求畫出全部的圖。
 

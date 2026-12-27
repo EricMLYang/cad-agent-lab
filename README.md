@@ -27,7 +27,12 @@
 | **查新畫的排水有沒有撞到東西** | 跟坡面、建物、地下室、圍牆、其他管線有沒有交叉，有沒有跑出地界。只看平面，不看高低 | 埋的「截水溝切進坡面」抓得到，六份正常的圖不誤報 |
 | **建築師改版了，看影響到哪** | 比兩版底圖：哪裡的線和字不一樣、往哪移了多少、離我們畫的溝多遠，會影響排水的排前面，附一張紅藍對照圖。整張圖被搬動、線拆開重畫、圖層改名都認得出來，不會當成改了 | 兩份公開的真實底圖各改 12 條線，長過 1 公分的都列出來，沒有多列，20–45 秒。**真的改版還沒試過** |
 | **收 DWG、交 DWG** | 兩個方向都能轉，轉完自動比對有沒有少東西。DWG 約是 DXF 的四分之一大。**還沒在 AutoCAD 開過** | 14 份圖轉過去再讀回來，每個物件都一樣，其中 11 張也逐點比過畫面。兩份公開的真實底圖（31 萬和 15 萬個物件），兩套程式讀到的數量一樣 |
+| **把改過的地方圈出來** | 每張圖上畫修訂雲形和版次三角，圖簽的版次跟著改，並列出每一圈改了什麼，可以貼進回覆。長的線只圈變了的那一段，說明只圈改過的那一條 | 三題口說微調的前後版：改過的字都在圈裡，沒動到的圖不改版次，轉成 DWG 雲形還在。**還沒在 AutoCAD 開過** |
 | **比對兩版圖差在哪** | 列出每個新增、刪除、改過的物件，圖塊裡面的、圖層和字型設定也比 | 同上。兩份公開的真實底圖（14.7 萬和 26 萬個物件）各動 4、5 處，剛好就列那幾處，最慢約 1 分鐘。AutoCAD 存過的檔還沒試 |
+
+「把改過的地方圈出來」長這樣（跌水從 0K+120 改到 0K+140，自動圈的）：
+
+![縱斷面圖上的修訂雲形和版次三角](docs/圖/修訂雲形.png)
 
 **還不能靠它的**
 
@@ -123,7 +128,7 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 | 幾何與計算 | numpy、scipy、shapely | 三角網、範圍、距離、水深 |
 | 預覽 | matplotlib | 用替代字型，跟 AutoCAD 的微軟正黑體會有出入 |
 | 讀底圖 | [`tools/base_map.py`](tools/base_map.py)、[`tools/base_clean.py`](tools/base_clean.py)、[`tools/clash_check.py`](tools/clash_check.py)、[`tools/base_diff.py`](tools/base_diff.py) | 圖層用[官方地形圖編碼](common/地形圖編碼.csv)（內政部、臺北市新舊兩版）、名稱和圖上的字去猜。看不懂的寫「不知道」 |
-| 檢查與比對 | [`tools/handoff_check.py`](tools/handoff_check.py)、[`tools/number_check.py`](tools/number_check.py)、[`tools/dxf_diff.py`](tools/dxf_diff.py) | 比對靠物件的 handle（CAD 給每個物件的固定編號） |
+| 檢查與比對 | [`tools/handoff_check.py`](tools/handoff_check.py)、[`tools/number_check.py`](tools/number_check.py)、[`tools/dxf_diff.py`](tools/dxf_diff.py)、[`tools/rev_cloud.py`](tools/rev_cloud.py) | 比對靠物件的 handle（CAD 給每個物件的固定編號） |
 | agent 審圖 | [`tools/run_review.py`](tools/run_review.py) | 新開兩個會話，互相看不到，也不給它們看畫圖的 agent 寫的 `notes.md` |
 | 審圖頁 | [`tools/review_page.py`](tools/review_page.py) | 單一網頁檔，不連外，不會自己把資料送出去。虛線和填充只存樣式再壓縮，14.7 萬個物件的底圖是 2.4 MB |
 | 轉 DWG | [`tools/dwg.py`](tools/dwg.py)：ACadSharp 3.8（要裝 .NET） | 轉完用 LibreDWG 讀回來比。LibreDWG 自己寫的 DWG 會掉多重引線，所以只拿它來核對。沒裝 .NET 也不影響畫圖和改圖 |
@@ -152,6 +157,7 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 
 | 日期 | 變了什麼 |
 |---|---|
+| 2026-12-28 | 改完圖可以自動圈出改過的地方：修訂雲形、版次三角、圖簽版次，加一張改了什麼的表 |
 | 2026-12-28 | 檢查認得轉過角度的視窗。線剛好壓在視窗邊上的也會報，因為印不印得出來看運氣；排水溝縱斷面有一條，改好了 |
 | 2026-12-28 | 建築師改版時，可以比兩版底圖，列出改了哪裡、離我們畫的多遠 |
 | 2026-12-28 | 地形做成共用的零件，不用每題重寫。跟審過的滯洪池圖比，坡頂坡趾差不到 1 公分 |
