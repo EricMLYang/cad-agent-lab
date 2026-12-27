@@ -414,6 +414,7 @@ print("C-03 說明底", round(y, 1))
 
 for f, a, kw in LATE: f(*a, **kw)
 doc.header["$LASTSAVEDBY"] = "draw.py"; doc.set_modelspace_vport(height=420, center=(PX + 100, 2751665))
+doc.header["$DIMSTYLE"] = "D-1-30"; doc.header["$TEXTSTYLE"] = "TC"   # 接手的人直接標尺寸、打字，就跟圖上一樣
 doc.saveas(HERE/"output.dxf")
 print("水理", *[{k_: round(v, 4) for k_, v in h_.items()} for h_ in HY], f"yc={YC:.4f} 跌水下 y1={Y1:.3f} v={q/Y1:.2f} Fr1={FR1:.2f} y2={Y2:.3f}", sep="\n")
 print("牆頂高出地盤起點", round(S_HIGH, 1), "最多", round(HIGH_MAX, 3), "偏角", {s: round(defl[s], 2) for s in IPS}, "0K+140 地盤相對溝底", GL, GR)

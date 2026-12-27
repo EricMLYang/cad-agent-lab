@@ -84,6 +84,37 @@ def overlaps(items):
         live.append(i)
     return sorted(out)
 
+def current(doc):
+    """檔頭的目前樣式。接手的人直接打字、標尺寸就是用這些，指錯了，新加的東西會跟原圖不一樣，中文會變問號。"""
+    used = lambda q, k: Counter(e.dxf.get(k, "Standard") for l in doc.layouts for e in l.query(q)); out = []
+    for name, var, table, u in (("標註樣式", "$DIMSTYLE", doc.dimstyles, used("DIMENSION", "dimstyle")), ("字型", "$TEXTSTYLE", doc.styles, used("TEXT MTEXT", "style")), ("圖層", "$CLAYER", doc.layers, None)):
+        v = doc.header.get(var, "")
+        if v not in table: out.append(f"目前{name}「{v}」不存在")
+        elif u and v not in u: out.append(f"目前{name}是「{v}」，圖上用的是「{u.most_common(1)[0][0]}」")
+    return out
+
+def plot(doc):
+    """出圖設定。紙張名稱要用 AutoCAD 內建的，也要選好出圖型式：黑白 monochrome.ctb、彩色 acad.ctb。"""
+    out = []
+    for l in doc.layouts:
+        if l.name == "Model": continue
+        if l.dxf.get("paper_size", "").startswith("ezdxf"): out.append(f"{l.name}：紙張名稱「{l.dxf.paper_size}」不是 AutoCAD 內建的")
+        if not l.dxf.get("current_style_sheet"): out.append(f"{l.name}：沒有指定出圖型式（.ctb）")
+    return out
+
+SWC = {"計畫範圍": (10, 0xFF0000), "排水設施": (5, 0x0000FF), "滯洪沉砂池": (210, 0xFF00FF), "植生設施": (90, 0x00FF00), "擋土設施": (32, 0xA55200), "土方暫置區": (40, 0xFFBF00)}  # 水土保持設施配置圖格式，2024-11-21 修正
+def swc(doc, texts):
+    """水土保持設施配置圖要照水保署的格式分圖層、用色。圖名沒有這幾個字就不查，回 None。"""
+    if not any("水土保持設施配置" in t for t in texts): return None
+    n = Counter(layer_of(e) for l in doc.layouts for e in l); out = []; need = ["計畫範圍", "排水設施"] + ["滯洪沉砂池"]*any(re.search("滯洪.{0,3}池|沉砂池", t) for t in texts)
+    for name, (aci, rgb) in SWC.items():
+        if name not in doc.layers or not n[name]: out += [f"沒有「{name}」圖層，或上面沒有東西"]*(name in need); continue
+        l = doc.layers.get(name)
+        if l.color != aci and l.dxf.get("true_color") != rgb: out.append(f"「{name}」要用色號 {aci}，現在是 {l.color}")
+    xy = [e.dxf.insert if e.dxf.hasattr("insert") else e.dxf.start for e in doc.modelspace().query("LINE TEXT MTEXT INSERT")]; k = {4: 1e-3, 5: 1e-2}.get(doc.header.get("$INSUNITS"), 1)
+    if xy and not any("TWD97" in t for t in texts) and not (15e4 < np.median([p.x for p in xy])*k < 35e4 and 24e5 < np.median([p.y for p in xy])*k < 28e5): out.append("座標不是 TWD97，圖上也沒寫。核定時要交 TWD97 坐標的檔")
+    return out
+
 def check(path, dwg=None):
     doc = read(path); msp = doc.modelspace(); aud = doc.audit(); r = {"file": Path(path).name, "dxf_version": doc.acad_release}
     ents = list(msp); types = Counter(e.dxftype() for e in ents)
@@ -98,7 +129,7 @@ def check(path, dwg=None):
     r["blocks"] = dict(Counter(e.dxf.name for e in ins).most_common()); r["attribs"] = sum(len(e.attribs) for e in ins)
     pl = [e for e in ents if e.dxftype() == "LWPOLYLINE" and e.dxf.layer in ("A-WALL", "A-COLS", "C-STRC")]
     r["outline_closed"] = f"{sum(e.closed for e in pl)}/{len(pl)}"
-    r["fonts"] = {s.dxf.name: s.dxf.font for s in doc.styles}; r["layouts"] = []
+    r["fonts"] = {s.dxf.name: s.dxf.font for s in doc.styles}; r["current_styles"] = current(doc); r["plot_setup"] = plot(doc); r["swc_format"] = swc(doc, doc.layout_names() + [t for l in doc.layouts for _, _, e in pieces(l) if e.dxftype() in ("TEXT", "MTEXT", "ATTRIB") for t in [words(e)[0]] if t]); r["layouts"] = []
     small = []; over = []; cut = []; struck = []; whole = set(); TEXT = ("TEXT", "MTEXT", "ATTRIB"); model = None; hidden = {l.dxf.name for l in doc.layers if l.is_off() or l.is_frozen()}
     order = {}  # 誰先畫。遮罩只蓋得住比它先畫的線
     def sort_out(ents, tol):  # 分成字和線

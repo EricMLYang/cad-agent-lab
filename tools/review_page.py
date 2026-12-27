@@ -276,6 +276,8 @@ def build(path, items=None, brief="", notes="", title=""):
     checks += [[bool(unit), f"單位：{unit or '沒設定'}"], [not typed, f"尺寸 {len(dims)} 個，手打的數字 {len(typed)} 個" + (f"（像 {'、'.join(dict.fromkeys(typed[:9]))}）" if typed else "")]]
     if not r: checks.append([False, "檔案結構、太小或壓到的字都沒查到：檢查程式跑不完"])
     else: checks += [[r["audit_errors"] == 0, f"檔案結構錯誤 {r['audit_errors']} 個"], [r["text_below_2mm"] == 0, f"印出來小於 2 mm 的字 {r['text_below_2mm']} 個"], [r["text_overlaps"] == 0, f"互相壓到的字 {r['text_overlaps']} 組"], [r["text_cut"] == 0, f"被視窗的邊切掉一部分的字 {r['text_cut']} 個" + (f"（{'、'.join(f'{n[:4]}「{t}」' for n, t in r['text_cut_examples'][:6])}）" if r["text_cut"] else "")], [r["text_struck"] == 0, f"被線穿過的字 {r['text_struck']} 個" + (f"（{'、'.join(f'{n[:4]}「{t[:10]}」' for n, t, _ in r['text_struck_examples'][:6])}）" if r["text_struck"] else "")]]
+    if r: checks += [[not r["current_styles"], "接著標尺寸、打字會用到的樣式：" + ("；".join(r["current_styles"]) or "跟圖上一樣")], [not r["plot_setup"], "出圖設定：" + (r["plot_setup"][0] + (f" 等 {len(r['plot_setup'])} 項" if len(r["plot_setup"]) > 1 else "") if r["plot_setup"] else "紙張和出圖型式都有設")]]
+    if r and r["swc_format"] is not None: checks.append([not r["swc_format"], "水保配置圖的圖層和色號：" + ("；".join(r["swc_format"]) or "照水保署格式")])
 
     spec = items or {"items": GENERIC}; qs = []
     for n, it in enumerate(spec["items"], 1):

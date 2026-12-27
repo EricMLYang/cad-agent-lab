@@ -125,8 +125,8 @@ msp = doc.modelspace()
 doc.styles.add("TJH", font="msjh.ttc")
 for n, d, p in [("DASHED", "虛線 __ __", [3.0, 2.0, -1.0]), ("CENTER", "中心線 ____ _ ____", [12.0, 8.0, -1.5, 1.0, -1.5]), ("PHANTOM", "兩點鏈線 ____ _ _ ____", [16.0, 10.0, -1.5, 1.0, -1.0, 1.0, -1.5])]:
     doc.linetypes.add(n, p, description=d)
-for n, c, lw, lt in [("C-TOPO", 8, 13, 0), ("C-TOPO-MAJR", 33, 30, 0), ("C-TOPO-TEXT", 33, 18, 0), ("C-BNDY", 1, 50, "PHANTOM"), ("C-EXST", 94, 18, "DASHED"), ("C-STRC", 7, 50, 0),
-                     ("C-STRC-HIDN", 7, 18, "DASHED"), ("C-STRC-THIN", 7, 25, 0), ("C-DRAN", 150, 25, 0), ("C-PROF", 7, 50, 0), ("C-CNTR", 6, 13, "CENTER"), ("C-WATR", 5, 18, "DASHED"), ("C-FLOW", 5, 25, 0),
+for n, c, lw, lt in [("C-TOPO", 8, 13, 0), ("C-TOPO-MAJR", 33, 30, 0), ("C-TOPO-TEXT", 33, 18, 0), ("計畫範圍", 10, 50, 0), ("排水設施", 5, 25, 0), ("滯洪沉砂池", 210, 25, 0), ("C-EXST", 94, 18, "DASHED"), ("C-STRC", 7, 50, 0),
+                     ("C-STRC-HIDN", 7, 18, "DASHED"), ("C-STRC-THIN", 7, 25, 0), ("C-DRAN", 150, 25, 0), ("C-PROF", 7, 50, 0), ("C-CNTR", 6, 13, "CENTER"), ("C-WATR", 5, 18, "DASHED"),
                      ("C-GRAD", 30, 35, 0), ("C-SLOP", 30, 13, 0), ("C-RAIL", 3, 18, 0), ("G-HATC", 9, 9, 0), ("G-DIMS", 2, 18, 0), ("G-DIMS-D02", 2, 18, 0), ("G-TEXT", 7, 18, 0),
                      ("G-TEXT-D02", 7, 18, 0), ("G-SECT", 1, 35, "CENTER"), ("G-FRAM", 7, 50, 0), ("G-TABL", 7, 18, 0), ("G-VPRT", 8, 9, 0)]:
     if c == 2: c = 26
@@ -154,8 +154,8 @@ def mt(s, p, h, layer="G-TEXT", att=1, rot=0, sp=msp, mask=False, ls=1.0):
     m = sp.add_mtext(s, dxfattribs={"layer": layer, "style": "TJH", "char_height": h, "insert": p, "attachment_point": att, "rotation": rot, "line_spacing_factor": ls})
     if mask: m.set_bg_color("canvas", scale=1.15)
     return m
-def hatch(poly, pat, scale, angle=0, holes=()):
-    h = msp.add_hatch(color=256, dxfattribs={"layer": "G-HATC"}); h.set_pattern_fill(pat, color=256, scale=scale, angle=angle) if pat != "SOLID" else h.set_solid_fill()
+def hatch(poly, pat, scale, angle=0, holes=(), layer="G-HATC", sp=msp):
+    h = sp.add_hatch(color=256, dxfattribs={"layer": layer}); h.set_pattern_fill(pat, color=256, scale=scale, angle=angle) if pat != "SOLID" else h.set_solid_fill()
     p = h.paths.add_polyline_path([tuple(v[:2]) for v in poly.get_points("xy")], is_closed=True, flags=1); h.associate(p, [poly])
     for q in holes:
         p = h.paths.add_polyline_path([tuple(v[:2]) for v in q.get_points("xy")], is_closed=True, flags=16); h.associate(p, [q])
@@ -236,7 +236,7 @@ for z, p in CONT:
         if x > 50 and c.y < 9 or not SITE.buffer(-.8).contains(c): continue
         s = l.project(c); a, q = l.interpolate(max(s-1, 0)), l.interpolate(s+1); r = math.degrees(math.atan2(q.y-a.y, q.x-a.x)); r = r-180 if r > 90 else r+180 if r < -90 else r
         mt(f"{z:.1f}", (c.x, c.y), .5 if ismaj(z) else .42, "C-TOPO-TEXT", 5, r, mask=True)
-pl(BND, "C-BNDY", True)
+pl(BND, "計畫範圍", True)
 for (x, y), d, a in zip(BND, [(.8, .5), (-.8, .5), (-.8, 0), (-.6, -.8), (2.6, -.6), (.9, .3)], [7, 9, 6, 3, 1, 4]): mt(f"({x:g}, {y:g})", (x+d[0], y+d[1]), .5, "G-TEXT", a, mask=True)
 pl([(PX0, PY0), (PX1, PY0), (PX1, PY1), (PX0, PY1)], "C-GRAD", True)
 # 坡頂線、坡趾線：依挖填分段
@@ -262,20 +262,20 @@ CBO = unary_union([sq(n[0], n[1], CBI/2+CBT) for n, _ in NODES])
 def polys(g): return [g] if g.geom_type == "Polygon" else list(getattr(g, "geoms", []))
 def draw_ditch(line, w, t, skip, cl=True):
     for h in (w/2+t, w/2):
-        for q in polys(line.buffer(h, cap_style=2, join_style=2).difference(skip)): pl(list(q.exterior.coords)[:-1], "C-DRAN", True)
+        for q in polys(line.buffer(h, cap_style=2, join_style=2).difference(skip)): pl(list(q.exterior.coords)[:-1], "排水設施", True)
     if cl: pl(list(line.coords), "C-CNTR")
 SK = unary_union([CBO, POOL_O])
 for l in (LW, LE, LP): draw_ditch(l, DW, DT, SK)
 draw_ditch(LO, OW, OT, OBOX)
 for n, _ in NODES:
-    for h in (CBI/2+CBT, CBI/2): pl(list(sq(n[0], n[1], h).exterior.coords)[:-1], "C-DRAN", True)
+    for h in (CBI/2+CBT, CBI/2): pl(list(sq(n[0], n[1], h).exterior.coords)[:-1], "排水設施", True)
 K2 = .2
 def arrows(line, r, every):
     c = chain(r)
     for a, b, s0, s1 in zip(r, r[1:], c, c[1:]):
         if s1-s0 < 2.0: continue
         for k in range(max(1, round((s1-s0)/every))):
-            u = (k+.5)/max(1, round((s1-s0)/every)); ins("FLOW_ARROW", (a[0]+u*(b[0]-a[0]), a[1]+u*(b[1]-a[1])), K2*.8, "C-FLOW", math.degrees(math.atan2(b[1]-a[1], b[0]-a[0])))
+            u = (k+.5)/max(1, round((s1-s0)/every)); ins("FLOW_ARROW", (a[0]+u*(b[0]-a[0]), a[1]+u*(b[1]-a[1])), K2*.8, "排水設施", math.degrees(math.atan2(b[1]-a[1], b[0]-a[0])))
 for l, r in ((LW, ROUTE_W), (LE, ROUTE_E), (LP, SPUR), (LO, OUT)): arrows(l, r, 7)
 # 野溪（示意）
 for dx in (-.5, .5): pl([(STX+dx, y) for y in (1, 14)], "C-EXST")
@@ -294,8 +294,11 @@ pl([(rx0, ry0), (rx1, ry0), (rx1, ry1), (rx0, ry1)], "C-RAIL", True)
 POSTX = np.linspace(rx0, rx1, 11); POSTY = [ry0, 7.2, CY-WW/2-.1, CY+WW/2+.1, 12.8+.6, ry1]
 for x in POSTX: circ((x, ry0), .04, "C-RAIL"); circ((x, ry1), .04, "C-RAIL")
 for y in POSTY[1:-1]: circ((rx1, y), .04, "C-RAIL"); circ((rx0, y), .04, "C-RAIL")
-pl([(OX1, CY-BXW/2-BXT), (BXX, CY-BXW/2-BXT), (BXX, CY+BXW/2+BXT), (OX1, CY+BXW/2+BXT)], "C-STRC-THIN", True)
-pl([(OX1, CY-BXW/2), (BXX-BXT, CY-BXW/2), (BXX-BXT, CY+BXW/2), (OX1, CY+BXW/2)], "C-STRC-THIN", True)
+pl([(OX1, CY-BXW/2-BXT), (BXX, CY-BXW/2-BXT), (BXX, CY+BXW/2+BXT), (OX1, CY+BXW/2+BXT)], "排水設施", True)
+pl([(OX1, CY-BXW/2), (BXX-BXT, CY-BXW/2), (BXX-BXT, CY+BXW/2), (OX1, CY+BXW/2)], "排水設施", True)
+# 配置圖上的池子：照水保署格式畫在「滯洪沉砂池」圖層，只在 D-01 看得到；細部在 D-02
+POOL = "滯洪沉砂池"; pin = pl([(IX0, IY0), (IX1, IY0), (IX1, IY1), (IX0, IY1)], POOL, True); pl([(OX0, OY0), (OX1, OY0), (OX1, OY1), (OX0, OY1)], POOL, True); pl([(IX0, IY0), (IX0+SUMP, IY0), (IX0+SUMP, IY0+SUMP), (IX0, IY0+SUMP)], POOL, True)
+hatch(pin, "CROSS", .12, layer=POOL)
 
 # D-01 文字與尺寸
 mt(f"整地平台 EL.{PZ:.2f}\n{PX1-PX0:.0f} × {PY1-PY0:.0f} m", (30, 34.6), .7, att=5, mask=True)
@@ -319,7 +322,7 @@ lead(f"出口消能井（暫擬）井底 EL.{BXZ:.2f}", (46.5, 8.6), (44, 3.9), 
 lead(f"放流溝 U 型 淨寬 {OW*100:.0f} cm\n溝底 EL.{BXZ:.2f} 至 EL.{STZ:.2f}", (47.6, CY+.1), (48.0, 13.1), 200)
 lead(f"放流口 溝底 EL.{STZ:.2f}", (STX, 3.0), (52.5, 2.05), 200, h=2.2)
 mt("既有野溪（示意，位置與溝底高待測）", (58.75, 14), .44, att=5, rot=90, mask=True)
-lead("基地界線", (57.75, 26.2), (55.9, 24.2), 200)
+lead("計畫範圍", (57.75, 26.2), (55.9, 24.2), 200)
 for q, x, y in (("坡頂線", 15.4, 45.55), ("坡趾線", 18.3, 18.75), ("支溝", 31.6, 17.65), ("W8", 26.6, 12.6)): mt(q, (x, y), .42, att=7, mask=True)
 
 # ───────── D-02 專用標註（凍結在 D-01）─────────
@@ -484,7 +487,7 @@ def table(lay, x, y, cols, rows_, h=2.2, rh=4.3):
     for w in (0, *cols): xx += w; ln((xx, y), (xx, y-len(rows_)*rh), "G-TABL", lay)
     return y-len(rows_)*rh
 def sheet(no, title, scale):
-    lay = doc.layouts.new(f"{no} {title}"); lay.page_setup(size=(420, 297), margins=(0, 0, 0, 0), units="mm")
+    lay = doc.layouts.new(f"{no} {title}"); lay.page_setup(size=(420, 297), margins=(0, 0, 0, 0), units="mm"); lay.dxf.plot_configuration_file = "DWG To PDF.pc3"; lay.dxf.paper_size = "ISO_full_bleed_A3_(420.00_x_297.00_MM)"; lay.dxf.current_style_sheet = "acad.ctb" if no == "D-01" else "monochrome.ctb"   # 配置圖照規定用色，出彩色
     pl([(FX0, FY0), (FX1, FY0), (FX1, FY1), (FX0, FY1)], "G-FRAM", True, lay); ln((CX, FY0), (CX, FY1), "G-FRAM", lay)
     ins("TITLE_BLOCK", (CX, FY0), 1, "G-FRAM", sp=lay, PROJECT="山坡地小型開發：滯洪沉砂池與排水配置", TITLE=title, NO=no, SCALE=scale, UNIT="m（另註者除外）", DATE=DATE, DESIGN="", CHECK="", REV="0")
     return lay
@@ -503,21 +506,23 @@ DEC = [
     f"5. 野溪：測點內插在 (60, 10) 的地面是 EL.{G(60, 10):.2f}，看不出溝底 EL.{STZ:.1f} 的溪溝；放流溝因此往東南接到地面較低的 (60, 3)。溪的位置、溝底高和洪水位要現場測。外水位高於孔底 EL.{OZ:.2f} 時，孔口就不是自由出流。",
     f"6. 放流溝末 {LOUTSIDE:.1f} m 在基地界外，要取得同意；放流口防沖刷的形式和尺寸未指定。",
     f"7. 平台只給單一高程，沒給排水坡向。南側坡頂要不要加截水和跌水，請決定；目前平台水沿填方坡面流到坡趾溝。",
-    f"8. 這套圖沒有集水分區圖。截水溝和側溝範圍外約 {miss:.0f} m2（基地 {SITE.area:.0f} m2）的地面水不進池，洪峰和放流量有沒有算到，請確認。"]
-FZ1 = ["G-TEXT-D02", "G-DIMS-D02", "G-SECT"]; FZ2 = ["G-TEXT", "G-DIMS", "C-TOPO", "C-TOPO-MAJR", "C-TOPO-TEXT"]
+    f"8. 這套圖沒有集水分區圖。截水溝和側溝範圍外約 {miss:.0f} m2（基地 {SITE.area:.0f} m2）的地面水不進池，洪峰和放流量有沒有算到，請確認。",
+    "9. 座標：現在是假設座標。水土保持計畫核定時要交 TWD97 坐標的 CAD 或 DXF 檔，要補控制點才能轉。計畫範圍暫用基地界線，有沒有包含界外的放流溝，請決定。",
+    "10. 邊坡植生、擋土設施、土方暫置區和施工中的臨時防災設施沒有指定，圖上沒畫。"]
+FZ1 = ["G-TEXT-D02", "G-DIMS-D02", "G-SECT", "C-STRC", "C-STRC-HIDN", "C-STRC-THIN", "C-RAIL", "G-HATC"]; FZ2 = ["G-TEXT", "G-DIMS", "C-TOPO", "C-TOPO-MAJR", "C-TOPO-TEXT", POOL]
 # D-01
 L1 = sheet("D-01", "排水與水土保持設施配置平面圖", "1:200"); vp(L1, FX0, FY0, CX-FX0, FY1-FY0, 200, 30.9, 29.5, FZ1)
 ins("NORTH", (CX+94, 278), .75, "G-TEXT", sp=L1)
 tx("圖例", (COLX, 287), 3, sp=L1)
-LG = [("C-TOPO-MAJR", "計曲線（間距 2.5 m）"), ("C-TOPO", "等高線（間距 0.5 m）"), ("C-BNDY", "基地界線"), ("C-GRAD", "平台邊、坡頂線、坡趾線"), ("slope", "示坡線（由高往低）"), ("ditch", "U 型溝、中心線與流向"), ("cb", "集水井（暫擬）"), ("pool", "滯洪沉砂池；虛線為底版外緣"), ("C-RAIL", "欄杆、爬梯"), ("C-EXST", "既有野溪（示意）")]
+LG = [("C-TOPO-MAJR", "計曲線（間距 2.5 m）"), ("C-TOPO", "等高線（間距 0.5 m）"), ("計畫範圍", "計畫範圍（暫用基地界線）"), ("C-GRAD", "平台邊、坡頂線、坡趾線"), ("slope", "示坡線（由高往低）"), ("ditch", "排水設施：U 型溝、中心線、流向"), ("cb", "排水設施：集水井（暫擬）"), ("pool", "滯洪沉砂池（細部見 D-02）"), ("C-EXST", "既有野溪（示意）")]
 for i, (l, s) in enumerate(LG):
     y = 282.5-i*4.6; x0, x1 = COLX, COLX+16
     if l == "slope":
         ln((x0, y+1.4), (x1, y+1.4), "C-GRAD", L1); [ln((x0+2*j, y+1.4), (x0+2*j, y-(1.6 if j % 2 else -.1)), "C-SLOP", L1) for j in range(9)]
     elif l == "ditch":
-        [ln((x0, y+d), (x1, y+d), "C-DRAN", L1) for d in (-1.6, -1, 1, 1.6)]; ln((x0, y), (x1, y), "C-CNTR", L1); ins("FLOW_ARROW", (x0+8, y), .8, "C-FLOW", sp=L1)
-    elif l == "cb": [pl([(x0+8-h, y-h), (x0+8+h, y-h), (x0+8+h, y+h), (x0+8-h, y+h)], "C-DRAN", True, L1) for h in (1.1, 1.8)]
-    elif l == "pool": pl([(x0+2, y-1.2), (x1-2, y-1.2), (x1-2, y+1.2), (x0+2, y+1.2)], "C-STRC", True, L1); pl([(x0+.8, y-2), (x1-.8, y-2), (x1-.8, y+2), (x0+.8, y+2)], "C-STRC-HIDN", True, L1)
+        [ln((x0, y+d), (x1, y+d), "排水設施", L1) for d in (-1.6, -1, 1, 1.6)]; ln((x0, y), (x1, y), "C-CNTR", L1); ins("FLOW_ARROW", (x0+8, y), .8, "排水設施", sp=L1)
+    elif l == "cb": [pl([(x0+8-h, y-h), (x0+8+h, y-h), (x0+8+h, y+h), (x0+8-h, y+h)], "排水設施", True, L1) for h in (1.1, 1.8)]
+    elif l == "pool": q = pl([(x0+2, y-1.7), (x1-2, y-1.7), (x1-2, y+1.7), (x0+2, y+1.7)], POOL, True, L1); hatch(q, "CROSS", .5, layer=POOL, sp=L1)
     else: ln((x0, y), (x1, y), l, L1)
     tx(s, (x1+3, y), 2.3, al=TA.MIDDLE_LEFT, sp=L1)
 tx("溝段一覽（溝底高見 D-04 縱斷面）", (COLX, 232), 3, sp=L1)
@@ -573,6 +578,7 @@ if "Layout1" in doc.layout_names(): doc.layouts.delete("Layout1")
 doc.layouts.set_active_layout(L1.name) if hasattr(doc.layouts, "set_active_layout") else None
 msp.reset_extents() if hasattr(msp, "reset_extents") else None
 doc.set_modelspace_vport(height=70, center=(31, 29.5))
+doc.header["$DIMSTYLE"] = "D100"; doc.header["$TEXTSTYLE"] = "TJH"   # 接手的人直接標尺寸、打字，就跟圖上一樣
 doc.saveas(HERE/"output.dxf")
 
 # 給 notes.md 的數字
