@@ -1,0 +1,81 @@
+"""交接檢查：這個 DXF 交給用 AutoCAD 的人，改不改得動？只查檔案事實，不評設計好壞。
+用法：python handoff_check.py 圖.dxf [--json 輸出.json]"""
+import argparse, json, re, subprocess, shutil, tempfile
+from collections import Counter
+from pathlib import Path
+import ezdxf
+from ezdxf import bbox
+
+def flat(layout):
+    """展開圖塊與標註，拿到所有文字的外框（座標是該空間的座標）。"""
+    for e in layout:
+        t = e.dxftype()
+        if t in ("TEXT", "MTEXT"): yield e
+        elif t == "INSERT":
+            yield from e.attribs
+            try: yield from (v for v in e.virtual_entities() if v.dxftype() in ("TEXT", "MTEXT"))
+            except Exception: pass
+        elif t == "DIMENSION":
+            try: yield from (v for v in e.virtual_entities() if v.dxftype() in ("TEXT", "MTEXT"))
+            except Exception: pass
+
+def txt(e): return (e.plain_text() if e.dxftype() == "MTEXT" else e.dxf.text).strip()
+def height(e): return e.dxf.char_height if e.dxftype() == "MTEXT" else e.dxf.height
+def box(e):
+    try: b = bbox.extents([e], fast=True)
+    except Exception: return None
+    return (b.extmin.x, b.extmin.y, b.extmax.x, b.extmax.y) if b.has_data else None
+
+def vports(lay):
+    for v in lay.query("VIEWPORT"):
+        if v.dxf.id == 1 or not v.dxf.view_height: continue
+        s = v.dxf.height / v.dxf.view_height; c = v.dxf.view_center_point; w = v.dxf.width / s / 2; h = v.dxf.view_height / 2
+        t = v.dxf.get("view_target_point", (0, 0, 0)); cx, cy = c[0] + t[0], c[1] + t[1]
+        yield v, s, (cx - w, cy - h, cx + w, cy + h)
+
+def check(path):
+    doc = ezdxf.readfile(path); msp = doc.modelspace(); aud = doc.audit(); r = {"file": Path(path).name, "dxf_version": doc.acad_release}
+    ents = list(msp); types = Counter(e.dxftype() for e in ents)
+    r["audit_errors"] = len(aud.errors); r["audit_fixes"] = len(aud.fixes); r["insunits"] = doc.header.get("$INSUNITS"); r["entities"] = dict(types.most_common())
+    r["on_layer_0"] = sum(e.dxf.layer == "0" for e in ents); r["layers_used"] = dict(Counter(e.dxf.layer for e in ents).most_common())
+    r["undefined_layers"] = sorted({e.dxf.layer for e in ents if e.dxf.layer not in doc.layers})
+    r["not_bylayer_color"] = sum(e.dxf.get("color", 256) not in (256, 0) or e.dxf.hasattr("true_color") for e in ents)
+    dims = [e for l in doc.layouts for e in l.query("DIMENSION")]
+    r["dims"] = len(dims); r["dims_typed_over"] = sum(e.dxf.get("text", "") not in ("", "<>") and "<>" not in e.dxf.get("text", "") for e in dims)
+    r["dims_unassociated_note"] = "ezdxf 產生的標註量得到數字，但沒有綁在物件上；拉動牆線時標註不會自己跟著動"
+    ins = [e for l in doc.layouts for e in l.query("INSERT")]
+    r["blocks"] = dict(Counter(e.dxf.name for e in ins).most_common()); r["attribs"] = sum(len(e.attribs) for e in ins)
+    pl = [e for e in msp.query("LWPOLYLINE") if e.dxf.layer in ("A-WALL", "A-COLS", "C-STRC")]
+    r["outline_closed"] = f"{sum(e.closed for e in pl)}/{len(pl)}"
+    r["fonts"] = {s.dxf.name: s.dxf.font for s in doc.styles}; r["layouts"] = []
+    seen = []; small = []; over = []
+    for name in doc.layout_names_in_taborder():
+        if name == "Model": continue
+        lay = doc.paperspace(name); vs = list(vports(lay)); items = []
+        for e in flat(lay):
+            b = box(e)
+            if b and txt(e): items.append((txt(e), height(e), b))
+        for v, s, w in vs:
+            seen.append(w); frozen = set(v.frozen_layers) if hasattr(v, "frozen_layers") else set(); c = v.dxf.center
+            for e in flat(msp):
+                b = box(e)
+                if not b or not txt(e) or e.dxf.layer in frozen: continue
+                if b[0] >= w[0] and b[2] <= w[2] and b[1] >= w[1] and b[3] <= w[3]:
+                    f = lambda x, y: (c.x + (x - (w[0]+w[2])/2)*s, c.y + (y - (w[1]+w[3])/2)*s)
+                    items.append((txt(e), height(e)*s, (*f(b[0], b[1]), *f(b[2], b[3]))))
+        small += [(name, t, round(h, 2)) for t, h, _ in items if h < 1.95]
+        for i, (t1, _, a) in enumerate(items):
+            for t2, _, b in items[i+1:]:
+                ox, oy = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+                if ox > .3 and oy > .3 and ox*oy > .12*min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1])): over.append((name, t1[:24], t2[:24]))
+        r["layouts"].append({"name": name, "paper": [round(lay.dxf.paper_width), round(lay.dxf.paper_height)], "viewport_scales": [f"1:{(1000 if r['insunits'] == 6 else 1)/s:.4g}" for _, s, _ in vs], "locked": [bool(v.dxf.flags & 16384) for v, _, _ in vs], "texts": len(items)})
+    r["text_below_2mm"] = len(small); r["text_below_2mm_examples"] = small[:8]; r["text_overlaps"] = len(over); r["text_overlap_examples"] = over[:25]
+    if shutil.which("dxf2dwg"):
+        with tempfile.TemporaryDirectory() as d:
+            q = subprocess.run(["dxf2dwg", "-y", "-o", f"{d}/a.dwg", str(path)], capture_output=True, text=True, errors="replace"); ok = Path(f"{d}/a.dwg").exists()
+            r["libredwg_to_dwg"] = {"ok": ok and q.returncode == 0, "errors": len(re.findall(r"^ERROR", q.stderr, re.M))}
+    return r
+
+if __name__ == "__main__":
+    a = argparse.ArgumentParser(); a.add_argument("dxf"); a.add_argument("--json"); a = a.parse_args(); r = check(a.dxf); s = json.dumps(r, ensure_ascii=False, indent=1)
+    Path(a.json).write_text(s) if a.json else None; print(s)
