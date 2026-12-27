@@ -10,7 +10,7 @@ from statistics import median
 import ezdxf
 from ezdxf.tools.text import fast_plain_mtext
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from handoff_check import height, vports
+from handoff_check import vports, words
 
 N = r"\d+(?:,\d{3})*(?:\.\d+)?"
 val = lambda s: float(s.replace(",", ""))
@@ -126,7 +126,7 @@ def survey(S, T, count):
         m = re.fullmatch(rf"\(\s*({N})\s*,\s*({N})\s*\)", s.strip())
         if m and model:
             count["座標標註"] += 1; q = (val(m[1]), val(m[2]))
-            if e.dxftype() in ("TEXT", "MTEXT") and math.dist((q[0]*S.k, q[1]*S.k), (p[0], p[1])) > 12*height(e): yield f"座標標註 {m[0]} 標在 ({p[0]/S.k:.1f}, {p[1]/S.k:.1f}) 旁邊，離那個座標很遠（{where}，物件 {h}）"
+            if e.dxftype() in ("TEXT", "MTEXT") and math.dist((q[0]*S.k, q[1]*S.k), (p[0], p[1])) > 12*words(e)[1]: yield f"座標標註 {m[0]} 標在 ({p[0]/S.k:.1f}, {p[1]/S.k:.1f}) 旁邊，離那個座標很遠（{where}，物件 {h}）"
             elif q not in known and not any(math.dist((q[0]*S.k, q[1]*S.k), v) < .01*S.k for _, vs, _, _ in paths for v in vs): yield f"座標標註 {m[0]} 的位置沒有點（{where}，物件 {h}）"
         for a in re.findall(r"\d{5,}\.\d{2,}", s):
             count["座標標註"] += 1; near = min((v for q in known for v in q), key=lambda v: abs(v - val(a)))

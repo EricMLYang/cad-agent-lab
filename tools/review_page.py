@@ -2,7 +2,7 @@
 用法：python tools/review_page.py 圖.dxf [--items review.json] [--brief brief.md] [--notes notes.md] [-o review.html]
 給的 -o 如果是資料夾，就拆成 index.html 和 data.json 兩個檔，放到 Claude 網頁上要這樣放。
 
-review.json 由畫圖的 agent 寫：notes.md 裡要人決定的事都變成題目，格式看 cases/03_detention/opus56/review.json；沒給就用通用題。
+review.json 由畫圖的 agent 寫：notes.md 裡要人決定的事都變成題目，格式看 cases/03_detention/opus56_r2/review.json；沒給就用通用題。
 不能漏的東西由程式把關：
 - 七種嚴重錯（checks/審圖標準.md）每一種都要有題目，或在 na 寫明為什麼不用看；少了會印警告，網頁上也會標紅。
 - 題目引用的字（cite）要真的在那張圖上，不然直接停下來，避免圖改了、題目還是舊的。
@@ -15,12 +15,12 @@ import ezdxf
 from ezdxf import bbox, recover
 from ezdxf.addons.drawing import RenderContext, config
 from ezdxf.addons.drawing.backend import Backend
-from ezdxf.addons.drawing.frontend import UniversalFrontend
-from ezdxf.addons.drawing.pipeline import BackendStage2d, ClippingStage2d, LinetypeStage2d, RenderPipeline2d
+from ezdxf.addons.drawing.pipeline import BackendStage2d, ClippingStage2d, LinetypeStage2d
 from ezdxf.math import Vec2, Vec3
 from ezdxf.path import Command
 from ezdxf.render import hatching
 from ezdxf.tools.text import fast_plain_mtext
+import ezdxf_fix
 
 HERE = Path(__file__).resolve().parent
 KINDS = ["單位或地界錯", "水排不出去", "圖跟計算書不同", "算出來不達標", "跟別的東西打架", "少了該附的圖", "改版後留著舊數字"]
@@ -102,16 +102,12 @@ class Dashes(LinetypeStage2d):
     def draw_path(self, path, p): self.go(self.next_stage.draw_path, p, path)
 
 
-class Pipe(RenderPipeline2d):
-    """ezdxf 1.4.5 在視窗裡把線型比例算反（該乘視窗比例卻用除的），虛線會變成實線。
-    照 AutoCAD 的規則改：PSLTSCALE 0（follow）的虛線跟著圖的比例縮放，1 的虛線在紙上固定長度。"""
-    follow = False
-    def get_vp_ltype_scale(self): return self.current_vp_scale if self.follow else 1.0
+class Pipe(ezdxf_fix.Pipe):
     def build_render_pipeline(self):
         return ClippingStage2d(self.config, self.clipping_portal, next_stage=Dashes(self.config, get_ltype_scale=self.get_vp_ltype_scale, next_stage=BackendStage2d(self.backend, converter=self.get_backend_properties)))
 
 
-class Page(UniversalFrontend):
+class Page(ezdxf_fix.Masked):
     """記下每一個沒畫出來的東西。ezdxf 平常只寫一行訊息就跳過。"""
     def __init__(self, ctx, out, cfg, follow):
         self.skips, self.views, self.blind, self.blank, self.cut, self.out = [], [], [], set(), set(), out; pipe = Pipe(out); pipe.follow = follow; super().__init__(ctx, pipe, cfg)
@@ -279,7 +275,7 @@ def build(path, items=None, brief="", notes="", title=""):
     if out: checks.append([False, f"模型裡有 {len(out)} 個物件在圖紙視窗外，印不出來（{by(out)}）"])
     checks += [[bool(unit), f"單位：{unit or '沒設定'}"], [not typed, f"尺寸 {len(dims)} 個，手打的數字 {len(typed)} 個" + (f"（像 {'、'.join(dict.fromkeys(typed[:9]))}）" if typed else "")]]
     if not r: checks.append([False, "檔案結構、太小或壓到的字都沒查到：檢查程式跑不完"])
-    else: checks += [[r["audit_errors"] == 0, f"檔案結構錯誤 {r['audit_errors']} 個"], [r["text_below_2mm"] == 0, f"印出來小於 2 mm 的字 {r['text_below_2mm']} 個"], [r["text_overlaps"] == 0, f"互相壓到的字 {r['text_overlaps']} 組"], [r["text_cut"] == 0, f"被視窗的邊切掉一部分的字 {r['text_cut']} 個" + (f"（{'、'.join(f'{n[:4]}「{t}」' for n, t in r['text_cut_examples'][:6])}）" if r["text_cut"] else "")]]
+    else: checks += [[r["audit_errors"] == 0, f"檔案結構錯誤 {r['audit_errors']} 個"], [r["text_below_2mm"] == 0, f"印出來小於 2 mm 的字 {r['text_below_2mm']} 個"], [r["text_overlaps"] == 0, f"互相壓到的字 {r['text_overlaps']} 組"], [r["text_cut"] == 0, f"被視窗的邊切掉一部分的字 {r['text_cut']} 個" + (f"（{'、'.join(f'{n[:4]}「{t}」' for n, t in r['text_cut_examples'][:6])}）" if r["text_cut"] else "")], [r["text_struck"] == 0, f"被線穿過的字 {r['text_struck']} 個" + (f"（{'、'.join(f'{n[:4]}「{t[:10]}」' for n, t, _ in r['text_struck_examples'][:6])}）" if r["text_struck"] else "")]]
 
     spec = items or {"items": GENERIC}; qs = []
     for n, it in enumerate(spec["items"], 1):
