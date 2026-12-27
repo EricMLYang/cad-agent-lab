@@ -383,7 +383,7 @@ print("C-01 右欄剩", round(y - 52, 1))
 # C-02
 L = sheet("C-02 縱斷面圖", "C-02", "縱斷面圖", "橫 1:500，縱 1:100")
 hh = 112; cy = yb - .5 + hh*K/2; y1, y2 = 167, 33
-view(L, 11, y1, 259, hh, (PX - 23 + 259*K/2, cy), K, DETL); view(L, 11, y2, 34, hh, (PX - 23 + 34*K/2, cy), K, DETL); view(L, 45, y2, 225, hh, (PX + 94 + 225*K/2, cy), K, DETL)
+view(L, 11, y1, 259, hh, (PX - 23 + 259*K/2, cy), K, DETL); view(L, 11, y2, 34.2, hh, (PX - 23 + 34.2*K/2, cy), K, DETL); view(L, 45, y2, 225, hh, (PX + 94 + 225*K/2, cy), K, DETL)
 title(L, f"縱斷面圖（一）{km(0)}～{km(100)}", "橫 1:500，縱 1:100", 16, 156); title(L, f"縱斷面圖（二）{km(100)}～{km(200)}", "橫 1:500，縱 1:100", 16, 22)
 y = head(L, f"水理計算（曼寧公式，Q = {Q:.2f} cms，n = {MANN}）", RX + 2, 284)
 a, b_ = HY; f2 = lambda s, key, n=2: [s, f"{a[key]:.{n}f}", f"{b_[key]:.{n}f}"]

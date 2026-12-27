@@ -66,19 +66,30 @@ def through(S, b, h):
         a, d = A[:, 0], A[:, 1] - A[:, 0]; d = np.where(np.abs(d) < 1e-12, 1e-12, d); lo, hi = (-m - a)/d, (m - a)/d; t0, t1 = np.maximum(t0, np.minimum(lo, hi)), np.minimum(t1, np.maximum(lo, hi))
     return near[(t1 - t0)*np.hypot(S[:, 2] - S[:, 0], S[:, 3] - S[:, 1]) > .25*k]
 
+def facing(v):
+    """視窗轉過角度時（把斜的基地轉正），模型的點在視窗裡的位置。回傳（換算, 弧度, 視窗範圍）；範圍是換算以後的。"""
+    r = math.radians(v.dxf.get("view_twist_angle", 0)); c, s = math.cos(r), math.sin(r); t = v.dxf.get("view_target_point", (0, 0, 0)); q = v.dxf.view_center_point; h = v.dxf.view_height/2; w = h*v.dxf.width/v.dxf.height
+    return lambda x, y: ((x - t[0])*c - (y - t[1])*s, (x - t[0])*s + (y - t[1])*c), r, (q[0] - w, q[1] - h, q[0] + w, q[1] + h)
+
+def seen_by(v, x, y): f, _, w = facing(v); x, y = f(x, y); return w[0] <= x <= w[2] and w[1] <= y <= w[3]
+
 def vports(lay):
+    """（視窗, 比例, 看到模型的範圍）。轉過角度的視窗，範圍是正著框起來的，會大一點；要準就用 seen_by。"""
     for v in lay.query("VIEWPORT"):
         if v.dxf.id == 1 or not v.dxf.view_height: continue
-        s = v.dxf.height / v.dxf.view_height; c = v.dxf.view_center_point; w = v.dxf.width / s / 2; h = v.dxf.view_height / 2
-        t = v.dxf.get("view_target_point", (0, 0, 0)); cx, cy = c[0] + t[0], c[1] + t[1]
-        yield v, s, (cx - w, cy - h, cx + w, cy + h)
+        _, r, w = facing(v); t = v.dxf.get("view_target_point", (0, 0, 0)); c, s = math.cos(r), math.sin(r); X, Y = zip(*((x*c + y*s + t[0], y*c - x*s + t[1]) for x in w[::2] for y in w[1::2]))
+        yield v, v.dxf.height/v.dxf.view_height, (min(X), min(Y), max(X), max(Y))
+
+def turned(m, v):
+    """把模型的字和線換成視窗看到的方向，後面就能當作沒轉過來比。"""
+    f, r, w = facing(v); T, G = m; return w, [(*t[:5], (*f(*t[5][:2]), *t[5][2:4], t[5][4] + r), t[6]) for t in T], [(l, o, (*f(*g[:2]), *f(*g[2:]))) for l, o, g in G]
 
 def near_miss(name, G, A, w, e, drawn, miss):
-    """整個物件都在視窗外，但離邊不到 e，左右（或上下）又對得上的，多半是視窗開太小。看得到的記進 drawn。"""
+    """整個物件都在視窗外，但離邊不到 e，左右（或上下）又對得上的，多半是視窗開太小。剛好壓在視窗邊上的線也算，印不印得出來看運氣。看得到的記進 drawn。"""
     ids = {}; k = np.array([ids.setdefault(id(g[1]), len(ids)) for g in G]); own = [None]*len(ids)
     for g in G: own[ids[id(g[1])]] = g[1]
     B = np.full((4, len(ids)), np.inf); [np.minimum.at(B[j], k, q) for j, q in enumerate((A[:, [0, 2]].min(1), -A[:, [0, 2]].max(1), A[:, [1, 3]].min(1), -A[:, [1, 3]].max(1)))]; x0, x1, y0, y1 = B[0], -B[1], B[2], -B[3]
-    seen = (x0 <= w[2]) & (x1 >= w[0]) & (y0 <= w[3]) & (y1 >= w[1]); drawn.update(id(own[i]) for i in np.flatnonzero(seen))
+    z = e*.02; seen = (x0 <= w[2] - z) & (x1 >= w[0] + z) & (y0 <= w[3] - z) & (y1 >= w[1] + z); drawn.update(id(own[i]) for i in np.flatnonzero(seen))
     inx, iny = (x0 >= w[0]) & (x1 <= w[2]), (y0 >= w[1]) & (y1 <= w[3])
     for i in np.flatnonzero(~seen & (x0 <= w[2] + e) & (x1 >= w[0] - e) & (y0 <= w[3] + e) & (y1 >= w[1] - e) & (inx | iny)): o = own[i]; miss.setdefault(id(o), (name, f"{o.dxftype()}（{layer_of(o)}，{o.dxf.handle}）"))
 
@@ -145,20 +156,20 @@ def check(path):
     order = {}  # 誰先畫。遮罩只蓋得住比它先畫的線
     def sort_out(ents, tol):  # 分成字和線
         ents = list(ents); order.update((id(e), i) for i, e in enumerate(ents))
-        ps = [p for p in pieces(ents) if p[0] not in hidden]; return [(l, o, *words(e)) for l, o, e in ps if e.dxftype() in TEXT], [(l, o, g) for l, o, e in ps for g in segments(e, tol)]
+        ps = [p for p in pieces(ents) if p[0] not in hidden]; return [(l, o, *(q := words(e)), (q[0][:24], *(round(x, 3) for x in around(q[3])[:2]))) for l, o, e in ps if e.dxftype() in TEXT], [(l, o, g) for l, o, e in ps for g in segments(e, tol)]
     for name in doc.layout_names_in_taborder():
         if name == "Model": continue
         lay = doc.paperspace(name); vs = list(vports(lay)); items = []; T, G = sort_out((e for e in lay.entities_in_redraw_order() if e.dxftype() != "VIEWPORT"), .1); views = [(None, 1, None, T, G)]
         for v, s, w in vs:
             if model is None: model = sort_out(msp.entities_in_redraw_order(), .1/max(s, 1e-9))  # 只展開一次，每個視窗都用同一份
-            fz = set(v.frozen_layers or ()); views.append((v, s, w, *([x for x in m if x[0] not in fz] for m in model)))
+            fz = set(v.frozen_layers or ()); m = [[x for x in m if x[0] not in fz] for m in model]; views.append((v, s, *(turned(m, v) if v.dxf.get("view_twist_angle", 0) else (w, *m))))
         for v, s, w, T, G in views:
             A = np.array([g for *_, g in G], float).reshape(-1, 4); own = {}
             if w: [own.setdefault(id(g[1]), []).append(i) for i, g in enumerate(G) if g[1].dxftype() == "INSERT" and g[1].attribs]
-            if w and len(A): near_miss(name, G, A, w, 2.5/s, drawn, {} if v.dxf.get("view_twist_angle", 0) else miss)
-            for l, o, t, h, mask, b in T:
+            if w and len(A): near_miss(name, G, A, w, 2.5/s, drawn, miss)
+            for l, o, t, h, mask, b, key in T:   # key 是字在模型裡的位置，不管視窗怎麼轉都一樣
                 if not t: continue
-                q = around(b); key = (t[:24], round(q[0], 3), round(q[1], 3))
+                q = around(b)
                 if w:
                     part = max(0, min(q[2], w[2]) - max(q[0], w[0]))*max(0, min(q[3], w[3]) - max(q[1], w[1]))/max((q[2]-q[0])*(q[3]-q[1]), 1e-9)
                     if .1 < part < .95: cut.append((name, key))  # 只有一部分在視窗裡，印出來會被切掉
@@ -172,7 +183,7 @@ def check(path):
         small += [(name, t, round(h, 2)) for t, h, _ in items if h < 1.95]; over += [(name, items[i][0][:24], items[j][0][:24]) for i, j in overlaps(items)]
         r["layouts"].append({"name": name, "paper": [round(lay.dxf.paper_width), round(lay.dxf.paper_height)], "viewport_scales": [f"1:{(1000 if r['insunits'] == 6 else 1)/s:.4g}" for _, s, _ in vs], "locked": [bool(v.dxf.flags & 16384) for v, _, _ in vs], "texts": len(items)})
     r["text_below_2mm"] = len(small); r["text_below_2mm_examples"] = small[:8]; r["text_overlaps"] = len(over); r["text_overlap_examples"] = over[:25]
-    seen = whole | {t for _, t in cut}; lost = [t[:24] for _, _, t, _, _, b in model[0] if t and (t[:24], *(round(x, 3) for x in around(b)[:2])) not in seen] if model else []
+    seen = whole | {t for _, t in cut}; lost = [t[2][:24] for t in model[0] if t[2] and t[6] not in seen] if model else []
     r["text_hidden"] = len(lost); r["text_hidden_examples"] = lost[:12]  # 寫在模型裡，但哪一張圖都印不出來的字：多半是落在視窗外面，或圖層被凍結
     gone = [v for i, v in miss.items() if i not in drawn]; r["lines_cut"] = len(gone); r["lines_cut_examples"] = gone[:8]  # 整條線剛好落在視窗邊外面一點點，像表格最下面那條線。離得遠的（等高線、別張圖的東西）不算
     cut = [(n, t[0]) for n, t in cut if t not in whole] + [v for i, v in part_of.items() if i not in full]; r["text_cut"] = len(cut); r["text_cut_examples"] = cut[:8]  # 在別的視窗看得到完整的不算

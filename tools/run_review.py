@@ -63,7 +63,7 @@ def facts(path):
         for e in lay: row(e, "紙上 mm ")
         for v, s, w in vports(lay):
             froz = {l.lower() for l in v.frozen_layers}; k = (1000 if doc.header.get("$INSUNITS") == 6 else 1) / s
-            out.append(f"\n-- {name} 的視窗 {v.dxf.handle}：比例 1:{k:.4g}，看到模型的 X {w[0]:.2f}～{w[2]:.2f}、Y {w[1]:.2f}～{w[3]:.2f}" + (f"，凍結圖層 {'、'.join(sorted(v.frozen_layers))}" if froz else ""))
+            out.append(f"\n-- {name} 的視窗 {v.dxf.handle}：比例 1:{k:.4g}，看到模型的 X {w[0]:.2f}～{w[2]:.2f}、Y {w[1]:.2f}～{w[3]:.2f}" + (f"，視窗轉了 {v.dxf.view_twist_angle:.1f}°" if v.dxf.get("view_twist_angle", 0) else "") + (f"，凍結圖層 {'、'.join(sorted(v.frozen_layers))}" if froz else ""))
             for e in msp:
                 p = spot(e)
                 if p is not None and w[0] <= p[0] <= w[2] and w[1] <= p[1] <= w[3] and layer_of(e).lower() not in froz: row(e, "模型 ")

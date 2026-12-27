@@ -10,7 +10,7 @@ from statistics import median
 import ezdxf
 from ezdxf.tools.text import fast_plain_mtext
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from handoff_check import vports, words
+from handoff_check import seen_by, vports, words
 
 N = r"\d+(?:,\d{3})*(?:\.\d+)?"
 val = lambda s: float(s.replace(",", ""))
@@ -42,7 +42,7 @@ class Sheet:
         elif t == "MULTILEADER" and e.context.mtext:  # 位置用箭頭指到的點
             tip = [v for l in e.context.leaders for n in l.lines for v in n.vertices[:1]]; yield e, fast_plain_mtext(e.context.mtext.default_content), tip[0] if tip else e.context.mtext.insert
 
-    def on(self, p, layer): return next((n for n, _, _, w, f in self.vp if w[0] <= p[0] <= w[2] and w[1] <= p[1] <= w[3] and layer.lower() not in f), "沒印出來")
+    def on(self, p, layer): return next((n for n, v, _, w, f in self.vp if w[0] <= p[0] <= w[2] and w[1] <= p[1] <= w[3] and layer.lower() not in f and (not v.dxf.get("view_twist_angle", 0) or seen_by(v, *p[:2]))), "沒印出來")
     def lines(self):
         for e in self.msp:
             t = e.dxftype()
@@ -445,25 +445,24 @@ def holes(S, T, count):
 
 
 def north(S, T, count):
-    """指北針的角度。圖是 TWD97 坐標，正北就朝上；是自己的坐標，就跟著 TWD97 的底圖轉。都不是就不比。"""
-    tw = lambda x, y: 1.4e5 < x < 3.6e5 and 2.4e6 < y < 2.85e6; want = {}
+    """指北針的角度。圖是 TWD97 坐標，正北就朝上；是自己的坐標，就跟著 TWD97 的底圖轉；視窗轉過角度，畫在圖紙上的再跟著轉。都不是就不比。"""
+    tw = lambda x, y: 1.4e5 < x < 3.6e5 and 2.4e6 < y < 2.85e6; want = defaultdict(list)
     for name, v, _, w, _ in S.vp:
-        c = ((w[0] + w[2])/2, (w[1] + w[3])/2)
-        if v.dxf.get("view_twist_angle", 0): want[name] = None  # 視窗轉過，還沒做
-        elif tw(c[0]/S.k, c[1]/S.k): want.setdefault(name, 0.0)
+        c = ((w[0] + w[2])/2, (w[1] + w[3])/2); t = v.dxf.get("view_twist_angle", 0)
+        if tw(c[0]/S.k, c[1]/S.k): want[name].append((0.0, t))
         else:
             for e in S.msp.query("INSERT"):
                 m = e.matrix44()
                 try: m.inverse()
                 except ZeroDivisionError: continue
                 q = m.transform((*c, 0))
-                if tw(q.x, q.y): want.setdefault(name, e.dxf.rotation); break
+                if tw(q.x, q.y): want[name].append((e.dxf.rotation, t)); break
     for lay in S.doc.layouts:
         for e in lay.query("INSERT"):
             where = S.on(e.dxf.insert, e.dxf.layer) if lay.name == "Model" else lay.name
-            if not re.search("NORTH|指北|方位", e.dxf.name, re.I) or want.get(where) is None: continue
-            count["指北針"] += 1
-            if abs((e.dxf.rotation - want[where] + 180) % 360 - 180) > .6: yield f"指北針轉了 {e.dxf.rotation:.1f}°，照圖上的 TWD97 坐標應該是 {want[where]:.1f}°（{where}，物件 {e.dxf.handle}）"
+            if not re.search("NORTH|指北|方位", e.dxf.name, re.I) or not want.get(where): continue
+            count["指北針"] += 1; ok = [a if lay.name == "Model" else a + t for a, t in want[where]]   # 一張圖有好幾個視窗的，對得上其中一個就好
+            if all(abs((e.dxf.rotation - a + 180) % 360 - 180) > .6 for a in ok): yield f"指北針轉了 {e.dxf.rotation:.1f}°，照圖上的 TWD97 坐標應該是 {(ok[0] + 180) % 360 - 180:.1f}°（{where}，物件 {e.dxf.handle}）"
 
 
 def check(path, need=None):
