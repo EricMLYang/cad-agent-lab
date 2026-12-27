@@ -1,6 +1,6 @@
 """交接檢查：這個 DXF 交給用 AutoCAD 的人，改不改得動？只查檔案事實，不評設計好壞。
 用法：python handoff_check.py 圖.dxf [--json 輸出.json]"""
-import argparse, json, re, subprocess, shutil, tempfile
+import argparse, json, math, re, subprocess, shutil, tempfile
 from collections import Counter
 from pathlib import Path
 import ezdxf
@@ -24,8 +24,9 @@ def height(e): return e.dxf.char_height if e.dxftype() == "MTEXT" else e.dxf.hei
 def box(e):
     if e.dxftype() == "MTEXT" and not e.dxf.get("width", 0):  # 不換行的多行文字，ezdxf 會估錯高度，自己算
         ls = e.plain_text(split=True); h = e.dxf.char_height; H = h*(1 + 1.67*e.dxf.get("line_spacing_factor", 1)*(len(ls)-1)); wd = max(sum(1 if ord(c) > 255 else .56 for c in l) for l in ls)*h if ls else 0
-        x, y, _ = e.dxf.insert; a = e.dxf.get("attachment_point", 1); x -= wd*((a-1) % 3)/2; y -= H*(1 - ((a-1)//3)/2)
-        return (x, y, x + wd, y + H)
+        a = e.dxf.get("attachment_point", 1); x, y = -wd*((a-1) % 3)/2, -H*(1 - ((a-1)//3)/2); r = math.radians(e.get_rotation()); C, D = math.cos(r), math.sin(r)
+        c = [(e.dxf.insert.x + u*C - v*D, e.dxf.insert.y + u*D + v*C) for u in (x, x + wd) for v in (y, y + H)]; X, Y = zip(*c)  # 轉了角度的字也要算對
+        return (min(X), min(Y), max(X), max(Y))
     try: b = bbox.extents([e], fast=True)
     except Exception: return None
     return (b.extmin.x, b.extmin.y, b.extmax.x, b.extmax.y) if b.has_data else None
@@ -52,7 +53,7 @@ def check(path):
     pl = [e for e in msp.query("LWPOLYLINE") if e.dxf.layer in ("A-WALL", "A-COLS", "C-STRC")]
     r["outline_closed"] = f"{sum(e.closed for e in pl)}/{len(pl)}"
     r["fonts"] = {s.dxf.name: s.dxf.font for s in doc.styles}; r["layouts"] = []
-    seen = []; small = []; over = []
+    seen = []; small = []; over = []; cut = []; whole = set()
     for name in doc.layout_names_in_taborder():
         if name == "Model": continue
         lay = doc.paperspace(name); vs = list(vports(lay)); items = []
@@ -66,7 +67,10 @@ def check(path):
                 if not b or not txt(e) or e.dxf.layer in frozen: continue
                 if b[0] >= w[0] and b[2] <= w[2] and b[1] >= w[1] and b[3] <= w[3]:
                     f = lambda x, y: (c.x + (x - (w[0]+w[2])/2)*s, c.y + (y - (w[1]+w[3])/2)*s)
-                    items.append((txt(e), height(e)*s, (*f(b[0], b[1]), *f(b[2], b[3]))))
+                    items.append((txt(e), height(e)*s, (*f(b[0], b[1]), *f(b[2], b[3])))); whole.add((txt(e)[:24], round(b[0], 3), round(b[1], 3)))
+                else:  # 只有一部分在視窗裡，印出來會被切掉
+                    part = max(0, min(b[2], w[2]) - max(b[0], w[0]))*max(0, min(b[3], w[3]) - max(b[1], w[1]))/max((b[2]-b[0])*(b[3]-b[1]), 1e-9)
+                    if .1 < part < .95: cut.append((name, (txt(e)[:24], round(b[0], 3), round(b[1], 3))))
         small += [(name, t, round(h, 2)) for t, h, _ in items if h < 1.95]
         for i, (t1, _, a) in enumerate(items):
             for t2, _, b in items[i+1:]:
@@ -74,6 +78,7 @@ def check(path):
                 if ox > .3 and oy > .3 and ox*oy > .12*min((a[2]-a[0])*(a[3]-a[1]), (b[2]-b[0])*(b[3]-b[1])): over.append((name, t1[:24], t2[:24]))
         r["layouts"].append({"name": name, "paper": [round(lay.dxf.paper_width), round(lay.dxf.paper_height)], "viewport_scales": [f"1:{(1000 if r['insunits'] == 6 else 1)/s:.4g}" for _, s, _ in vs], "locked": [bool(v.dxf.flags & 16384) for v, _, _ in vs], "texts": len(items)})
     r["text_below_2mm"] = len(small); r["text_below_2mm_examples"] = small[:8]; r["text_overlaps"] = len(over); r["text_overlap_examples"] = over[:25]
+    cut = [(n, t[0]) for n, t in cut if t not in whole]; r["text_cut"] = len(cut); r["text_cut_examples"] = cut[:8]  # 在別的視窗看得到完整的不算
     if shutil.which("dxf2dwg"):
         with tempfile.TemporaryDirectory() as d:
             q = subprocess.run(["dxf2dwg", "-y", "-o", f"{d}/a.dwg", str(path)], capture_output=True, text=True, errors="replace")

@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>審圖</title>
+<meta name="claude:search" content="審圖頁：不用裝 CAD，在手機或電腦上看工程圖，一題一題回答要確認的事，點圖標出問題，再把回覆複製或用 LINE 傳回。">
+<style>
+:root{--ink:#1b2430;--mute:#5b6675;--line:#d9dee5;--bg:#e8ebef;--card:#fff;--act:#0f5cad;--bad:#b3400a;color-scheme:light}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:grid;grid-template:auto minmax(0,1fr) auto/minmax(0,1fr);height:100dvh;font:16px/1.55 system-ui,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--ink);background:var(--bg);overflow:hidden}
+button,.btn{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:.4em .9em;cursor:pointer;touch-action:manipulation}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #7fb2ea;outline-offset:1px}
+[hidden]{display:none!important}
+header{display:flex;gap:8px;align-items:center;background:var(--card);border-bottom:1px solid var(--line);padding:max(6px,env(safe-area-inset-top)) 10px 6px}
+#ttl{display:none;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
+#tabs{display:flex;gap:6px;flex:1;overflow-x:auto;scrollbar-width:none}
+#tabs button{min-height:40px;padding:.2em .8em;white-space:nowrap}
+#tabs button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+#bRes{background:var(--act);border-color:var(--act);color:#fff;white-space:nowrap;min-height:40px}
+#stage{position:relative;min-height:0;overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block;cursor:grab}
+#tools{position:absolute;right:8px;top:6px;display:flex;gap:6px}
+#tools button{min-width:44px;min-height:40px;padding:.1em .6em;font-size:15px;box-shadow:0 1px 3px #0002}
+#cap{position:absolute;left:8px;bottom:8px;margin:0;padding:1px 8px;border-radius:6px;background:#ffffffe0;color:var(--mute);font-size:13px;pointer-events:none;max-width:calc(100% - 16px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pick{position:fixed;left:0;right:0;bottom:0;z-index:2;background:var(--card);border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding:14px 14px max(12px,env(safe-area-inset-bottom));box-shadow:0 -4px 16px #0003}
+#pick p{margin:0 0 10px;overflow-wrap:anywhere}
+#pick small{color:var(--mute);display:block}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+#card{background:var(--card);border-top:1px solid var(--line);padding:8px 14px max(10px,env(safe-area-inset-bottom));max-height:52dvh;overflow:auto}
+.meta{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px}
+.meta span{flex:1;text-align:center}
+.meta button{min-width:44px;padding:0;border-color:transparent;font-size:22px;line-height:1}
+#card h1{font-size:18px;line-height:1.45;margin:2px 0 4px}
+#card ul{margin:0 0 10px;padding-left:1.2em;color:#3a4553;font-size:15px}
+.ans{display:flex;gap:8px}
+.ans button{flex:1;font-weight:600;min-height:50px;padding:.3em .4em;line-height:1.3}
+.ans button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.ans button.ask[aria-pressed=true]{background:var(--bad);border-color:var(--bad)}
+.note{margin-top:8px}
+textarea,input{font:inherit;width:100%;border:1px solid #b9c2cd;border-radius:10px;padding:.5em .7em;background:#fff;color:inherit}
+textarea{min-height:64px;resize:vertical;display:block}
+.btn{display:inline-flex;align-items:center;text-decoration:none}
+.go,.btn.go{background:var(--act);border-color:var(--act);color:#fff;font-weight:600}
+.note .row{margin-top:8px;justify-content:flex-end}
+.foot{display:flex;gap:16px;margin-top:6px;flex-wrap:wrap}
+.foot button,.lnk{border:0;background:none;color:var(--act);padding:0;min-height:36px;font-size:14px;text-decoration:underline;text-underline-offset:3px}
+dialog{border:0;border-radius:16px;padding:18px;width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;color:inherit}
+dialog::backdrop{background:#0f172a80}
+dialog h2{font-size:20px;margin:0 0 8px;line-height:1.4}
+dialog h3{font-size:16px;margin:16px 0 4px}
+dialog p{margin:0 0 8px;overflow-wrap:anywhere}
+dialog table{display:block;overflow-x:auto;border-collapse:collapse;font-size:14px;margin:4px 0 10px}
+dialog td{border:1px solid var(--line);padding:4px 6px;vertical-align:top;min-width:4.5em}
+.li{position:relative}.li::before{content:"・";position:absolute;left:-1em}
+.lay{display:flex;align-items:center;gap:10px;min-height:44px;border-bottom:1px solid var(--line);cursor:pointer}
+.lay input{width:22px;height:22px;flex:none}
+.lay span{overflow-wrap:anywhere}
+.lay small{color:var(--mute);margin-left:auto;white-space:nowrap}
+.ck{display:flex;gap:8px;padding:3px 0}.ck b{flex:none;width:4.2em;font-weight:600;color:#17683a}.ck.no b{color:var(--bad)}
+#out{min-height:190px;font-size:14px;line-height:1.5}
+@media (min-width:900px){
+ body{grid-template:auto minmax(0,1fr)/minmax(0,1fr) 390px}
+ header{grid-column:1/-1}#ttl{display:block}
+ #card{border-top:0;border-left:1px solid var(--line);max-height:none;padding:16px 18px}
+ #card h1{font-size:20px}
+ #pick{position:absolute;left:12px;right:auto;bottom:12px;width:420px;border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 16px #0003}
+}
+</style>
+</head>
+<body>
+<header><div id="ttl"></div><nav id="tabs" aria-label="圖紙"></nav><button id="bRes"></button></header>
+<main id="stage">
+ <canvas id="cv" aria-label="圖面，可以拖動和縮放"></canvas>
+ <div id="tools"><button data-a="here">這一題</button><button data-a="fit">全圖</button><button data-a="in" aria-label="放大">＋</button><button data-a="out" aria-label="縮小">－</button><button data-a="lay">圖層</button></div>
+ <p id="cap"></p>
+ <div id="pick" hidden></div>
+</main>
+<section id="card" aria-live="polite">圖面載入中…</section>
+<dialog id="dlg"></dialog>
+<script id="data" type="text/plain">/*DATA*/</script>
+<script>
+"use strict";
+const $=s=>document.querySelector(s), cv=$('#cv'), cx=cv.getContext('2d'), dlg=$('#dlg'), BG='#e8ebef', MARK='#e8590c', ACT='#0f5cad';
+const hit=document.createElement('canvas').getContext('2d'), shot=document.createElement('canvas'), mouse=matchMedia('(pointer:fine)').matches;
+let D, KEY, S=0, V={k:.02,x:0,y:0}, off=new Set(), cur=0, sel=null, from=null, line=null, W=0, H=0, dirty=false, anim=0, at=null, idle=0;
+let st={ans:{},pins:[],who:'',free:0}; // free：1 正在自己看、2 自己看完了、0 沒有先看
+const alone=()=>st.free===1;
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}; badge()};
+const el=(t,p={},...k)=>{const n=document.createElement(t);for(const[a,v]of Object.entries(p))a.startsWith('on')?n.addEventListener(a.slice(2),v):a==='html'?n.innerHTML=v:a in n&&a!=='style'?n[a]=v:n.setAttribute(a,v);n.append(...k.filter(x=>x!=null));return n};
+const no=s=>s.n.split(/\s/)[0];
+
+/* ---------- 畫圖 ---------- */
+// 每一筆：[物件, 種類, 顏色, 線寬, 圖層, 路徑]。種類 0 線、1 填色、2 點、3 以上是虛線；路徑除了 M 以外都是跟前一點的差
+function walk(d,fn){ // 展開成絕對座標：fn(指令, x, y, 是不是線上的點)
+ let x=0,y=0,c='',a=[];for(const t of d.match(/[MlqchZ]|-?\d+/g)){if(t>'A'){c=t;a=[];continue}a.push(+t);const n=c==='q'?4:c==='c'?6:c==='h'?1:2;if(a.length<n)continue;
+  if(c==='M'){x=a[0];y=a[1]}else if(c!=='h'){for(let i=0;i<n-2;i+=2)fn(c,x+a[i],y+a[i+1],false);x+=a[n-2];y+=a[n-1]}
+  fn(c,x,y,true);a=[]}}
+const boxes=s=>s.b??=(()=>{const m=new Map;for(const g of s.g){let b=m.get(g[0]);if(!b)m.set(g[0],b=[g[0],1e9,1e9,-1e9,-1e9]);walk(g[5],(c,x,y)=>{if(x<b[1])b[1]=x;if(y<b[2])b[2]=y;if(x>b[3])b[3]=x;if(y>b[4])b[4]=y})}return[...m.values()]})();
+const heavy=s=>s.hv??=s.g.length>2e4||s.g.reduce((n,g)=>n+g[5].length,0)>6e5;
+function batches(s){ // 相鄰、樣式一樣的合成一筆，保留先後順序
+ if(s.q)return s.q; const q=[]; let c=null;
+ for(const[e,f,col,w,l,d]of s.g){if(c&&c.f===f&&c.col===col&&c.w===w&&c.l===l)c.d.push(d);else q.push(c={f,col,w,l,d:[d]})}
+ for(const b of q)b.p=new Path2D(b.d.join('')),delete b.d;
+ return s.q=q}
+const ratio=()=>Math.min(devicePixelRatio||1,3);
+function draw(){
+ dirty=false; clearTimeout(idle); const s=D.sheets[S], r=ratio(), k=V.k, p=s.r;
+ cx.setTransform(1,0,0,1,0,0); cx.fillStyle=BG; cx.fillRect(0,0,cv.width,cv.height);
+ cx.setTransform(k*r,0,0,k*r,V.x*r,V.y*r); cx.fillStyle='#fff'; cx.fillRect(p[0],p[1],p[2]-p[0],p[3]-p[1]); cx.lineJoin='round'; // 平頭線，虛線的空隙才不會被補起來
+ for(const b of batches(s)){if(off.has(b.l))continue; if(b.f===1){cx.fillStyle=D.colors[b.col];cx.fill(b.p,'evenodd')}else{const q=b.f>2?D.dash[b.f-3]:null,dot=b.f===2||(q&&q.dot);cx.strokeStyle=D.colors[b.col];cx.lineCap=dot?'round':'butt';cx.lineWidth=dot?Math.max(b.w*100,35,1.6/k):Math.max(b.w*100,1.2/k);
+  if(q&&q.len*k<3)cx.globalAlpha=Math.max(q.on/q.len,.2);else if(q)cx.setLineDash(q.d); // 縮到虛線都擠在一起時，畫成淡一點的實線
+  cx.stroke(b.p);if(q){cx.globalAlpha=1;cx.setLineDash([])}}}
+ if(heavy(s)){shot.width=cv.width;shot.height=cv.height;shot.getContext('2d').drawImage(cv,0,0);at={...V,S}}
+ marks(s)}
+function quick(){ // 圖很大時，拖動中先移動上一張畫面，停下來再重畫
+ dirty=false; const s=D.sheets[S]; if(!heavy(s)||!at||at.S!==S)return draw();
+ const r=ratio(),q=V.k/at.k; cx.setTransform(1,0,0,1,0,0);cx.fillStyle=BG;cx.fillRect(0,0,cv.width,cv.height);cx.setTransform(q,0,0,q,(V.x-at.x*q)*r,(V.y-at.y*q)*r);cx.drawImage(shot,0,0);
+ cx.setTransform(V.k*r,0,0,V.k*r,V.x*r,V.y*r);marks(s);clearTimeout(idle);idle=setTimeout(draw,160)}
+function marks(s){
+ const k=V.k,it=D.items[cur],dot=(p,c)=>{cx.fillStyle=c;cx.beginPath();cx.arc(p[0],p[1],5/k,0,7);cx.fill()}; cx.lineCap='butt';
+ if(it&&it.sheet===S&&it.box&&!alone()){const p=6/k,b=[it.box[0]-p,it.box[1]-p,it.box[2]+p,it.box[3]+p],n=Math.min(26/k,(b[2]-b[0])/3,(b[3]-b[1])/3);cx.strokeStyle=MARK;cx.lineWidth=3.5/k;cx.beginPath();for(const[x,y,i,j]of[[b[0],b[1],1,1],[b[2],b[1],-1,1],[b[2],b[3],-1,-1],[b[0],b[3],1,-1]]){cx.moveTo(x+i*n,y);cx.lineTo(x,y);cx.lineTo(x,y+j*n)}cx.stroke()}
+ if(sel&&sel.s===S){if(sel.e!=null){cx.strokeStyle=MARK+'b0';cx.lineWidth=5/k;sel.p??=new Path2D(s.g.filter(g=>g[0]===sel.e).map(g=>g[5]).join(''));cx.stroke(sel.p)}dot([sel.x,sel.y],MARK)}
+ if(line&&line.s===S){cx.strokeStyle=ACT;cx.lineWidth=2.5/k;cx.beginPath();cx.moveTo(...line.a);cx.lineTo(...line.b);cx.stroke();dot(line.a,ACT);dot(line.b,ACT)}
+ if(from&&from.s===S)dot([from.x,from.y],ACT);
+ st.pins.forEach((p,i)=>{if(p.s!==S)return;const r=13/k,y=p.y-30/k;cx.fillStyle='#c2255c';cx.beginPath();cx.moveTo(p.x,p.y);cx.lineTo(p.x-6/k,y+r*.7);cx.lineTo(p.x+6/k,y+r*.7);cx.closePath();cx.fill();cx.beginPath();cx.arc(p.x,y,r,0,7);cx.fill();cx.fillStyle='#fff';cx.font=`600 ${15/k}px system-ui`;cx.textAlign='center';cx.textBaseline='middle';cx.fillText(i+1,p.x,y)})}
+const req=()=>{if(!dirty){dirty=true;requestAnimationFrame(quick)}};
+function fit(b,pad=.92,ease=true){
+ const w=Math.max(b[2]-b[0],1),h=Math.max(b[3]-b[1],1),T=50,k=Math.min(W/w,(H-T)/h)*pad,t={k,x:W/2-(b[0]+b[2])/2*k,y:T+(H-T)/2-(b[1]+b[3])/2*k}; // 上面留給按鈕
+ cancelAnimationFrame(anim); if(!ease||matchMedia('(prefers-reduced-motion:reduce)').matches){V=t;return req()}
+ const a={...V},t0=performance.now(),f=n=>{const u=Math.min(Math.max(n-t0,0)/320,1),q=1-(1-u)**3;V={k:a.k*(t.k/a.k)**q,x:a.x+(t.x-a.x)*q,y:a.y+(t.y-a.y)*q};quick();if(u<1)anim=requestAnimationFrame(f)};anim=requestAnimationFrame(f)}
+const whole=e=>fit(D.sheets[S].r,.98,e);
+const zoom=(x,y,f)=>{const r=D.sheets[S].r,k=Math.min(W/(r[2]-r[0]),H/(r[3]-r[1]));f=Math.min(Math.max(V.k*f,k*.5),Math.max(k*300,2))/V.k;V={k:V.k*f,x:x-(x-V.x)*f,y:y-(y-V.y)*f};req()};
+function sheet(i,keep){if(i===S&&keep)return;S=i;shut();tabs();if(!keep)whole(false)}
+function tabs(){$('#cap').textContent=D.sheets[S].n;$('#tabs').replaceChildren(...D.sheets.map((s,i)=>el('button',{textContent:no(s),title:s.n,'aria-pressed':i===S,onclick:()=>sheet(i)})))}
+function size(){ // 畫布跟著版面變；圖的中心留在中心
+ const r=ratio(),b=$('#stage').getBoundingClientRect(),first=!W,mx=(W/2-V.x)/V.k,my=(H/2-V.y)/V.k;if(W===b.width&&H===b.height&&cv.width===Math.round(W*r))return false;
+ W=b.width;H=b.height;cv.width=Math.round(W*r);cv.height=Math.round(H*r);if(first)whole(false);else{V.x=W/2-mx*V.k;V.y=H/2-my*V.k}return true}
+const watch=()=>new ResizeObserver(()=>{if(size())draw()}).observe($('#stage'));
+
+/* ---------- 手勢：一指拖、兩指縮放、點一下看物件 ---------- */
+const P=new Map(); let moved=0;
+cv.addEventListener('pointerdown',e=>{cancelAnimationFrame(anim);try{cv.setPointerCapture(e.pointerId)}catch(_){};P.set(e.pointerId,[e.offsetX,e.offsetY]);if(P.size===1)moved=0});
+cv.addEventListener('pointermove',e=>{const p=P.get(e.pointerId);if(!p)return;const q=[e.offsetX,e.offsetY];
+ if(P.size===1){moved+=Math.hypot(q[0]-p[0],q[1]-p[1]);V.x+=q[0]-p[0];V.y+=q[1]-p[1]}
+ else if(P.size===2){const o=[...P].find(([i])=>i!==e.pointerId)[1],d=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])||1;moved=99;zoom((p[0]+o[0])/2,(p[1]+o[1])/2,d(q,o)/d(p,o));V.x+=(q[0]-p[0])/2;V.y+=(q[1]-p[1])/2}
+ P.set(e.pointerId,q);req()});
+const lift=e=>{const p=P.get(e.pointerId);P.delete(e.pointerId);if(p&&!P.size&&moved<9&&e.type==='pointerup')tap(...p)};
+cv.addEventListener('pointerup',lift);cv.addEventListener('pointercancel',lift);
+cv.addEventListener('wheel',e=>{e.preventDefault();cancelAnimationFrame(anim);zoom(e.offsetX,e.offsetY,Math.exp(-e.deltaY*(e.ctrlKey?.01:.0016)))},{passive:false});
+
+const around=(x,y,t)=>boxes(D.sheets[S]).filter(b=>x>=b[1]-t&&x<=b[3]+t&&y>=b[2]-t&&y<=b[4]+t);
+function find(x,y,tol){ // 找最靠近手指的物件：先試小範圍，再放寬；小的物件優先
+ const near=around(x,y,tol).sort((a,b)=>(a[3]-a[1])*(a[4]-a[2])-(b[3]-b[1])*(b[4]-b[2])),ids=new Set(near.map(b=>b[0])),by={};
+ for(const g of D.sheets[S].g)if(ids.has(g[0])&&!off.has(g[4]))(by[g[0]]=by[g[0]]||[]).push(g);
+ for(const t of[tol/3,tol])for(const b of near)if((by[b[0]]||[]).some(g=>{
+  if(g[1]===1&&/文字|尺寸|引線說明/.test(D.ents[g[0]][1]))return x>=b[1]-t&&x<=b[3]+t&&y>=b[2]-t&&y<=b[4]+t;
+  hit.lineWidth=2*t;const p=new Path2D(g[5]);return hit.isPointInStroke(p,x,y)||(g[1]===1&&hit.isPointInPath(p,x,y,'evenodd'))}))return b[0];
+ return null}
+function near(x,y,tol){ // 量距離用：對到最近的端點，沒有就對到線上，都沒有就是原來的點
+ const ids=new Set(around(x,y,tol).map(b=>b[0]).filter(i=>!/尺寸|引線|文字|填/.test(D.ents[i][1])));let end=null,ed=tol*.6,on=null,od=tol;
+ for(const g of D.sheets[S].g){if(!ids.has(g[0])||g[1]===1||g[1]===2||off.has(g[4]))continue;let a=null;
+  walk(g[5],(c,px,py,ok)=>{if(!ok)return;const d=Math.hypot(px-x,py-y);if(d<ed){ed=d;end=[px,py]}
+   if(c==='l'&&a){const ux=px-a[0],uy=py-a[1],u=Math.min(Math.max(((x-a[0])*ux+(y-a[1])*uy)/(ux*ux+uy*uy||1),0),1),q=[a[0]+u*ux,a[1]+u*uy],e=Math.hypot(q[0]-x,q[1]-y);if(e<od){od=e;on=q}}a=[px,py]})}
+ return end||on||[x,y]}
+const vpAt=(x,y)=>D.sheets[S].vp.filter(v=>x>=v[0]&&x<=v[2]&&y>=v[1]&&y<=v[3]).pop()||null, model=(v,x,y)=>[v[4]*x+v[6]*y+v[8],v[5]*x+v[7]*y+v[9]];
+const num=n=>(D.unit==='mm'?Math.round(n):n.toFixed(2))+(D.unit?' '+D.unit:'');
+function tap(px,py){
+ const x=(px-V.x)/V.k,y=(py-V.y)/V.k,tol=16/V.k;
+ if(from&&from.s===S){const q=near(x,y,tol),v=vpAt(from.x,from.y);line={s:S,a:[from.x,from.y],b:q,m:v&&v===vpAt(...q)?[model(v,from.x,from.y),model(v,...q)]:null};from=sel=null;pick();return req()}
+ line=null;sel={s:S,x:Math.round(x),y:Math.round(y),e:find(x,y,tol),tol};pick();req()}
+function what(e){if(e==null)return['這個位置沒有物件',''];const[h,t,l,w]=D.ents[e],n=D.layers[l];return[t+(w?'：'+w:''),'圖層 '+n[0]+(n[1]?'（'+n[1]+'）':'')+'　物件 '+h]}
+function shut(){sel=from=line=null;$('#pick').hidden=true;req()}
+function pick(){
+ const b=$('#pick'),x=el('button',{textContent:'關閉',onclick:shut});b.hidden=false;b.style.minHeight=mouse?'':$('#card').offsetHeight+'px';
+ if(line){const[p,q]=line.m||[[0,0],[0,0]];return b.replaceChildren(el('p',{},line.m?'實際距離 '+num(Math.hypot(p[0]-q[0],p[1]-q[1])):'兩點不在同一個圖框裡，量不出實際距離',line.m?el('small',{textContent:`水平 ${num(Math.abs(p[0]-q[0]))}　垂直 ${num(Math.abs(p[1]-q[1]))}`}):null,line.m?el('small',{textContent:'這是兩個藍點之間的距離。藍點沒落在你要的位置，就放大再點'}):null),el('div',{className:'row'},x))}
+ if(from)return b.replaceChildren(el('p',{textContent:'再點另一點，就會算出實際距離。可以先拖動或放大再點'}),el('div',{className:'row'},x));
+ const[a,c]=what(sel.e);b.replaceChildren(el('p',{},a,c?el('small',{textContent:c}):null),el('div',{className:'row'},el('button',{className:'go',textContent:'這裡有問題',onclick:mark}),el('button',{textContent:'從這裡量',onclick:()=>{const q=near(sel.x,sel.y,sel.tol);from={s:S,x:q[0],y:q[1]};sel=null;pick();req()}}),x))}
+function mark(){
+ const p=sel,t=el('textarea',{placeholder:'哪裡不對？一句話就好','aria-label':'問題說明'}),ok=()=>{const v=vpAt(p.x,p.y),n=p.e==null?null:D.ents[p.e];st.pins.push({s:p.s,x:p.x,y:p.y,h:n?n[0]:'',w:what(p.e)[0],l:n?D.layers[n[2]][0]:'',m:v&&model(v,p.x,p.y).map(a=>+a.toFixed(3)),t:t.value.trim(),f:alone()});shut();save();if(alone())card()};
+ $('#pick').replaceChildren(el('p',{textContent:'標在這裡：'+what(p.e)[0]}),t,el('div',{className:'row',style:'margin-top:8px'},el('button',{className:'go',textContent:'標好了',onclick:ok}),el('button',{textContent:'取消',onclick:shut})));t.focus()}
+$('#tools').addEventListener('click',e=>{const a=e.target.dataset.a;if(a==='here')go(cur);if(a==='fit')whole();if(a==='in')zoom(W/2,H/2,1.5);if(a==='out')zoom(W/2,H/2,1/1.5);if(a==='lay')layers()});
+
+/* ---------- 題目 ---------- */
+const done=i=>{const a=st.ans[i.id];return a&&(a.v!=null||a.t)};
+const left=()=>D.items.filter(i=>!done(i)).length;
+const badge=()=>{const n=D.items.length;$('#bRes').textContent=`回覆 ${n-left()}/${n}`};
+function go(i,ease=true){if(alone())return whole(ease);cur=Math.max(0,Math.min(i,D.items.length-1));shut();const it=D.items[cur];card();size();if(it.sheet==null)return;if(it.sheet!==S)sheet(it.sheet,true);it.box?fit(it.box,.86,ease):whole(ease)} // 先量好新的高度再縮放
+function next(){const n=D.items.length;for(let j=1;j<=n;j++)if(!done(D.items[(cur+j)%n]))return go((cur+j)%n);result()}
+function look(){ // 先不給看題目，才知道人自己看會抓到什麼
+ const n=st.pins.length;$('#card').replaceChildren(el('h1',{textContent:'先照你平常的方式看一遍'}),el('p',{textContent:'看到不對的，點圖上那個地方，按「這裡有問題」。看完再回答題目，才不會被題目帶著走。'}),el('p',{textContent:n?`已經標了 ${n} 處`:'還沒有標'}),
+  el('div',{className:'row'},el('button',{className:'go',textContent:`看完了，回答 ${D.items.length} 題`,onclick:()=>{st.free=2;save();const i=D.items.findIndex(x=>!done(x));go(i<0?0:i)}})),
+  el('div',{className:'foot'},...[D.brief?el('button',{textContent:'原本的要求',onclick:()=>read('原本的要求',D.brief)}):null,el('button',{textContent:'這頁看不出什麼',onclick:limits})].filter(Boolean)))}
+function card(){
+ if(alone())return look();
+ const it=D.items[cur],a=st.ans[it.id]=st.ans[it.id]||{v:null,t:''},c=$('#card'),ta=el('textarea',{value:a.t,placeholder:it.open?'寫一句話，沒有就按「沒有」':'哪裡不對、該怎麼改？一句話就好','aria-label':'說明',oninput:()=>{a.t=ta.value;save()}});
+ const ask=()=>it.open||(a.v!=null&&it.answers[a.v][1]),note=el('div',{className:'note',hidden:!ask()},ta,el('div',{className:'row'},it.open?el('button',{textContent:'沒有',onclick:()=>{a.t='沒有';save();next()}}):null,el('button',{className:'go',textContent:'下一題',onclick:next})));
+ const bs=it.open?[]:it.answers.map(([t,n],i)=>el('button',{textContent:t,className:n?'ask':'','aria-pressed':a.v===i,onclick:()=>{a.v=i;if(!n)a.t='';save();bs.forEach((b,j)=>b.setAttribute('aria-pressed',j===i));note.hidden=!n;if(!n)return setTimeout(next,220);note.scrollIntoView({block:'nearest'});if(mouse)ta.focus()}}));
+ c.replaceChildren(...[el('div',{className:'meta'},el('button',{textContent:'‹','aria-label':'上一題',onclick:()=>go(cur-1)}),el('span',{textContent:`${cur+1}／${D.items.length}　${it.kind}`}),el('button',{textContent:'›','aria-label':'下一題',onclick:()=>go(cur+1)})),
+  el('h1',{textContent:it.q}),it.facts.length?el('ul',{},...it.facts.map(f=>el('li',{textContent:f}))):null,bs.length?el('div',{className:'ans'},...bs):null,note,
+  el('div',{className:'foot'},D.brief?el('button',{textContent:'原本的要求',onclick:()=>read('原本的要求',D.brief)}):null,D.notes?el('button',{textContent:'畫圖時的假設',onclick:()=>read('畫圖時的假設和疑問',D.notes)}):null,el('button',{textContent:'這頁看不出什麼',onclick:limits}))].filter(Boolean));c.scrollTop=0}
+
+/* ---------- 對話框 ---------- */
+const open=(...k)=>{dlg.replaceChildren(...k.filter(Boolean));if(!dlg.open)dlg.showModal();dlg.scrollTop=0}, close=()=>dlg.close();
+const back=t=>el('div',{className:'row',style:'margin-top:14px'},el('button',{className:'go',textContent:t||'回到圖上',onclick:close}));
+const read=(t,h)=>open(el('h2',{textContent:t}),el('div',{html:h}),back());
+function intro(){open(el('h2',{textContent:'請幫忙看這套圖有沒有錯'}),el('p',{textContent:D.title}),el('p',{textContent:`這是 AI 畫的初稿，還沒有技師審過。共 ${D.items.length} 題，每題會帶你看到圖上的位置，按一下就好。沒看完也可以先傳回來。`}),el('p',{textContent:'請先自己看一遍，把不對的地方標出來，再回答題目。不用裝 CAD。'}),el('div',{className:'row',style:'margin-top:14px'},...(st.free||left()<D.items.length?[el('button',{className:'go',textContent:'接著看',onclick:()=>{close();const i=D.items.findIndex(x=>!done(x));go(i<0?0:i)}})]:[el('button',{className:'go',textContent:'先自己看圖',onclick:()=>{close();st.free=1;save();card();size();whole(false)}}),el('button',{textContent:'直接回答題目',onclick:()=>{close();go(0)}})])))}
+function layers(){const n={};for(const g of D.sheets[S].g)(n[g[4]]=n[g[4]]||new Set).add(g[0]);const redo=()=>{at=null;req()},ids=Object.keys(n).map(Number),box=ids.map(i=>el('label',{className:'lay'},el('input',{type:'checkbox',checked:!off.has(i),onchange:e=>{e.target.checked?off.delete(i):off.add(i);redo()}}),el('span',{textContent:D.layers[i][1]||D.layers[i][0]}),el('small',{textContent:(D.layers[i][1]?D.layers[i][0]+'　':'')+n[i].size+' 個'})));
+ const all=v=>{ids.forEach(i=>v?off.delete(i):off.add(i));box.forEach(b=>b.querySelector('input').checked=v);redo()};open(el('h2',{textContent:'圖層'}),el('div',{className:'row'},el('button',{textContent:'全部打開',onclick:()=>all(true)}),el('button',{textContent:'全部關掉',onclick:()=>all(false)})),...box,back())}
+function limits(){const ck=(ok,a,b)=>el('div',{className:'ck'+(ok?'':' no')},el('b',{textContent:a}),el('span',{textContent:b}));
+ open(el('h2',{textContent:'這頁查了什麼、看不出什麼'}),el('h3',{textContent:'請你判斷的'}),...D.cover.map(([k,n,w])=>ck(n||w,n?n+' 題':w?'不用看':'沒有題目',k+(w?'：'+w:''))),
+ el('h3',{textContent:'程式已經查過的'}),...D.checks.map(([o,t])=>ck(o,o?'通過':'注意',t)),
+ el('h3',{textContent:'一定要開 AutoCAD 才知道的'}),...['開檔會不會跳錯誤（AUDIT）','微軟正黑體會不會變問號、壓到線。這頁用的是替代字型','虛線和中心線實際印出來的疏密','另存 DWG 會不會少東西','牆移 30 公分，標註和填充跟不跟得上','圖簽、圖塊、圖層改不改得動','印出來的線寬和圖框'].map(t=>el('p',{className:'li',style:'margin-left:1em',textContent:t})),back())}
+function text(){
+ const o=[`【審圖回覆】${D.title}`,`檔案 ${D.file}，版本 ${D.ver}`];if(st.who)o.push('看的人：'+st.who);const f=st.pins.filter(p=>p.f).length;o.push(st.free?`看題目之前自己先看過，標了 ${f} 處`:'沒有先自己看，直接回答題目','');
+ for(const i of D.items){if(!done(i))continue;const a=st.ans[i.id];o.push(`${i.id}. ${i.q}${i.sheet!=null?`（${no(D.sheets[i.sheet])}）`:''}`,'   → '+[a.v!=null?i.answers[a.v][0]:'',a.t].filter(Boolean).join('：'))}
+ const m=D.items.filter(i=>!done(i)).map(i=>i.id);if(m.length)o.push('','還沒回答：第 '+m.join('、')+' 題');
+ if(st.pins.length){o.push('','另外標出來的：');st.pins.forEach((p,n)=>o.push(`標${n+1}${p.f?'〔看題目前〕':''}（${no(D.sheets[p.s])}${p.m?`，x ${p.m[0]} y ${p.m[1]}`:''}${p.h?`，物件 ${p.h}，圖層 ${p.l}`:''}）${p.w}`,'   → '+(p.t||'有問題，沒寫說明')))}
+ return o.join('\n')}
+function result(){
+ const n=left(),t=el('textarea',{id:'out',readOnly:true,value:text(),'aria-label':'回覆內容'}),who=el('input',{value:st.who,placeholder:'怎麼稱呼你（可以不填）','aria-label':'怎麼稱呼你',oninput:()=>{st.who=who.value.trim();save();t.value=text();if(go2)go2.href=url()}}),url=()=>'https://line.me/R/share?text='+encodeURIComponent(t.value),msg=el('p',{role:'status'});
+ const copy=async()=>{let ok=false;try{await navigator.clipboard.writeText(t.value);ok=true}catch(_){t.focus();t.select();t.setSelectionRange(0,t.value.length);try{ok=document.execCommand('copy')}catch(e){}}msg.textContent=ok?'已複製，貼給傳連結給你的人就好。':'這台裝置不能自動複製，請長按上面的文字複製。'};
+ const phone=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform)),go2=phone?el('a',{className:'go btn',textContent:'用 LINE 傳回',href:url(),target:'_blank',rel:'noopener'}):null;
+ open(el('h2',{textContent:n?`還有 ${n} 題沒回答`:'都看完了，把回覆傳回來'}),n?el('p',{},'可以先傳，也可以',el('button',{className:'lnk',textContent:'回去看完',onclick:()=>{close();go(D.items.findIndex(i=>!done(i)))}})):null,who,el('div',{style:'height:8px'}),t,
+  st.pins.length?el('div',{},el('h3',{textContent:'標出來的地方'}),...st.pins.map((p,i)=>el('div',{className:'lay'},el('span',{textContent:`標${i+1}　${p.t||p.w}`}),el('button',{textContent:'刪掉',style:'margin-left:auto',onclick:()=>{st.pins.splice(i,1);save();req();result()}})))):null,
+  el('div',{className:'row',style:'margin-top:12px'},go2,el('button',{className:phone?'':'go',textContent:'複製回覆',onclick:copy}),el('button',{textContent:'回到圖上',onclick:close})),msg)}
+$('#bRes').onclick=result;
+addEventListener('keydown',e=>{if(dlg.open||alone()||e.metaKey||e.ctrlKey||e.altKey||/TEXTAREA|INPUT/.test(e.target.tagName))return;const b=document.querySelectorAll('.ans button');if(b[+e.key-1])b[+e.key-1].click();else if(e.key==='ArrowRight')go(cur+1);else if(e.key==='ArrowLeft')go(cur-1);else if(e.key==='Escape')shut()});
+
+/* ---------- 開頁：解壓縮資料再開始 ---------- */
+(async()=>{
+ const d=$('#data').textContent; $('#data').remove();
+ D=await(d?new Response(new Blob([Uint8Array.from(atob(d),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))):await fetch('data.json')).json(); // 沒有內嵌資料就讀旁邊的 data.json
+ D.dash=D.dash.map(a=>{const len=a.reduce((s,v)=>s+v,0),on=a.reduce((s,v,i)=>i%2?s:s+v,0),dot=!on;return{len,on:Math.max(on,dot?len*.3:0),dot,d:dot?a.map((v,i)=>i%2?v:.01):a.map((v,i)=>i%2?Math.max(v-(a[i-1]===0?25:0),1):v===0?25:v)}}); // 虛線裡長度 0 的是點，畫成 0.25 mm
+ KEY='review:'+D.ver+':'+D.q; try{st=Object.assign(st,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){} // 圖或題目變了就重新來過
+ document.title='審圖：'+D.title; $('#ttl').textContent=D.title; tabs();badge();card();watch();intro();
+})().catch(e=>{$('#card').textContent='這個瀏覽器打不開圖面，請更新手機系統，或改用電腦的 Chrome、Edge 開。';console.error(e)});
+</script>
+</body>
+</html>
