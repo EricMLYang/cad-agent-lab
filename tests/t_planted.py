@@ -8,4 +8,6 @@ ok = n = 0
 for k, (case, want) in WANT.items():
     out = subprocess.run([sys.executable, str(R/"tools/number_check.py"), f"{T}/{k}.dxf", str(R/f"cases/{case}/input")], capture_output=True, text=True).stdout; bad = [l for l in out.splitlines() if l.startswith("對不上")]
     for name, word in want.items(): got = any(word in l for l in bad); n += 1; ok += got; print("OK " if got else "錯 ", name)
+run = lambda f: subprocess.run([sys.executable, str(R/"tools/clash_check.py"), str(f)], capture_output=True, text=True); q = run(f"{T}/A.dxf"); got = q.returncode == 1 and "撞到：C-DRAN 跨過 C-GRAD" in q.stdout; n += 1; ok += got; print("OK " if got else "錯 ", "A4 截水溝切進坡面", "" if got else q.stdout[-300:] + q.stderr[-300:])
+for f in ("cases/03_detention/opus56", "cases/03_detention/opus56_r2", "cases/03_detention/gpt63"): q = run(R/f/"output.dxf"); got = q.returncode == 0 and "跨過地界 1 處" in q.stdout; n += 1; ok += got; print("OK " if got else "錯 ", "正常的圖不誤報，只列放流口", f, "" if got else q.stdout[-300:] + q.stderr[-300:])
 print(f"{ok}/{n}")
