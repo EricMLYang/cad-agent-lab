@@ -1,0 +1,31 @@
+"""轉圖程式的測試：已知的虛線、線寬和文字遮罩，從 PNG 量回來。1:100 的視窗，模型單位公尺，A3。"""
+import sys, tempfile, ezdxf, numpy as np; from pathlib import Path; from PIL import Image; from ezdxf.math import Vec2; from ezdxf.render import mleader
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools")); import preview as pv
+T = Path(tempfile.mkdtemp()); DPI = 600; mm = DPI/25.4
+def make(ps, lt):
+    d = ezdxf.new("R2018", setup=True); d.header["$PSLTSCALE"] = ps; d.header["$LTSCALE"] = lt; d.header["$INSUNITS"] = 6
+    d.linetypes.add("D2", pattern=[3.0, 2.0, -1.0]); m = d.modelspace(); p = d.layouts.get("Layout1"); p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
+    [p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]; p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28)
+    m.add_line((2, 20), (38, 20), dxfattribs={"linetype": "D2", "lineweight": 25})  # 紙上 y = 148.5 + 60 = 208.5
+    for i, w in enumerate((13, 18, 25, 35, 50, 100)): p.add_line((30, 40 + 12*i), (390, 40 + 12*i), dxfattribs={"lineweight": w})
+    p.add_line((30, 250), (390, 250), dxfattribs={"linetype": "D2", "lineweight": 25}); f = T/f"t{ps}{lt}.dxf"; d.saveas(f); return f
+def runs(row): r = np.flatnonzero(np.diff(np.concatenate([[0], row.astype(int), [0]]))); return (r[1::2] - r[::2]) / mm, (r[2::2] - r[1:-1:2]) / mm
+ok = n = 0
+for ps, lt, want in ((1, 1, (2, 1)), (0, .1, (2, 1)), (0, .2, (4, 2)), (1, 2, (4, 2))):  # 紙上固定長度；或跟著圖的比例：0.1 公尺的倍率在 1:100 是 1 mm
+    f = make(ps, lt); g = np.asarray(Image.open(pv.render(f, T/"o", DPI)[0]).convert("RGB")).min(axis=2) / 255.0; H = g.shape[0]; at = lambda y: g[int(round(H - y*mm))-1:int(round(H - y*mm))+2].min(axis=0) < .5
+    a, b = runs(at(208.5)); good = len(a) > 5 and abs(np.median(a) - want[0]) < .15 and abs(np.median(b) - want[1]) < .15; n += 1; ok += good
+    print("OK " if good else "錯 ", f"PSLTSCALE {ps} LTSCALE {lt}：視窗裡的虛線", f"畫 {np.median(a):.2f} 空 {np.median(b) if len(b) else 0:.2f} mm，應該 {want}，共 {len(a)} 段")
+    if ps == 1 and lt == 1:
+        for i, w in enumerate((13, 18, 25, 35, 50, 100)):
+            y = 40 + 12*i; c = 1 - g[int(H - (y+3)*mm):int(H - (y-3)*mm), int(200*mm)]; got = c.sum()/c.max()/mm; good = abs(got - w/100) < .04; n += 1; ok += good; print("OK " if good else "錯 ", f"線寬 {w/100} mm，量到 {got:.3f} mm")
+
+# 遮罩：四種字各有一條黑線穿過，量線在字中間那一段還看不看得到
+d = ezdxf.new("R2018", setup=True); d.header["$INSUNITS"] = 6; m = d.modelspace(); p = d.layouts.get("Layout1"); p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
+[p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]; p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28); BG = dict(bg_fill=3, box_fill_scale=1.3, bg_fill_color=7); W = "一一一一一一"
+text = lambda y, **k: m.add_mtext(W, dxfattribs={"char_height": 1, "insert": (10, y), "attachment_point": 4, **k}); line = lambda y: m.add_line((5, y), (25, y), dxfattribs={"lineweight": 50})
+line(24); text(24.6, **BG); line(20); text(20.6); text(16.6, **BG); line(16)
+line(12); q = m.add_multileader_mtext("Standard"); q.set_content(W, char_height=1); q.add_leader_line(mleader.ConnectionSide.left, [Vec2(3, 5)]); q.build(insert=Vec2(10, 12.6)); c = q.multileader.context.mtext; c.has_bg_fill = c.use_window_bg_color = 1; c.bg_scale_factor = 1.3
+s = d.dimstyles.duplicate_entry("Standard", "S"); s.dxf.dimtxt, s.dxf.dimasz, s.dxf.dimexe, s.dxf.dimtad, s.dxf.dimtfill, s.dxf.dimscale = 1, .5, .3, 1, 1, 1; m.add_line((20, 2), (20, 8), dxfattribs={"lineweight": 50}); m.add_linear_dim(base=(10, 4), p1=(10, 7), p2=(30, 7), dimstyle="S").render()
+d.saveas(T/"m.dxf"); im = Image.open(pv.render(T/"m.dxf", T/"m")[0]).convert("L"); z = im.width/420; dark = lambda x, y: min(im.getpixel((round((x*10 + 10)*z) + i, round((297 - (y*10 + 8.5))*z) + j)) for i in (-1, 0, 1) for j in (-1, 0, 1)) < 100
+for name, got in (("有遮罩，線先畫：蓋掉", not dark(13.33, 24) and dark(7, 24)), ("沒有遮罩：線還在", dark(13.33, 20)), ("有遮罩，線後畫：蓋不住", dark(13.33, 16)), ("引線的字有遮罩：蓋掉", not dark(13.33, 12) and dark(22, 12)), ("尺寸數字有遮罩：蓋掉", not dark(20, 4.8) and dark(20, 7.5))): n += 1; ok += got; print("OK " if got else "錯 ", name)
+print(f"{ok}/{n}")
