@@ -53,4 +53,6 @@ with tempfile.TemporaryDirectory() as T:
     x, y = page("arch.dwg"), page("gone.dwg"); t("轉圖看得到底圖；底圖不見了會說", x[0] > 1.5*y[0] and "找不到" in y[1] and not x[1], (x[:2], y[:2])); t("交接檢查會說外部參照找不到", not any("找不到" in q for q in x[2]) and any("找不到" in q for q in y[2]), (x[2], y[2]))
     try: xrefs.attach(ezdxf.new(), "X", "a.dxf"); t("不准掛 DXF", False)
     except ValueError: t("不准掛 DXF（AutoCAD 看不到）", True)
+d = ezdxf.new(); d.blocks.new("B").add_text("國國國國", height=1).set_placement((0, 0)); d.modelspace().add_blockref("B", (10, 10), dxfattribs={"rotation": 90, "xscale": 2, "yscale": 2}); q = flat(d, d.modelspace()).box
+t("圖塊裡的字：外框的中心和方向跟著轉、跟著放大", len(q) == 1 and np.allclose(q[0][1:], (9, 15.6, 0, 5.6, -1, 0)), q)
 print(f"{ok}/{n}"); sys.exit(ok != n)

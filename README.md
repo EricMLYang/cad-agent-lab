@@ -117,6 +117,7 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 | 操作介面 | Claude Code、Codex | 規則寫在 [`AGENTS.md`](AGENTS.md)，兩邊都讀得到 |
 | 讀寫 DXF | ezdxf 1.4 | 不用裝 AutoCAD，Mac、Windows 都能跑（目前只在 Mac 試過） |
 | 圖面零件庫 | [`tools/kit.py`](tools/kit.py) | 圖框、尺寸、標高、引線、表格、縱斷面，新畫一套圖不用重寫。引線會自己找空位，躲開字和線（[範例](cases/04_site_drainage/opus56/draw.py)） |
+| 套事務所範本 | [`tools/template.py`](tools/template.py) | 讀他們的 DWG、DWT 或 DXF，沿用圖框、圖簽、圖層、字型和標註樣式。圖框畫在配置或模型空間都可以。只用兩份自己編的範本測過，沒試過真的 |
 | 幾何與計算 | numpy、scipy、shapely | 等高線內插、坡面交線、水深 |
 | 預覽 | matplotlib | 用替代字型，跟 AutoCAD 的微軟正黑體會有出入 |
 | 讀底圖 | [`tools/base_map.py`](tools/base_map.py)、[`tools/base_clean.py`](tools/base_clean.py)、[`tools/clash_check.py`](tools/clash_check.py) | 圖層用[官方地形圖編碼](common/地形圖編碼.csv)（內政部、臺北市新舊兩版）、名稱和圖上的字去猜。看不懂的寫「不知道」 |
@@ -132,6 +133,7 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 ## 4. 已知問題
 
 - 面積、數量表是普通文字，改了牆不會自己更新，要叫它重算。
+- 套範本時，公司標誌如果是貼進去的圖片（OLE），帶不過來，要在 AutoCAD 補。字高是照 A3 設的，A1 的圖框會嫌小。
 - 標註的數字是 CAD 量的，但沒綁在物件上。用 `STRETCH` 要把標註一起框進去。
 - ezdxf 不認得的物件（例如 Civil 3D 的管線），檢查和比對時只知道有幾個、在哪個圖層，看不到內容。
 - 2026-12-27 以前轉的 PNG，虛線多半變成實線，線寬也看不出粗細。當時看 PNG 檢查的圖，這兩樣等於沒查。
@@ -148,6 +150,7 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 
 | 日期 | 變了什麼 |
 |---|---|
+| 2026-12-28 | 可以套事務所的範本：讀出圖框、圖簽欄位和圖層，猜好對照表給人確認，畫完檢查有沒有用到範本以外的東西 |
 | 2026-12-28 | 照審圖標準自查基地排水那套，抓到 8 種程式沒報的錯，都改好了。多了 7 種檢查：字上下顛倒、兩個數字黏在一起、記號或表格線被視窗切掉、陰井井底每張圖要一樣、流速跟流量和溝寬對得起來、鋼筋穿過洩水孔、指北針轉歪 |
 | 2026-12-28 | 畫了第一套建築基地排水：疊在多圖層底圖上，四張 A3，十二件要設計者決定的事寫在圖上。做出圖面零件庫；修好官方圖層編碼表（37 個圖層會歸錯類），補上臺北市現行的編碼；多一種檢查：同一個陰井在每張圖的高程要一樣 |
 | 2026-12-28 | 加了讀底圖和碰撞檢查：給一份別人的 DWG，先看懂單位、張數和圖層，再畫 |

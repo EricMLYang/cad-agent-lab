@@ -4,6 +4,7 @@
     s = D.sheet("D-01", "平面配置圖", "1:300")                       # 一張 A3，圖框圖簽自動加
     v = D.view(s, (10, 60, 258, 220), (142, 235), 300)               # 紙上的位置大小、看模型的哪裡、比例
     D.pl(點, "C-DRAN", close=True); v.dim(a, b, base); v.note("引線說明", 箭頭); D.save("output.dxf")
+要用事務所的圖框和圖層：先跑 tools/template.py，再給 template="資料夾"。視窗要排在 D.free（紙上 mm：左、下、右、上）裡面。
 字和尺寸掛在視窗（v）上：大小照比例算，放在自己的圖層，別的視窗自動看不到。
 note() 不用給位置，save() 時會自己找空位，躲開字和線；要固定位置就給 at=。"""
 import math
@@ -37,11 +38,12 @@ def wrap(s, mm, h=2.3, hang=""):
     return out + [cur]
 
 class Drawing:
-    def __init__(s, project, unit="公尺", date="", layers=None):
-        d = s.doc = ezdxf.new("R2018", setup=False); s.msp = d.modelspace(); s.project, s.unit, s.date = project, unit, date; s.late = []; s.notes = []; s.views = []; s.under = []; s.sheets = {}
+    def __init__(s, project, unit="公尺", date="", layers=None, template=None):
+        import template as T; s.tpl = T.Template(template) if template else None; d = s.doc = s.tpl.doc if template else ezdxf.new("R2018", setup=False); s.free = (*s.tpl.free[:3], s.tpl.free[3] - 6) if template else (FR[0], FR[1], RX, FR[3]); s.msp = d.modelspace(); s.project, s.unit, s.date = project, unit, date; s.late = []; s.notes = []; s.views = []; s.under = []; s.sheets = {}
         for k, v in {"$INSUNITS": 6, "$MEASUREMENT": 1, "$LTSCALE": 1, "$PSLTSCALE": 1, "$LUNITS": 2, "$LUPREC": 3}.items(): d.header[k] = v
-        for n, t, p in (("CENTER", "中心線 ____ _ ____", [8, -1.5, 1.5, -1.5]), ("DASHED", "虛線 __ __ __", [3, -1.5]), ("PHANTOM", "兩點鏈線 ____ _ _ ____", [10, -1.5, 1.5, -1.5, 1.5, -1.5])): d.linetypes.add(n, [sum(map(abs, p))] + p, description=t)
-        st = d.styles.add(FONT, font="msjh.ttc"); st.set_extended_font_data("Microsoft JhengHei"); d.styles.get("Standard").dxf.font = "msjh.ttc"
+        for n, t, p in (q for q in (("CENTER", "中心線 ____ _ ____", [8, -1.5, 1.5, -1.5]), ("DASHED", "虛線 __ __ __", [3, -1.5]), ("PHANTOM", "兩點鏈線 ____ _ _ ____", [10, -1.5, 1.5, -1.5, 1.5, -1.5])) if q[0] not in d.linetypes): d.linetypes.add(n, [sum(map(abs, p))] + p, description=t)
+        st = d.styles.add(FONT, font="msjh.ttc"); st.set_extended_font_data("Microsoft JhengHei")
+        if not template: d.styles.get("Standard").dxf.font = "msjh.ttc"
         for n, v in {**LAYERS, **(layers or {})}.items(): s.layer(n, *v)
         d.layers.get("G-VPRT").dxf.plot = 0; s._blocks()
 
@@ -91,16 +93,18 @@ class Drawing:
         e = xrefs.attach(s.doc, name, dwg, insert, scale, rotation, layer); d = xrefs.open_ref((Path(folder)/dwg).with_suffix(".dxf")); B = flat(d, d.modelspace()); M = e.matrix44(); off = {l.dxf.name for l in d.layers if l.is_frozen() or l.is_off()}
         to = lambda P: np.array([(v.x, v.y) for v in M.transform_vertices([(x, y, 0) for x, y in np.asarray(P).reshape(-1, 2)])]) if len(P) else np.zeros((0, 2))
         for l in B.seg: B.seg[l] = [(to(q).reshape(-1, 4), h) for q, h in B.seg[l]]; s.under += [q for q, _ in B.seg[l]] if l not in off else []
-        B.txt = [(l, *to([(x, y)])[0], h*scale, t, o) for l, x, y, h, t, o in B.txt]; s.under += [np.array([[x - q, y + r*h, x + q, y + r*h] for r in (-.4, 0, .4)]) for l, x, y, h, t, _ in B.txt if l not in off for q in [wid(t)*h/2]]; return B, d, to
+        B.txt = [(l, *to([(x, y)])[0], h*scale, t, o) for l, x, y, h, t, o in B.txt]; s.under.append(to([[x - a + r*c, y - b + r*q, x + a + r*c, y + b + r*q] for l, x, y, a, b, c, q in B.box if l not in off for r in (-.8, 0, .8)]).reshape(-1, 4)); return B, d, to
 
     # ── 圖紙 ──
     def sheet(s, no, title, scale, color=False):
         """一張 A3 橫式。color=True 出彩色（底圖淡灰、設施分色時用），不然出黑白。"""
         name = f"{no} {title}"; d = s.doc
-        if not s.sheets: d.layouts.rename("Layout1", name); l = d.paperspace(name)
+        if not s.sheets: d.layouts.rename(s.tpl.first if s.tpl else "Layout1", name); l = d.paperspace(name)
         else: l = d.layouts.new(name)
+        s.sheets[no] = l; put = {"工程名稱": s.project, "圖名": title, "圖號": no, "比例": scale, "日期": s.date, "版次": "初稿", "設計": "", "審核": "", "單位": s.unit}
+        if s.tpl: return s.tpl.sheet(l, put)
         l.page_setup(size=(420, 297), margins=(0, 0, 0, 0), units="mm"); l.dxf.layout_flags = 1; l.dxf.plot_configuration_file = "DWG To PDF.pc3"; l.dxf.paper_size = "ISO_full_bleed_A3_(420.00_x_297.00_MM)"; l.dxf.current_style_sheet = "acad.ctb" if color else "monochrome.ctb"
-        s.box(*FR, "G-FRAM", l); s.ins("TITLE-BLOCK", (RX, FR[1]), 1, "G-FRAM", sp=l, **{"工程名稱": s.project, "圖名": title, "圖號": no, "比例": scale, "日期": s.date, "版次": "初稿", "設計": "", "審核": "", "單位": s.unit}); s.sheets[no] = l
+        s.box(*FR, "G-FRAM", l); s.ins("TITLE-BLOCK", (RX, FR[1]), 1, "G-FRAM", sp=l, **put)
         for e in l.query("INSERT"):
             for a in e.attribs:   # 圖名太長就縮小，不要壓到圖號
                 if a.dxf.tag == "圖名": a.dxf.height = max(2.5, min(4, 84/wid(title)))
@@ -138,7 +142,7 @@ class Drawing:
         off = {l for v in s.views for l in v.own}
         for v in s.views: v.vp.frozen_layers = sorted({*v.freeze, *(off - v.own)})
         for v in s.views: v.settle()
-        used = [e.dxf.dimstyle for e in s.msp.query("DIMENSION")]; s.doc.header["$DIMSTYLE"] = max(set(used), key=used.count) if used else "Standard"; s.doc.header["$TEXTSTYLE"] = FONT; s.doc.header["$CLAYER"] = "0"
+        used = [e.dxf.dimstyle for e in s.msp.query("DIMENSION")]; s.doc.header["$DIMSTYLE"] = max(set(used), key=used.count) if used else "Standard"; s.doc.header["$TEXTSTYLE"] = s.tpl.finish(off) if s.tpl else FONT; s.doc.header["$CLAYER"] = "0"
         s.doc.set_modelspace_vport(max((v.win[3] - v.win[1] for v in s.views), default=10), s.views[0].mid if s.views else (0, 0)); s.doc.saveas(path); return Path(path)
 
 class View:
@@ -146,7 +150,7 @@ class View:
     def __init__(s, D, sheet, box, center, sc, tag=None, freeze=()):
         s.D, s.sc, s.k, s.mid = D, sc, sc/1000, center; x, y, w, h = s.box = box; k = s.k; s.win = (center[0] - w*k/2, center[1] - h*k/2, center[0] + w*k/2, center[1] + h*k/2); s.freeze = set(freeze); s.want = []
         t = f"-{tag}" if tag else ""; s.TX, s.DM = (D.layer(f"{n}{t}", *LAYERS[n][:3], f"{LAYERS[n][3]}{f'（{tag} 專用）' if tag else ''}") for n in ("G-TEXT", "G-DIMS")); s.own = {s.TX, s.DM} if tag else set()
-        v = s.vp = sheet.add_viewport(center=(x + w/2, y + h/2), size=(w, h), view_center_point=center, view_height=h*k, dxfattribs={"layer": "G-VPRT"}); v.dxf.flags |= 16384; s.style = f"D-1-{sc:g}"
+        v = s.vp = sheet.add_viewport(center=(x + w/2, y + h/2), size=(w, h), view_center_point=center, view_height=h*k, dxfattribs={"layer": "G-VPRT"}); v.dxf.flags |= 16384; s.style = D.tpl and D.tpl.dim(sc, k) or f"D-1-{sc:g}"
         if s.style not in D.doc.dimstyles: D.doc.dimstyles.new(s.style, dxfattribs=dict(dimtxsty=FONT, dimtxt=2.5, dimasz=1.8, dimexe=1.0, dimexo=1.0, dimgap=.7, dimscale=k, dimdec=2, dimtad=1, dimzin=0, dimdsep=46, dimtih=0, dimtoh=0, dimlunit=2, dimtix=0, dimtmove=2, dimtofl=1, dimclrt=256, dimclrd=256, dimclre=256, dimtfill=1))
     def paper(s, p): return s.box[0] + (p[0] - s.win[0])/s.k, s.box[1] + (p[1] - s.win[1])/s.k
     def text(s, t, p, h=2.5, al="ML", rot=0, layer=None): return s.D.text(t, p, s.k, h, al, rot, layer or s.TX)
