@@ -176,4 +176,4 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 | 2026-12-27 | 訂出五個能力等級和考法，還沒有技師看過，一級都還沒考；下一步改成照等級去考。查出比對工具抓不到圖塊裡面的改動 |
 | 2026-12-27 | 第一版。三題從零畫圖、三題口說微調；查出 LibreDWG 轉 DWG 會掉多重引線 |
 
-其他檔案：[能力等級](docs/能力等級.md)、[循環](docs/循環.md)、[審圖標準](checks/審圖標準.md)、[錯誤清單](docs/錯誤清單.md)、[技術選型](docs/技術選型.md)、[判分規則](checks/rules.md)、[背景研究](docs/research/README.md)。測試紀錄：[第一輪](docs/測試紀錄/20261227_第一輪.md)、[審圖頁](docs/測試紀錄/20261227_審圖頁.md)、[循環第一圈](docs/測試紀錄/20261227_循環第一圈.md)。
+其他檔案：[能力等級](docs/能力等級.md)、[循環](docs/循環.md)、[審圖標準](checks/審圖標準.md)、[錯誤清單](docs/錯誤清單.md)、[技術選型](docs/技術選型.md)、[判分規則](checks/rules.md)、[背景研究](docs/research/README.md)。測試紀錄：[第一輪](docs/測試紀錄/20261227_第一輪.md)、[審圖頁](docs/測試紀錄/20261227_審圖頁.md)、[循環第一圈](docs/測試紀錄/20261227_循環第一圈.md)、[第二圈](docs/測試紀錄/20261228_第二圈.md)。
