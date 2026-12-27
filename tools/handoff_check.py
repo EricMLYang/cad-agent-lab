@@ -4,7 +4,7 @@ import argparse, json, re, subprocess, shutil, tempfile
 from collections import Counter
 from pathlib import Path
 import ezdxf
-from ezdxf import bbox
+from ezdxf import bbox, recover
 
 def flat(layout):
     """展開圖塊與標註，拿到所有文字的外框（座標是該空間的座標）。"""
@@ -76,8 +76,12 @@ def check(path):
     r["text_below_2mm"] = len(small); r["text_below_2mm_examples"] = small[:8]; r["text_overlaps"] = len(over); r["text_overlap_examples"] = over[:25]
     if shutil.which("dxf2dwg"):
         with tempfile.TemporaryDirectory() as d:
-            q = subprocess.run(["dxf2dwg", "-y", "-o", f"{d}/a.dwg", str(path)], capture_output=True, text=True, errors="replace"); ok = Path(f"{d}/a.dwg").exists()
-            r["libredwg_to_dwg"] = {"ok": ok and q.returncode == 0, "errors": len(re.findall(r"^ERROR", q.stderr, re.M))}
+            q = subprocess.run(["dxf2dwg", "-y", "-o", f"{d}/a.dwg", str(path)], capture_output=True, text=True, errors="replace")
+            subprocess.run(["dwg2dxf", "-y", "-o", f"{d}/b.dxf", f"{d}/a.dwg"], capture_output=True)
+            try:  # 轉過去再轉回來，數量少了就是掉東西；只看程式有沒有報錯會漏掉
+                back = Counter(e.dxftype() for l in recover.readfile(f"{d}/b.dxf")[0].layouts for e in l); now = Counter(e.dxftype() for l in doc.layouts for e in l); lost = {k: n - back[k] for k, n in now.items() if back[k] < n}
+                r["libredwg_dwg_roundtrip"] = {"converted": q.returncode == 0, "lost": lost}
+            except Exception as x: r["libredwg_dwg_roundtrip"] = {"converted": q.returncode == 0, "lost": f"轉回來讀不到：{x}"}
     return r
 
 if __name__ == "__main__":

@@ -149,8 +149,8 @@
    "儲藏室改佛堂，插座位置再議"
   ]
  ],
- "libredwg_to_dwg": {
-  "ok": true,
-  "errors": 0
+ "libredwg_dwg_roundtrip": {
+  "converted": true,
+  "lost": {}
  }
 }

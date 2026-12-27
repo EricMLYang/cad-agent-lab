@@ -93,8 +93,8 @@
  "text_below_2mm_examples": [],
  "text_overlaps": 0,
  "text_overlap_examples": [],
- "libredwg_to_dwg": {
-  "ok": true,
-  "errors": 0
+ "libredwg_dwg_roundtrip": {
+  "converted": true,
+  "lost": {}
  }
 }

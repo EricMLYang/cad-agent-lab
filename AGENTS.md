@@ -19,6 +19,14 @@
 4. 改完跑 `python tools/dxf_diff.py 前.dxf 後.dxf`，確認沒動到沒交代的物件。
 5. 回覆寫：改了什麼、連動改了什麼、要使用者決定什麼。
 
+## 交 DWG
+
+用 AutoCAD 開 DXF 再另存。LibreDWG 會掉多重引線（MULTILEADER），`handoff_check.py` 的 `libredwg_dwg_roundtrip` 會列出掉了什麼。
+
+## 維護主檔
+
+`README.md` 是這個 repo 的現況。能做的任務、輸入輸出、工具或限制有變，就**直接改掉舊的那一行**，更新最上面的日期，再到「更新紀錄」加一行。沒測過的寫「沒測過」，不要寫成做得到。每一輪測試的細節放 `docs/測試紀錄/`。
+
 ## 界線
 
 - 真實案件只放 `work/`（不進 git）。這個 repo 是公開的，不要把案名、地號、業主、事務所寫進會 commit 的檔。
