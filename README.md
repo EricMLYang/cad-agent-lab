@@ -69,7 +69,7 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 - 「照 work/案子名 裡的文件畫圖」
 - 「work/案子名/output.dxf，東側的溝往外移 50 公分」
 
-**這個 repo 準備公開，真實案件只放 `work/`**，那裡不會進 git。但圖和文件會送到模型廠商，有保密約定的案子先問過業主。
+**這個 repo 是公開的，真實案件只放 `work/`**，那裡不會進 git。但圖和文件會送到模型廠商，有保密約定的案子先問過業主。
 
 ## 3. 用了什麼技術
 
@@ -100,11 +100,7 @@ uv venv --python 3.12 .venv && uv pip install ezdxf matplotlib numpy scipy shape
 
 ## 5. 下一步
 
-| 順序 | 做什麼 | 想知道什麼 |
-|---|---|---|
-| 1 | 找有 AutoCAD 的人開三個檔，照[接手檢查單](docs/AutoCAD接手檢查單.md)做，約 15 分鐘 | 願意接著改，還是寧可重畫 |
-| 2 | 把那個人改過、另存的 DXF 拿回來口說微調 | AutoCAD 存過之後，還能不能只動該動的地方 |
-| 3 | 換成一套去識別的真實圖和公司圖層標準 | 資料不乾淨時掉多少 |
+先找有 AutoCAD 的人開圖，再換上實際的圖框和圖層，最後拿真實舊圖來試。順序、完成標準和需要人提供的東西在 [HANDOFF](docs/HANDOFF.md)。
 
 ## 更新紀錄
 
