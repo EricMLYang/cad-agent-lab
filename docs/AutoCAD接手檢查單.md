@@ -2,11 +2,13 @@
 
 給有 AutoCAD 的人。約 15 分鐘，三個檔各開一次。想知道的是：**這個檔你願不願意接著改，還是寧可重畫？**
 
-開這三個：
+開這三個，都是最新的版本：
 
 - [住宅](../cases/01_house/opus56/output.dxf)
-- [排水溝](../cases/02_channel/opus56/output.dxf)
-- [滯洪沉砂池](../cases/03_detention/opus56/output.dxf)
+- [排水溝](../cases/02_channel/opus56_r2/output.dxf)
+- [滯洪沉砂池](../cases/03_detention/opus56_r2/output.dxf)
+
+有空再開第四個，不算在過不過裡：[建築基地排水](../cases/04_site_drainage/opus56/)。`output.dxf` 要跟三個 `base_*.dwg` 放在同一個資料夾，那三個 DWG 是我們的程式轉的。看兩件事：三份底圖有沒有都出來、位置對不對；單獨打開 `base_arch.dwg`，有沒有跳錯誤或少東西。
 
 ## 打開
 
