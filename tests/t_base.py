@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as T:
     t("三張圖切得開，圖名對", [x[3][:1] for x in pa] == [["一層平面圖兼配置圖"], ["地下一層平面圖"], ["A-A 剖面圖"]], [x[3] for x in pa]); t("沒有圖框的測量圖是一整塊", len(ps) == 1, len(ps))
     want = {"地界線": "地界", "建築線": "建築線", "A-WALL": "建物、牆、柱", "A-COL": "建物、牆、柱", "B1-WALL": "地下室、開挖範圍", "E-EQUIP": "其他管線、人孔", "P-RD": "排水", "車道": "道路、車道", "TREE": "植栽、景觀"}; t("建築圖的圖層認得對", all(a[k] == v for k, v in want.items()), {k: a[k] for k in want if a[k] != want[k]})
     want = {"地籍線": "地界", "95117_小水溝": "排水", "96924_雨水下水道人孔": "排水", "96230_瓦斯管": "其他管線、人孔", "自來水管": "其他管線、人孔", "98120_獨立標高點": "等高線、高程", "93110_永久性房屋": "建物、牆、柱"}; t("測量圖的圖層認得對", all(s[k] == v for k, v in want.items()), {k: s[k] for k in want if s[k] != want[k]})
-    t("看不懂的寫不知道，不亂猜", a["LAYER7"] == "不知道"); t("掉了的外部參照有列出來", "TITLE-A1" in ta and "沒有一起給" in ta); t("提醒地下室畫在另一塊圖", "地下室畫在第 2 塊圖" in ta and "-9,000.0" in ta); t("少的東西寫要問", "**沒找到，要問**" in ta and "| 圍牆、擋土牆 | **沒找到" in ta)
+    t("剖面圖裡的高程基準挑得出來，樓層換算對", all(x in ta for x in ("高程基準：GL ±0 = EL. 24.05", "第 3 塊圖", "1FL EL. 24.35", "B1FL EL. 20.55")) and "高程基準" not in ts, [x for x in ta.splitlines() if "GL" in x]); q = [("L", 0, 0, 1, x) for x in ("1FL +30", "GL ±0")]; t("只有相對高程就寫要問；兩個基準不一樣也要問", "要問" in base_map.datum(q, [], .01) and "好幾個" in base_map.datum(q + [("L", 0, 0, 1, "GL±0=EL.24.05"), ("L", 0, 0, 1, "GL±0.00 = 24.50")], [], .01)); t("看不懂的寫不知道，不亂猜", a["LAYER7"] == "不知道"); t("掉了的外部參照有列出來", "TITLE-A1" in ta and "沒有一起給" in ta); t("提醒地下室畫在另一塊圖", "地下室畫在第 2 塊圖" in ta and "-9,000.0" in ta); t("少的東西寫要問", "**沒找到，要問**" in ta and "| 圍牆、擋土牆 | **沒找到" in ta)
 
     r = base_clean.clean(T/"base_arch.dxf", T/"a/圖層對照.csv", T/"arch.dxf", 5, 1); d = ezdxf.readfile(T/"arch.dxf"); L = {e.dxf.layer for e in d.modelspace()}
     t("清圖只留第 1 塊，線一條不差", not r[5] and r[1] < r[0]*.6 and "B1-WALL" not in L, r); t("清完的單位改對了", d.header["$INSUNITS"] == 5); t("家具和樹收起來，牆還在", d.layers.get("TREE").is_frozen() and not d.layers.get("A-WALL").is_frozen() and "A-WALL" in L); t("看不懂的圖層有留著、有列出來", "Defpoints" in r[3] or "LAYER7" not in L, r[3])
@@ -28,6 +28,9 @@ with tempfile.TemporaryDirectory() as T:
 
     pairs = [(*mk.world(*p), 112 + q[0], 215 + q[1]) for p, q in zip(mk.P, mk.P)]; ins, rot, gap, k = base_clean.fit(pairs, 1); t("共同點算得出角度和位置", abs(rot + mk.ANG) < 1e-6 and gap.max() < 1e-6 and abs(k - 1) < 1e-9, (rot, gap))
     bad = [(*mk.world(*p), 112 + q[0], 215 + q[1]) for p, q in zip(mk.P, mk.P[:2] + [mk.P3A, mk.P[3]])]; t("有一個角點差 30 公分，看得出來", .1 < base_clean.fit(bad, 1)[2].max() < .3, base_clean.fit(bad, 1)[2])
+
+    o = base_clean.odd_one(bad, 1); t("說得出是第 3 點差 30 公分", o and o[0] == 2 and abs(o[1] - .3) < 1e-6, o); t("對得起來就不說話", base_clean.odd_one(pairs, 1) is None)
+    base_clean.clean(T/"base_arch.dxf", T/"a/圖層對照.csv", T/"x.dxf", 5, 1, ("TREE",)); t("指定要看的圖層不會被收起來", not ezdxf.readfile(T/"x.dxf").layers.get("TREE").is_frozen()); base_clean.clean(T/"base_arch.dxf", T/"a/圖層對照.csv", T/"x.dxf", 5, 2, (), ("B1-WALL",)); t("只留指定的圖層", {e.dxf.layer for e in ezdxf.readfile(T/"x.dxf").modelspace()} == {"B1-WALL"})
 
     def host(line, name="out.dxf", ref="arch.dwg"):
         h = ezdxf.new("R2018", units=6); h.layers.add("C-DRAN"); h.modelspace().add_lwpolyline([(112 + x, 215 + y) for x, y in line], dxfattribs={"layer": "C-DRAN"})

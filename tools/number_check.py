@@ -255,18 +255,23 @@ def sheets(S, T, count):
 def slopes(S, T, count):
     """縱斷面的資料列：相鄰兩樁的設計溝底不能逆坡，算出來的坡度要跟圖上標的一樣。"""
     row = defaultdict(list)
-    for where, _, h, s, p, e in S.txt: row[where, round(p[1]/S.k, 1)].append((p[0], s.strip(), h))
-    for (where, _), g in row.items():
-        st = sorted((x, int(m[1])*1000 + float(m[2])) for x, t, _ in g if (m := re.fullmatch(r"(\d+)[Kk]?\+(\d+(?:\.\d+)?)", t)))
-        if len(st) < 4: continue
-        for (w2, _), r in row.items():
+    for where, model, h, s, p, e in S.txt: row[where, model, round(p[1]/S.k, 1)].append((p[0], s.strip(), h))
+    pegs = {k: sorted((x, int(m[1])*1000 + float(m[2])) for x, t, _ in g if (m := re.fullmatch(r"(\d+)[Kk]?\+(\d+(?:\.\d+)?)", t))) for k, g in row.items()}; pegs = {k: v for k, v in pegs.items() if len(v) >= 4}
+    def mine(k, y, up=False):
+        """一張圖有幾條縱斷面時，這個高度的東西屬於哪一條樁號列：要在同一個視窗，再找最近的；標在圖上的字（up）找它下面那一條。"""
+        w = [v for n, _, _, v, _ in S.vp if n == k[0] and v[1] <= k[2]*S.k <= v[3]] if k[1] else []; c = [q for q in pegs if q[:2] == k[:2]]
+        return (not w or any(v[1] <= y <= v[3] for v in w)) and min([q for q in c if up and q[2]*S.k <= y] or c, key=lambda q: abs(q[2]*S.k - y)) == k
+    for key, st in pegs.items():
+        where = key[0]
+        for (w2, _, yr), r in row.items():
+            if w2 != where or not mine(key, yr*S.k): continue
             head = " ".join(t for _, t, _ in r if re.search("[\u4e00-\u9fff]", t))
-            if w2 != where or not re.search("(溝|渠|管)底", head) or "現況" in head or "既有" in head: continue
+            if not re.search("(溝|渠|管)底", head) or "現況" in head or "既有" in head: continue
             at = defaultdict(list)
             for x, t, h in sorted(r):
                 if re.fullmatch(rf"{N}(?:\s*/\s*{N})?", t): i = min(range(len(st)), key=lambda i: abs(st[i][0] - x)); at[i] += [(q, h) for q in re.findall(N, t)]
             if len(at) < 4: continue
-            says = [(f"1/{m[1]}" if m[1] else f"{m[2]}%", 1/val(m[1]) if m[1] else val(m[2])/100, h) for w3, _, h, t, p, _ in S.txt if w3 == where and len(t) < 60 and st[0][0] - 1e-6 <= p[0] <= st[-1][0] + 1e-6 for m in re.finditer(rf"(?<![\d.])1\s*/\s*({N})|({N})\s*%", t)]; seen = set()
+            says = [(f"1/{m[1]}" if m[1] else f"{m[2]}%", 1/val(m[1]) if m[1] else val(m[2])/100, h) for w3, _, h, t, p, _ in S.txt if w3 == where and len(t) < 60 and mine(key, p[1], True) and st[0][0] - 1e-6 <= p[0] <= st[-1][0] + 1e-6 for m in re.finditer(rf"(?<![\d.])1\s*/\s*({N})|({N})\s*%", t)]; seen = set()
             for i in range(len(st) - 1):
                 if i not in at or i + 1 not in at: continue
                 (a, ha), (b, hb), L = at[i][-1], at[i+1][0], st[i+1][1] - st[i][1]; g1 = (val(a) - val(b)) / L; tol = (ulp(a) + ulp(b)) / 2 / L + 1e-6; seg = f"0K+{st[i][1]:03.0f}～0K+{st[i+1][1]:03.0f}"; count["各段坡度"] += 1
@@ -274,6 +279,18 @@ def slopes(S, T, count):
                 fit = [q for q in says if abs(q[1] - g1) <= tol + .01*q[1]]; seen |= {q[2] for q in fit}
                 if says and not fit: yield f"{seg} 由 {a} 到 {b}，算出來是 1/{1/g1:.0f}，圖上標的是 {'、'.join(sorted({q[0] for q in says}))}（{where}，物件 {ha}、{hb}）" if g1 > 0 else f"{seg} 設計溝底是平的（{a}），圖上標的坡度是 {'、'.join(sorted({q[0] for q in says}))}（{where}，物件 {ha}、{hb}）"
             yield from (f"標的坡度 {t} 跟資料列算出來的都不一樣（{where}，物件 {h}）" for t, _, h in says if h not in seen)
+
+
+def reaches(S, T, count):
+    """同一段溝或管（長度一樣），平面圖和縱斷面標的坡度也要一樣。長度沒有小數的可能是剛好一樣長，不比。"""
+    g = defaultdict(list)
+    for where, _, h, s, _, _ in S.txt:
+        for m in re.finditer(rf"[iIS]\s*=\s*(1\s*/\s*{N}|{N}\s*%)[\s,，、]*L\s*=\s*({N})\s*m\b", s):
+            if "." in m[2]: g[m[2]].append((re.sub(r"\s", "", m[1]), where, h))
+    for L, v in g.items():
+        if len({w for _, w, _ in v}) > 1:
+            count["同一段的坡度"] += len(v)
+            if len({i for i, _, _ in v}) > 1: yield f"同一段（長 {L} m）標的坡度不一樣：" + "、".join(f"{i}（{w}，物件 {h}）" for i, w, h in v)
 
 
 def levels(S, T, count):
@@ -315,7 +332,7 @@ def specs(S, need, count):
 def check(path, need=None):
     """回傳（對不上的清單, 各種各對過幾個）"""
     S, T, count, out = Sheet(path), list(tables(need)), Counter(), []
-    for f in (typed_dims, sums, survey, flow, slopes, levels, contour, rows, sheets): out += f(S, T, count)
+    for f in (typed_dims, sums, survey, flow, slopes, reaches, levels, contour, rows, sheets): out += f(S, T, count)
     for f in (named, specs): out += f(S, need, count)
     return list(dict.fromkeys(out)), count
 

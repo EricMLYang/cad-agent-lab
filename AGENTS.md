@@ -8,7 +8,7 @@
 2. 先找矛盾和缺漏：算得出來的都重算一次（級高、體積、坡度、流量、面積），測量值跟前後比。影響大的先問；不能問就照文件畫，在圖上和 `notes.md` 註明，不要自己默默改掉。
 3. 用 `.venv/bin/python` 寫 `draw.py`（ezdxf）產生 `output.dxf`。圖上的數字由程式從幾何算出來，不要手打。
 4. 等高線要帶高程 Z；填充要綁邊界；門窗、內牆位置都要標尺寸。
-5. `python tools/preview.py output.dxf preview` 轉圖（要給人看的 PDF 加 `--pdf`），每張都打開來看，再跑 `python tools/handoff_check.py output.dxf`、`python tools/number_check.py output.dxf <需求所在的資料夾>` 和 `python tools/clash_check.py output.dxf`。有問題就改，被線穿過的字（`text_struck`）也要改到沒有。`number_check.py` 沒報錯，只代表它認得出來的數字沒錯，最後一行會寫它對過哪些。
+5. `python tools/preview.py output.dxf preview` 轉圖（要給人看的 PDF 加 `--pdf`），每張都打開來看，再跑 `python tools/handoff_check.py output.dxf`、`python tools/number_check.py output.dxf <需求所在的資料夾>` 和 `python tools/clash_check.py output.dxf`。有問題就改，被線穿過的字（`text_struck`）和印不出來的字（`text_hidden`）也要改到沒有。`number_check.py` 沒報錯，只代表它認得出來的數字沒錯，最後一行會寫它對過哪些。
 6. 再照 `checks/審圖標準.md` 的六趟自己查一次，當作別人要來審。查到的，能改的就改圖；不是你能決定的（要不要加設施、外水位用多少），**寫在圖上**的「待設計者決定」，不要只寫在 `notes.md`，因為拿到圖的人不一定看得到。
 7. `notes.md` 寫：假設、你做的決定、文件的疑問、接手的人先檢查什麼。
 

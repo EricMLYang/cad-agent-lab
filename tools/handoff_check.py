@@ -123,7 +123,7 @@ def check(path):
     r["not_bylayer_color"] = sum(prop(e, "color", 256) not in (256, 0) or e.dxf.hasattr("true_color") for e in ents)
     r["unknown_entities"] = dict(Counter(e.dxftype() for p in [*doc.layouts, *(b for b in doc.blocks if not b.is_any_layout)] for e in p if unknown(e)).most_common())  # 這些物件這支程式看不到內容，要在原本的軟體裡看
     dims = [e for l in doc.layouts for e in l.query("DIMENSION")]
-    r["dims"] = len(dims); r["dims_typed_over"] = sum(e.dxf.get("text", "") not in ("", "<>") and "<>" not in e.dxf.get("text", "") for e in dims)
+    r["dims"] = len(dims); r["dims_typed_over"] = sum("<>" not in (t := e.dxf.get("text", "")) and any(c.isdigit() for c in t) for e in dims)  # 標準斷面用 H、B 這種代號的不算
     r["dims_unassociated_note"] = "ezdxf 產生的標註量得到數字，但沒有綁在物件上；拉動牆線時標註不會自己跟著動"
     ins = [e for l in doc.layouts for e in l.query("INSERT")]
     import xrefs
@@ -158,6 +158,8 @@ def check(path):
         small += [(name, t, round(h, 2)) for t, h, _ in items if h < 1.95]; over += [(name, items[i][0][:24], items[j][0][:24]) for i, j in overlaps(items)]
         r["layouts"].append({"name": name, "paper": [round(lay.dxf.paper_width), round(lay.dxf.paper_height)], "viewport_scales": [f"1:{(1000 if r['insunits'] == 6 else 1)/s:.4g}" for _, s, _ in vs], "locked": [bool(v.dxf.flags & 16384) for v, _, _ in vs], "texts": len(items)})
     r["text_below_2mm"] = len(small); r["text_below_2mm_examples"] = small[:8]; r["text_overlaps"] = len(over); r["text_overlap_examples"] = over[:25]
+    seen = whole | {t for _, t in cut}; lost = [t[:24] for _, _, t, _, _, b in model[0] if t and (t[:24], *(round(x, 3) for x in around(b)[:2])) not in seen] if model else []
+    r["text_hidden"] = len(lost); r["text_hidden_examples"] = lost[:12]  # 寫在模型裡，但哪一張圖都印不出來的字：多半是落在視窗外面，或圖層被凍結
     cut = [(n, t[0]) for n, t in cut if t not in whole]; r["text_cut"] = len(cut); r["text_cut_examples"] = cut[:8]  # 在別的視窗看得到完整的不算
     r["text_struck"] = len(struck); r["text_struck_examples"] = struck[:40]  # 被線穿過的字：（圖紙, 字, 線的圖層）。移開、改引線，或給文字加遮罩
     return r

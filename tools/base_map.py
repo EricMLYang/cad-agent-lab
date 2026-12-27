@@ -5,7 +5,7 @@
 用法：python tools/base_map.py 底圖.dxf|底圖.dwg [輸出資料夾] [--sheet 2]
 先看 總覽.png 決定要用哪一塊圖，再用 --sheet 指定，縮圖就只畫那一塊。
 猜的不算數：沒把握的寫「不知道」，要有人確認過才能拿去畫圖。"""
-import argparse, csv, math, re, tempfile
+import unicodedata, argparse, csv, math, re, tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np
@@ -108,6 +108,20 @@ def frames(E, lo, hi):
         if not any(common(r, k) > .5*size(r) for k in keep): keep.append(r)
     return keep
 
+def datum(txt, parts, k):
+    """建築圖的高程多半是相對的（1FL +30）。找「GL ±0 = EL. 24.05」這種字，再把各樓層換成絕對高程。回傳要寫進說明的一行。"""
+    said, floor = {}, {}
+    for l, x, y, h, t, *_ in txt:
+        s = unicodedata.normalize("NFKC", t).replace("−", "-"); i = next((i for i, (_, a, b, _) in enumerate(parts, 1) if a[0] <= x <= b[0] and a[1] <= y <= b[1]), 0)
+        for m in re.finditer(r"((?:GL|[BR]?\d*FL|±)[^=\n]{0,8})=\s*(?:E\.?\s?L\.?|高程|標高)?\s*\+?(-?\d+\.\d+)", s): said.setdefault(" ".join(m[0].split()), (i, m[1].strip(), float(m[2])))
+        if m := re.fullmatch(r"\s*(GL|[BR]?\d*FL)\s*([±+-])\s*(\d+(?:\.\d+)?)\s*", s): floor[m[1]] = (-1 if m[2] == "-" else 1)*float(m[3])*(1 if "." in m[3] else k)
+    if not floor and not said: return ""
+    rel = "、".join(f"{n} {v:+.2f} m" for n, v in floor.items() if v)
+    if not said: return f"- **高程是相對的（{rel or 'GL ±0'}），圖上找不到 GL ±0 等於 EL. 多少，要問**"
+    if len({v for _, _, v in said.values()}) > 1: return "- **高程基準寫了好幾個，要問用哪一個**：" + "、".join(f"「{t}」（第 {i} 塊圖）" for t, (i, _, _) in said.items())
+    t, (i, name, z) = next(iter(said.items())); own = re.match(r"GL|[BR]?\d*FL", name); z -= floor.get(own[0], 0) if own else 0
+    return f"- **高程基準：{t}**（寫在第 {i} 塊圖）" + ("。換算：" + "、".join(f"{n} EL. {z + v:.2f}" for n, v in floor.items() if v) if rel else "")
+
 def sheets(E, texts):
     """模型空間常常並排好幾張圖：先照圖框切，剩下的塗在格子上，連在一起的算一塊。回傳（[(線段數, 左下, 右上, 圖名)], 離很遠的線段數, 沒歸到哪一塊的）。"""
     P = (E[:, :2] + E[:, 2:])/2; lo, hi = np.percentile(P, .05, 0), np.percentile(P, 99.95, 0); w = (hi - lo).max() or 1; lo, hi = lo - .02*w, hi + .02*w; ok = ((P >= lo) & (P <= hi)).all(1); Q = P[ok]; out = []; least = max(20, .002*len(Q)); left = np.ones(len(Q), bool)
@@ -188,6 +202,7 @@ def main(src, out, pick=0):
     if +odd: M.append("- 看不到內容的物件：" + "、".join(f"{t} {n} 個" for t, n in (+odd).most_common(6)))
     if hand: M.append(f"- {len(hand)} 個標註的數字是手打的，不一定等於實際長度，例如「{hand[0][:20]}」")
     if loose > 20: M.append(f"- 標註被炸開了，只剩散的線和 {loose} 個數字，長度要自己量")
+    if line := datum(B.txt, parts, k): M.append(line)
     M.append(f"- 高程文字 {len(ele)} 個，例如 {'、'.join(list(dict.fromkeys(ele))[:6])}" if ele else "- **圖上沒有高程文字**。沒有高程就排不了水，要另外拿測量資料")
     if z: M.append("- 等高線" + ("都沒有帶高程，只有平面位置" if z == {0} else f"有帶高程，{min(z):g}～{max(z):g}"))
     M += [f"- {len(rows)} 個圖層有東西，{len(no)} 個看不出是什麼" + ("：" + "、".join(f"`{r[0]}`" for r in no[:12]) + ("…" if len(no) > 12 else "") if no else ""), "", "## 接下來", "", "1. 看兩張 PNG，在 `圖層對照.csv` 最後一欄寫下對的類別。不用的寫「不用」。", "2. 上面寫「要問」的，問給圖的人。", f"3. 跑 `tools/base_clean.py` 留下要用的那一塊，存成 DWG。我們的圖另外開一個檔，把它掛成外部參照，比例 {k:g}。**不要在底圖上直接畫。**", ""]
