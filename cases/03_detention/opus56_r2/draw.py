@@ -320,7 +320,7 @@ mt("西側排水溝", (8.9, 34.5), .5, att=5, rot=90, mask=True); mt("東側排�
 mt("滯洪沉砂池", (37.8, 11.6), .6, att=5, mask=True); mt(f"內淨 {IX1-IX0:.1f} × {IY1-IY0:.1f} m，見 D-02", (37.8, 8.6), .45, att=5, mask=True)
 lead(f"出口消能井（暫擬）井底 EL.{BXZ:.2f}", (46.5, 8.6), (44, 3.9), 200)
 lead(f"放流溝 U 型 淨寬 {OW*100:.0f} cm\n溝底 EL.{BXZ:.2f} 至 EL.{STZ:.2f}", (47.6, CY+.1), (48.0, 13.1), 200)
-lead(f"放流口 溝底 EL.{STZ:.2f}", (STX, 3.0), (52.5, 2.05), 200, h=2.2)
+lead(f"放流口 溝底 EL.{STZ:.2f}", (STX, 3.0), (52.5, 3.35), 200, h=2.2)
 mt("既有野溪（示意，位置與溝底高待測）", (58.75, 14), .44, att=5, rot=90, mask=True)
 lead("計畫範圍", (57.75, 26.2), (55.9, 24.2), 200)
 for q, x, y in (("坡頂線", 15.4, 45.55), ("坡趾線", 18.3, 18.75), ("支溝", 31.6, 17.65), ("W8", 26.6, 12.6)): mt(q, (x, y), .42, att=7, mask=True)
@@ -332,9 +332,9 @@ dimchain([SY0, OY0, IY0, IY1, OY1, SY1], SX0, 28.35-1.0, 100, M2, vert=True); di
 dimchain([IX0, LADX, 36, IX1], IY1, 12.3, 100, M2); dimchain([IX0, IX0+SUMP], IY0+SUMP, 7.8, 100, M2); dim((IX0+SUMP, IY0), (IX0+SUMP, IY0+SUMP), (31.75, IY0), 100, M2, 90)
 dimchain([IY0, CY-WW/2, CY+WW/2, IY1], IX1, 43.2, 100, M2, vert=True); dim((IX1, IY0), (IX1, CY), (44.1, IY0), 100, M2, 90)
 dim((IX0, 12.8), (IX0, IY1), (30.6, 12.8), 100, M2, 90)
-dimchain([OX1, BXX-BXT, BXX], CY+BXW/2+BXT, 12.8, 100, M2); dimchain([CY-BXW/2-BXT, CY-BXW/2, CY+BXW/2, CY+BXW/2+BXT], BXX, 49.0, 100, M2, vert=True)
+dimchain([OX1, BXX-BXT, BXX], CY+BXW/2+BXT, 12.8, 100, M2); dimchain([CY-BXW/2-BXT, CY-BXW/2], BXX, 49.0, 100, M2, vert=True); dimchain([CY+BXW/2+BXT, CY+BXW/2], BXX, 49.0, 100, M2, vert=True); dim((BXX, CY-BXW/2), (BXX, CY+BXW/2), (49.0, CY), 100, M2, 90, loc=(48.805, CY+1.05))   # 數字避開放流溝
 def lv(x, y, s, sc=100, layer="G-TEXT", left=False): return ins("LEVEL_L" if left else "LEVEL", (x, y), sc/1000, layer, EL=s)
-mt(f"池體 內淨 {IX1-IX0:.2f} × {IY1-IY0:.2f} m\n沉砂深 {SAND:.2f} m\n滯洪深 {DET:.2f} m\n出水高 {FREE:.2f} m", (36.25, 10.2), .25, T2, 1)
+mt(f"池體 內淨 {IX1-IX0:.2f} × {IY1-IY0:.2f} m\n沉砂深 {SAND:.2f} m\n滯洪深 {DET:.2f} m\n出水高 {FREE:.2f} m", (35.6, 10.2), .25, T2, 1)
 dimchain([CY-BXW/2, CY-OW/2, CY+OW/2, CY+BXW/2], BXX-BXT, 46.4, 100, M2, vert=True)   # 放流溝在消能井東牆的開口
 lead(f"集水坑 {SUMP:.1f} × {SUMP:.1f} × {SUMPD:.1f} m\n坑底 EL.{ZB-SUMPD:.2f}，底版局部加深", (30.9, 6.85), (32.5, 7.2), 100, T2)
 lead("爬梯（北牆）寬 0.40 m", (LADX+.1, IY1-.15), (33.7, 11.75), 100, T2)
@@ -364,7 +364,7 @@ def rail(f, u0, u1, n, gap=None):
 def ground(f, at, us): pl([f(u, at(u)) for u in us], "C-EXST")
 def wl(f, u0, u1, z, name, u): ln(f(u0, z), f(u1, z), "C-WATR"); ins("WATER", f(u, z), K1, "G-TEXT", EL=f"{name} EL.{z:.2f}")
 def sand(f, us):
-    p = pl([f(us[0], ZB), f(us[1], ZB), f(us[1], ZS), f(us[0], ZS)], "C-WATR", True); hatch(p, "DOTS", .1)
+    p = pl([f(us[0], ZB), f(us[1], ZB), f(us[1], ZS), f(us[0], ZS)], "C-STRC-THIN", True); hatch(p, "DOTS", .1)   # 沉砂面不是水面，不用水面線
 # A-A
 strc([a_(*p) for p in [(SX0, ZB-TS), (SX1, ZB-TS), (SX1, ZB), (OX1, ZB), (OX1, OZ), (IX1, OZ), (IX1, ZB), (IX0, ZB), (IX0, ZT), (OX0, ZT), (OX0, ZB), (SX0, ZB)]])
 strc([a_(IX1, OZ+OD), a_(OX1, OZ+OD), a_(OX1, WZ), a_(IX1, WZ)])
@@ -377,7 +377,7 @@ ln(a_(IX0, ZT), a_(OX1, ZT), "C-STRC-THIN"); ln(a_(OX1, WZ), a_(OX1, ZT), "C-STR
 pl([a_(36-DW/2, ROUTE_E[-1][2]), a_(36+DW/2, ROUTE_E[-1][2]), a_(36+DW/2, INN_TOP), a_(36-DW/2, INN_TOP)], "C-STRC-THIN", True)
 for s in (-1, 1): ln(a_(LADX+s*LADW/2, ZB+.2), a_(LADX+s*LADW/2, ZT+RAIL), "C-RAIL")
 for z in np.arange(ZB+RUNG, ZT+.01, RUNG): ln(a_(LADX-LADW/2, z), a_(LADX+LADW/2, z), "C-RAIL")
-rail(a_, rx0, rx1, 11); sand(a_, (IX0, IX1)); wl(a_, IX0, IX1, ZW, "滯洪滿水位", 39.0); ins("WATER", a_(39.0, ZS), K1, "G-TEXT", EL=f"沉砂面 EL.{ZS:.2f}")
+rail(a_, rx0, rx1, 11); sand(a_, (IX0, IX1)); wl(a_, IX0, IX1, ZW, "滯洪滿水位", 39.0); ins("LEVEL", a_(39.0, ZS), K1, "G-TEXT", EL=f"沉砂面 EL.{ZS:.2f}")
 ground(a_, lambda x: G(x, CY), np.linspace(25.6, 49.8, 40))
 def achain(us, f, zfix, zbase): dimchain([f(u, 0)[0] for u in us], zfix, zbase, 100)
 achain([SX0, OX0, IX0, IX1, OX1, SX1], a_, 99.5, 98.85); dim(a_(SX0, 99.5), a_(SX1, 99.5), a_(SX0, 98.2), 100)
@@ -403,12 +403,13 @@ ln(b_(IY1, ZT), b_(CY+WW/2, ZT), "C-STRC-THIN"); pl([b_(CY+WW/2, ZT), b_(CY+WW/2
 circ(b_(CY, OZ+OD/2), OD/2, "C-STRC-THIN"); pl([b_(CY, OZ-.35), b_(CY, ZT+.2)], "C-CNTR")
 for h in (RAIL, RAIL/2): ln(b_(ry1, ZT+h), b_(ry0, ZT+h), "C-RAIL")
 for y in POSTY: ln(b_(y, ZT if abs(y-CY) > WW/2 else WZ), b_(y, ZT+RAIL), "C-RAIL")
-sand(b_, (IY1, IY0+SUMP)); p = pl([b_(IY0+SUMP, sb), b_(IY0, sb), b_(IY0, ZS), b_(IY0+SUMP, ZS)], "C-WATR", True); hatch(p, "DOTS", .1)
-ln(b_(IY1, ZW), b_(IY0, ZW), "C-WATR"); ins("WATER", b_(13.4, ZW), K1, "G-TEXT"); lead(f"滯洪滿水位 EL.{ZW:.2f}", b_(13.1, ZW), b_(13.6, 101.45), 100, right=True); ins("WATER", b_(13.6, ZS), K1, "G-TEXT", EL=f"沉砂面 EL.{ZS:.2f}")
+p = pl([b_(IY1, ZB), b_(IY0+SUMP, ZB), b_(IY0+SUMP, sb), b_(IY0, sb), b_(IY0, ZS), b_(IY1, ZS)], "C-STRC-THIN", True); hatch(p, "DOTS", .1)
+ln(b_(IY1, ZW), b_(IY0, ZW), "C-WATR"); ins("WATER", b_(13.4, ZW), K1, "G-TEXT"); lead(f"滯洪滿水位 EL.{ZW:.2f}", b_(13.1, ZW), b_(13.6, 101.45), 100, right=True); ins("LEVEL", b_(13.6, ZS), K1, "G-TEXT", EL=f"沉砂面 EL.{ZS:.2f}")
 ground(b_, lambda y: G(36, y), np.linspace(19.8, BBS, 30)); ground(b_, lambda y: G(30.5, y), np.linspace(BBS, 3.0, 15))
 toe = next(r for r in RING if r[0] == (36., PY0))[4]; pl([b_(toe[1], G(*toe)), b_(19.8, PZ-(PY0-19.8)/FILL)], "C-GRAD")
 achain([SY1, OY1, IY1, IY0, OY0, SY0], b_, 99.0, 98.45); dim(b_(SY1, 99.0), b_(SY0, 99.0), b_(SY1, 97.8), 100)
-dim(b_(CY+WW/2, WZ), b_(CY-WW/2, WZ), b_(CY, 101.85), 100); dim(b_(IY0+SUMP, sb), b_(IY0, sb), b_(6.5, 100.9), 100)
+dim(b_(CY+WW/2, WZ), b_(CY-WW/2, WZ), b_(CY, 101.85), 100); dim(b_(IY0+SUMP, sb), b_(IY0, sb), b_(6.5, 101.55), 100)   # 放在地盤線上方：虛線剛好露在數字左邊會看成負號
+
 XR = b_(3.9, 0)[0]
 dimchain([sb-TS-PC, sb-TS, sb, ZB, ZS, ZW, ZT, ZT+RAIL], b_(SY0, 0)[0], XR, 100, vert=True); dim(b_(SY0, sb-TS-PC), b_(OY0, ZT), (XR+.8, 99), 100, ang=90)
 lv(*b_(OY1-.1, ZT), f"池頂 EL.{ZT:.2f}", left=True); lv(*b_(13.3, ZB), f"池底 EL.{ZB:.2f}")
