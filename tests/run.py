@@ -1,4 +1,4 @@
-"""改了 tools/ 裡的程式就跑這個：python tests/run.py（不到一分鐘，不花錢）。
+"""改了 tools/ 裡的程式就跑這個：python tests/run.py（十秒左右，不花錢）。
 先確認每支工具都載得進來，再同時跑 t_*.py；每個測試最後一行是「過幾項/共幾項」，沒過的會列出來。"""
 import re, subprocess, sys; from datetime import date; from pathlib import Path
 R = Path(__file__).resolve().parents[1]; ONCE = {"make_inputs", "make_human_edits"}   # 這兩支一載入就會改寫考題，不要碰

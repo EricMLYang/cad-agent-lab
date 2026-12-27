@@ -1,10 +1,14 @@
 """每一項檢查都要「有錯抓得到、沒錯不吭聲」。在沒埋錯的圖上改一個地方，看程式說什麼。"""
-import re, sys, tempfile, ezdxf; from pathlib import Path
+import os, re, sys, tempfile, ezdxf; from concurrent.futures import ProcessPoolExecutor; from multiprocessing import get_context; from pathlib import Path
 R = str(Path(__file__).resolve().parents[1]) + "/"; sys.path.insert(0, R + "tools"); import number_check as n
 TMP = tempfile.mkdtemp() + "/t.dxf"
-def case(name, dxf, need, change, want):
-    d = ezdxf.readfile(R + dxf); base = set(n.check(R + dxf, R + need)[0]); change(d); d.saveas(TMP); new = [b for b in n.check(TMP, R + need)[0] if b not in base]
-    ok = any(re.search(want, b) for b in new); print("OK " if ok else "錯 ", name, "｜", new[:2] if new else "沒有報"); return ok
+def case(i):
+    name, dxf, need, change, want = T[i]; tmp = f"{TMP}{os.getpid()}.dxf"; d = ezdxf.readfile(R + dxf); base = set(clean(dxf, need)); change(d); d.saveas(tmp); new = [b for b in n.check(tmp, R + need)[0] if b not in base]
+    ok = any(re.search(want, b) for b in new); return ok, ("OK " if ok else "錯 ", name, "｜", new[:2] if new else "沒有報")
+seen = {}
+def clean(dxf, need):  # 沒改過的圖本來就會報的
+    if dxf not in seen: seen[dxf] = n.check(R + dxf, R + need)[0]
+    return seen[dxf]
 def settext(d, h, a, b):
     e = d.entitydb[h]
     if e.dxftype() == "MTEXT": assert a in e.text, (h, e.text); e.text = e.text.replace(a, b)
@@ -28,7 +32,9 @@ T = [("坡度標錯", C, CN, lambda d: settext(d, "24D", "1/400", "1/300"), "1/3
      ("說明裡的流速寫錯", "cases/03_detention/opus56_r2/output.dxf", DN, lambda d: settext(d, next(e for l in d.layouts for e in l.query("MTEXT") if "流速 1.4 m/s" in e.text).dxf.handle, "流速 1.4 m/s", "流速 4.1 m/s"), "流速.*4.1"),
      ("底圖轉了 11.4 度，指北針沒跟著轉", B, BN, lambda d: next(e for e in d.paperspace("D-01 基地排水平面配置圖").query("INSERT") if e.dxf.name == "NORTH").dxf.__setattr__("rotation", 0), "指北針轉了 0.0°.*-11.4"),
      ("鋼筋剛好排在洩水孔的位置（另一份圖）", G, CN, bar_in_hole, "鋼筋從 75 mm 的孔")]
-r = [case(*t) for t in T]
+r = []
+with ProcessPoolExecutor(5, mp_context=get_context("fork")) as ex:
+    for ok, show in ex.map(case, range(len(T))): r.append(ok); print(*show)
 def note(name, texts, want):
     """只有文字的小圖，看水理那一項說什麼。"""
     d = ezdxf.new("R2018"); d.header["$INSUNITS"] = 6; [d.modelspace().add_mtext(t, dxfattribs={"insert": (0, -5*i)}) for i, t in enumerate(texts)]; d.saveas(TMP); bad = n.check(TMP)[0]; ok = len(bad) == want; print("OK " if ok else "錯 ", name, "｜", bad[:2] if bad else "沒有報"); return ok
