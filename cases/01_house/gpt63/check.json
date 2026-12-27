@@ -1,0 +1,122 @@
+{
+ "file": "output.dxf",
+ "dxf_version": "R2018",
+ "audit_errors": 0,
+ "audit_fixes": 0,
+ "insunits": 4,
+ "entities": {
+  "LINE": 171,
+  "LWPOLYLINE": 140,
+  "TEXT": 105,
+  "INSERT": 48,
+  "HATCH": 42,
+  "DIMENSION": 24,
+  "CIRCLE": 12
+ },
+ "on_layer_0": 0,
+ "layers_used": {
+  "G-TEXT": 115,
+  "A-STRS": 93,
+  "A-FURN": 79,
+  "A-WALL": 50,
+  "G-DIMS": 43,
+  "G-HATC": 42,
+  "S-GRID": 36,
+  "A-WIND": 32,
+  "A-COLS": 24,
+  "A-DOOR": 17,
+  "G-SECT": 10,
+  "C-EXST": 1
+ },
+ "undefined_layers": [],
+ "not_bylayer_color": 0,
+ "dims": 24,
+ "dims_typed_over": 0,
+ "dims_unassociated_note": "ezdxf 產生的標註量得到數字，但沒有綁在物件上；拉動牆線時標註不會自己跟著動",
+ "blocks": {
+  "GRID_ID": 18,
+  "W1L": 7,
+  "LEVEL": 5,
+  "CUT": 4,
+  "SHEET": 4,
+  "D3R": 3,
+  "W3L": 3,
+  "D2L": 3,
+  "NORTH": 2,
+  "D1R": 1,
+  "W2L": 1,
+  "D2R": 1
+ },
+ "attribs": 78,
+ "outline_closed": "74/74",
+ "fonts": {
+  "Standard": "txt",
+  "JH": "msjh.ttc"
+ },
+ "layouts": [
+  {
+   "name": "A-01 一樓平面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:100"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 72
+  },
+  {
+   "name": "A-02 二樓平面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:100"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 75
+  },
+  {
+   "name": "A-03 A-A 剖面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:100"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 62
+  },
+  {
+   "name": "A-04 門窗表",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:100"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 82
+  }
+ ],
+ "text_below_2mm": 0,
+ "text_below_2mm_examples": [],
+ "text_overlaps": 0,
+ "text_overlap_examples": [],
+ "libredwg_to_dwg": {
+  "ok": true,
+  "errors": 0
+ }
+}

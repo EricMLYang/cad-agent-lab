@@ -1,0 +1,122 @@
+{
+ "file": "output.dxf",
+ "dxf_version": "R2018",
+ "audit_errors": 0,
+ "audit_fixes": 0,
+ "insunits": 6,
+ "entities": {
+  "LINE": 218,
+  "TEXT": 182,
+  "INSERT": 96,
+  "LWPOLYLINE": 38,
+  "DIMENSION": 32,
+  "LEADER": 25,
+  "HATCH": 11
+ },
+ "on_layer_0": 0,
+ "layers_used": {
+  "G-TEXT": 202,
+  "C-GRID": 147,
+  "C-RBAR": 78,
+  "G-DIMS": 32,
+  "C-CNTR": 27,
+  "C-STRC-JONT": 25,
+  "G-TABL": 25,
+  "C-WATR": 15,
+  "C-STRC": 14,
+  "G-HATC": 11,
+  "C-EXST": 7,
+  "C-STRC-PCC": 6,
+  "C-STRC-HOLE": 6,
+  "C-MTCH": 2,
+  "C-EXCV": 2,
+  "C-EXST-LBNK": 1,
+  "C-EXST-RBNK": 1,
+  "C-EXST-INVT": 1
+ },
+ "undefined_layers": [],
+ "not_bylayer_color": 0,
+ "dims": 32,
+ "dims_typed_over": 0,
+ "dims_unassociated_note": "ezdxf 產生的標註量得到數字，但沒有綁在物件上；拉動牆線時標註不會自己跟著動",
+ "blocks": {
+  "REBAR_D10": 70,
+  "STA_TICK": 11,
+  "WATER_MARK": 7,
+  "EL_MARK": 3,
+  "EL_MARK_L": 3,
+  "TITLE_BLOCK": 3,
+  "FLOW_ARROW": 2,
+  "NORTH_ARROW": 1
+ },
+ "attribs": 36,
+ "outline_closed": "9/12",
+ "fonts": {
+  "Standard": "txt",
+  "MSJH": "msjh.ttc"
+ },
+ "layouts": [
+  {
+   "name": "C-01 平面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:500",
+    "1:500",
+    "1:2000"
+   ],
+   "locked": [
+    true,
+    true,
+    true
+   ],
+   "texts": 125
+  },
+  {
+   "name": "C-02 縱斷面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:500",
+    "1:500",
+    "1:50"
+   ],
+   "locked": [
+    true,
+    true,
+    true
+   ],
+   "texts": 195
+  },
+  {
+   "name": "C-03 標準斷面圖與配筋",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:30",
+    "1:30",
+    "1:10"
+   ],
+   "locked": [
+    true,
+    true,
+    true
+   ],
+   "texts": 78
+  }
+ ],
+ "text_below_2mm": 0,
+ "text_below_2mm_examples": [],
+ "text_overlaps": 0,
+ "text_overlap_examples": [],
+ "libredwg_to_dwg": {
+  "ok": true,
+  "errors": 0
+ }
+}

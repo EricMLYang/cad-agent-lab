@@ -22,6 +22,10 @@ def flat(layout):
 def txt(e): return (e.plain_text() if e.dxftype() == "MTEXT" else e.dxf.text).strip()
 def height(e): return e.dxf.char_height if e.dxftype() == "MTEXT" else e.dxf.height
 def box(e):
+    if e.dxftype() == "MTEXT" and not e.dxf.get("width", 0):  # 不換行的多行文字，ezdxf 會估錯高度，自己算
+        ls = e.plain_text(split=True); h = e.dxf.char_height; H = h*(1 + 1.67*e.dxf.get("line_spacing_factor", 1)*(len(ls)-1)); wd = max(sum(1 if ord(c) > 255 else .56 for c in l) for l in ls)*h if ls else 0
+        x, y, _ = e.dxf.insert; a = e.dxf.get("attachment_point", 1); x -= wd*((a-1) % 3)/2; y -= H*(1 - ((a-1)//3)/2)
+        return (x, y, x + wd, y + H)
     try: b = bbox.extents([e], fast=True)
     except Exception: return None
     return (b.extmin.x, b.extmin.y, b.extmax.x, b.extmax.y) if b.has_data else None

@@ -1,0 +1,145 @@
+{
+ "file": "output.dxf",
+ "dxf_version": "R2018",
+ "audit_errors": 0,
+ "audit_fixes": 0,
+ "insunits": 4,
+ "entities": {
+  "LWPOLYLINE": 187,
+  "DIMENSION": 137,
+  "INSERT": 124,
+  "LINE": 101,
+  "HATCH": 88,
+  "TEXT": 47,
+  "CIRCLE": 6
+ },
+ "on_layer_0": 0,
+ "layers_used": {
+  "G-DIMS": 137,
+  "A-WIND": 89,
+  "G-HATC": 88,
+  "G-TEXT": 65,
+  "A-WALL": 60,
+  "A-FURN": 53,
+  "A-DOOR": 50,
+  "A-STRS": 43,
+  "S-GRID": 34,
+  "A-COLS": 24,
+  "A-STRS-HIDN": 16,
+  "A-FLOR": 14,
+  "A-ELEV": 7,
+  "G-SECT": 4,
+  "A-SLAB": 4,
+  "C-EXST": 2
+ },
+ "undefined_layers": [],
+ "not_bylayer_color": 0,
+ "dims": 137,
+ "dims_typed_over": 0,
+ "dims_unassociated_note": "ezdxf 產生的標註量得到數字，但沒有綁在物件上；拉動牆線時標註不會自己跟著動",
+ "blocks": {
+  "TAG-WIND": 30,
+  "SYM-GRID": 17,
+  "TAG-DOOR": 17,
+  "SYM-LEVEL": 10,
+  "WIND-W2": 8,
+  "WIND-W5": 5,
+  "WIND-W3": 4,
+  "DOOR-D2": 4,
+  "DOOR-D4": 4,
+  "SYM-SECT": 4,
+  "TITLE-A3": 4,
+  "FURN-BASIN": 3,
+  "FURN-WC": 3,
+  "WIND-W1": 2,
+  "SYM-NORTH": 2,
+  "FURN-SOFA": 2,
+  "FURN-BED-120": 2,
+  "FURN-WASHER": 2,
+  "FURN-DESK": 2,
+  "WIND-W4": 1,
+  "DOOR-D1": 1,
+  "DOOR-D3": 1,
+  "FURN-DINING": 1,
+  "FURN-SINK": 1,
+  "FURN-STOVE": 1,
+  "WIND-W6": 1,
+  "FURN-BED-180": 1,
+  "FURN-BED-150": 1
+ },
+ "attribs": 128,
+ "outline_closed": "84/84",
+ "fonts": {
+  "Standard": "txt",
+  "MSJH": "msjh.ttc",
+  "MSJH-DIM": "msjh.ttc"
+ },
+ "layouts": [
+  {
+   "name": "A-01 一樓平面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:100"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 175
+  },
+  {
+   "name": "A-02 二樓平面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:100"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 173
+  },
+  {
+   "name": "A-03 A-A剖面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:100"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 109
+  },
+  {
+   "name": "A-04 門窗表",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:50",
+    "1:50"
+   ],
+   "locked": [
+    true,
+    true
+   ],
+   "texts": 182
+  }
+ ],
+ "text_below_2mm": 0,
+ "text_below_2mm_examples": [],
+ "text_overlaps": 0,
+ "text_overlap_examples": [],
+ "libredwg_to_dwg": {
+  "ok": true,
+  "errors": 0
+ }
+}

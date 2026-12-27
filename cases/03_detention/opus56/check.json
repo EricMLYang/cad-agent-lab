@@ -1,0 +1,118 @@
+{
+ "file": "output.dxf",
+ "dxf_version": "R2018",
+ "audit_errors": 0,
+ "audit_fixes": 0,
+ "insunits": 6,
+ "entities": {
+  "LINE": 210,
+  "LWPOLYLINE": 128,
+  "DIMENSION": 83,
+  "MTEXT": 43,
+  "MULTILEADER": 43,
+  "INSERT": 33,
+  "CIRCLE": 31,
+  "HATCH": 13
+ },
+ "on_layer_0": 0,
+ "layers_used": {
+  "C-GRAD-SLOP": 124,
+  "C-STRC-RAIL": 79,
+  "G-DIMS": 78,
+  "C-TOPO": 60,
+  "G-TEXT": 58,
+  "G-TEXT-PLAN": 39,
+  "C-STRC-VIEW": 32,
+  "C-WATR-FLOW": 27,
+  "C-TOPO-MAJR": 22,
+  "G-HATC": 13,
+  "C-EXST": 12,
+  "C-STRC": 10,
+  "C-CNTR": 7,
+  "C-DRAN": 5,
+  "G-DIMS-PLAN": 5,
+  "C-STRC-HIDN": 4,
+  "C-WATR": 4,
+  "C-GRAD": 3,
+  "C-BNDY": 2
+ },
+ "undefined_layers": [],
+ "not_bylayer_color": 0,
+ "dims": 83,
+ "dims_typed_over": 0,
+ "dims_unassociated_note": "ezdxf 產生的標註量得到數字，但沒有綁在物件上；拉動牆線時標註不會自己跟著動",
+ "blocks": {
+  "FLOW": 26,
+  "LEVEL": 10,
+  "VIEW_TITLE": 6,
+  "SECTION_MARK": 4,
+  "TITLEBLOCK": 3,
+  "WATER_LEVEL": 2,
+  "LEVEL_L": 2,
+  "NORTH": 2
+ },
+ "attribs": 69,
+ "outline_closed": "10/10",
+ "fonts": {
+  "Standard": "msjh.ttc",
+  "JHENGHEI": "msjh.ttc"
+ },
+ "layouts": [
+  {
+   "name": "D-01 排水與水土保持設施配置平面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:200"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 70
+  },
+  {
+   "name": "D-02 滯洪沉砂池平面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:100",
+    "1:20"
+   ],
+   "locked": [
+    true,
+    true
+   ],
+   "texts": 89
+  },
+  {
+   "name": "D-03 A-A、B-B 剖面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:100",
+    "1:100",
+    "1:100"
+   ],
+   "locked": [
+    true,
+    true,
+    true
+   ],
+   "texts": 89
+  }
+ ],
+ "text_below_2mm": 0,
+ "text_below_2mm_examples": [],
+ "text_overlaps": 0,
+ "text_overlap_examples": [],
+ "libredwg_to_dwg": {
+  "ok": true,
+  "errors": 0
+ }
+}

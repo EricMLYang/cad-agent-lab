@@ -1,0 +1,100 @@
+{
+ "file": "output.dxf",
+ "dxf_version": "R2018",
+ "audit_errors": 0,
+ "audit_fixes": 0,
+ "insunits": 6,
+ "entities": {
+  "LWPOLYLINE": 251,
+  "TEXT": 206,
+  "CIRCLE": 62,
+  "DIMENSION": 13,
+  "INSERT": 7,
+  "HATCH": 3
+ },
+ "on_layer_0": 0,
+ "layers_used": {
+  "G-TEXT": 198,
+  "G-RULE": 156,
+  "C-RBAR": 64,
+  "G-HEAD": 28,
+  "C-WATR": 25,
+  "C-CNTR": 19,
+  "G-DIMS": 14,
+  "C-STRC": 13,
+  "C-EXST": 11,
+  "C-PC": 7,
+  "G-HATC": 3,
+  "C-RBNK": 2,
+  "C-GRND": 2
+ },
+ "undefined_layers": [],
+ "not_bylayer_color": 0,
+ "dims": 13,
+ "dims_typed_over": 0,
+ "dims_unassociated_note": "ezdxf 產生的標註量得到數字，但沒有綁在物件上；拉動牆線時標註不會自己跟著動",
+ "blocks": {
+  "PROFILE_EL": 4,
+  "SHEET": 3,
+  "LEVEL": 2,
+  "NORTH": 1
+ },
+ "attribs": 24,
+ "outline_closed": "4/13",
+ "fonts": {
+  "Standard": "msjh.ttc",
+  "JH": "msjh.ttc"
+ },
+ "layouts": [
+  {
+   "name": "C-01 平面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:500"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 86
+  },
+  {
+   "name": "C-02 縱斷面圖",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:500"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 128
+  },
+  {
+   "name": "C-03 標準斷面圖與配筋",
+   "paper": [
+    420,
+    297
+   ],
+   "viewport_scales": [
+    "1:30"
+   ],
+   "locked": [
+    true
+   ],
+   "texts": 57
+  }
+ ],
+ "text_below_2mm": 0,
+ "text_below_2mm_examples": [],
+ "text_overlaps": 0,
+ "text_overlap_examples": [],
+ "libredwg_to_dwg": {
+  "ok": true,
+  "errors": 0
+ }
+}
