@@ -76,8 +76,7 @@ class Ground:
 
     def draw(s, D, v, step=.5, major=2.5, inside=None, every=110, h=2.2):
         """等高線畫在模型空間，帶高程；計曲線每隔 every mm（紙上）標一次，字順著線走。計曲線太少就每條都標。"""
-        from kit import upright
-        big = lambda z: abs(z/major - round(z/major)) < 1e-6; C = []; k = v.k; W = shapely.box(v.win[0] + 7*k, v.win[1] + 4*k, v.win[2] - 7*k, v.win[3] - 4*k); W = W.intersection(Polygon(inside).buffer(-4*k)) if inside is not None else W; dec = max(0, len(f"{step:g}".partition(".")[2])); seen = []
+        big = lambda z: abs(z/major - round(z/major)) < 1e-6; C = []; k = v.k; a0, b0, a1, b1 = v.win; W = Polygon([tuple(v.back(p)) for p in ((a0 + 7*k, b0 + 4*k), (a1 - 7*k, b0 + 4*k), (a1 - 7*k, b1 - 4*k), (a0 + 7*k, b1 - 4*k))]); W = W.intersection(Polygon(inside).buffer(-4*k)) if inside is not None else W; dec = max(0, len(f"{step:g}".partition(".")[2])); seen = []
         for z, p in s.contours(step): D.pl(p, "C-TOPO-MAJR" if big(z) else "C-TOPO", elevation=z); C.append((z, LineString(p)))
         few = sum(big(z) and g.intersects(W) for z, g in C) < 3
         for z, g in sorted(C, key=lambda c: (not big(c[0]), c[0])):
@@ -87,7 +86,7 @@ class Ground:
                 for i in range(max(1, int(q.length/k//every))):
                     n = max(1, int(q.length/k//every)); at = q.length*(i + .5)/n; c = q.interpolate(at)
                     if any(c.distance(o) < 9*k for o in seen): continue   # 陡的地方等高線很密，字會疊在一起
-                    a, b = q.interpolate(at - 3*k), q.interpolate(at + 3*k); seen.append(c); v.label(f"{z:.{dec}f}", (c.x, c.y), h, upright(math.degrees(math.atan2(b.y - a.y, b.x - a.x))), layer="C-TOPO-TEXT")
+                    a, b = q.interpolate(at - 3*k), q.interpolate(at + 3*k); seen.append(c); v.label(f"{z:.{dec}f}", (c.x, c.y), h, math.degrees(math.atan2(b.y - a.y, b.x - a.x)), layer="C-TOPO-TEXT")
         return C
 
     def slope(s, corners, z0, cut, fill, step=.5, far=60):

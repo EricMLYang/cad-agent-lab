@@ -21,4 +21,12 @@ d = ezdxf.readfile(D)
 for a, b in zip(d.layout_names_in_taborder()[1:], ("D-01 水土保持設施配置圖", "D-02 永久性滯洪池設計圖", "D-03 永久性沉砂池設計圖", "D-04 排水系統設計圖")): d.layouts.rename(a, b)
 d.saveas(T/"e.dxf"); r = check(T/"e.dxf")["swc_sheets"]; want("改成統一圖名就不報；設計圖裡有 1:300 的縱斷面，比規定的 1/200 小，要報", len(r) == 1 and "D-04" in r[0] and "1:300" in r[0], r)
 data, warn = review_page.build(D, json.loads((D.parent/"review.json").read_text(encoding="utf-8"))); lost = [c for c in data["checks"] if not c[0] and "視窗外" not in c[1]]; want("審圖頁沒有漏掉物件，題目引用的字都在圖上", not lost and not warn, (lost, warn))
+import math; from ezdxf.math import Vec2; from ezdxf.render import mleader
+def leaders(rot):
+    """一條牆線和六條引線，整張圖斜 rot 度、視窗轉回來。"""
+    d = ezdxf.new("R2018"); d.header["$INSUNITS"] = 6; d.styles.new("TC", dxfattribs={"font": "msjh.ttc"}); m = d.modelspace(); a = math.radians(rot); at = lambda x, y: Vec2(250000 + x*math.cos(a) - y*math.sin(a), 2650000 + x*math.sin(a) + y*math.cos(a)); m.add_line(at(0, 10), at(40, 10), dxfattribs={"layer": "WALL"})
+    for t, p, q in (("沿著線", (5, 10), (7, 10)), ("反方向", (20, 10), (17, 10.01)), ("差一點點", (25, 10.03), (27, 10.03)), ("斜著離開", (30, 10), (31.5, 11)), ("平行但離得開", (33, 10.15), (35, 10.15)), ("別的地方", (10, 5), (12, 5))):
+        g = 1 if q[0] > p[0] else -1; e = m.add_multileader_mtext("Standard"); e.set_content(t, style="TC", char_height=.25); e.set_arrow_properties(size=.18); e.set_connection_properties(landing_gap=.08, dogleg_length=.2); e.add_leader_line(mleader.ConnectionSide.left if g > 0 else mleader.ConnectionSide.right, [at(*p)]); e.build(insert=at(q[0] + .28*g, q[1] + .125), rotation=rot)
+    c = at(20, 10); v = d.paperspace("Layout1").add_viewport(center=(210, 150), size=(400, 200), view_center_point=(c.x*math.cos(a) + c.y*math.sin(a), c.y*math.cos(a) - c.x*math.sin(a)), view_height=20); v.dxf.view_twist_angle = -rot % 360; d.saveas(T/"l.dxf"); return sorted(t for _, t in check(T/"l.dxf")["lines_leader_hidden_examples"])
+q = [leaders(0), leaders(23)]; want("引線疊在別的線上要報；斜著離開、平行但離開 1.5 mm 的不報；斜的基地也一樣", q[0] == q[1] == sorted(["沿著線", "反方向", "差一點點"]), q)
 print(f"{ok}/{n}")

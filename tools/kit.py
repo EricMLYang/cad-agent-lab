@@ -5,6 +5,7 @@
     v = D.view(s, (10, 60, 258, 220), (142, 235), 300)               # 紙上的位置大小、看模型的哪裡、比例
     D.pl(點, "C-DRAN", close=True); v.dim(a, b, base); v.note("引線說明", 箭頭); D.save("output.dxf")
 要用事務所的圖框和圖層：先跑 tools/template.py，再給 template="資料夾"。視窗要排在 D.free（紙上 mm：左、下、右、上）裡面。
+基地是斜的（例如用 TWD97 坐標畫）：D.view(..., along=模型裡要變成水平的方向)，視窗轉正，字、尺寸、引線、記號自動正過來；v.chain 給轉正以後的坐標 v.to(點)；指北針用 v.north(紙上的點)。
 字和尺寸掛在視窗（v）上：大小照比例算，放在自己的圖層，別的視窗自動看不到。
 note() 不用給位置，save() 時會自己找空位，躲開字和線；要固定位置就給 at=。"""
 import math
@@ -12,9 +13,9 @@ from bisect import bisect_right
 from pathlib import Path
 import ezdxf, numpy as np
 from ezdxf.enums import TextEntityAlignment as TA
-from ezdxf.math import Vec2
+from ezdxf.math import UCS, Vec2, Vec3
 from ezdxf.render import mleader
-from handoff_check import around, pieces, words
+from handoff_check import around, on_line, pieces, words
 from flat import flat
 
 FONT = "TC"; ALIGN = {"ML": TA.MIDDLE_LEFT, "MC": TA.MIDDLE_CENTER, "MR": TA.MIDDLE_RIGHT, "BL": TA.BOTTOM_LEFT, "BC": TA.BOTTOM_CENTER, "BR": TA.BOTTOM_RIGHT, "TL": TA.TOP_LEFT, "TC": TA.TOP_CENTER, "TR": TA.TOP_RIGHT}
@@ -111,7 +112,7 @@ class Drawing:
             for a in e.attribs:   # 圖名太長就縮小，不要壓到圖號
                 if a.dxf.tag == "圖名": a.dxf.height = max(2.5, min(4, 84/wid(title)))
         return l
-    def view(s, sheet, box, center, sc, tag=None, freeze=()): v = View(s, sheet, box, center, sc, tag, freeze); s.views.append(v); return v
+    def view(s, sheet, box, center, sc, tag=None, freeze=(), along=0): v = View(s, sheet, box, center, sc, tag, freeze, along); s.views.append(v); return v
     def title(s, sheet, t, scale, x, y, below=False):
         """視窗標題。below=True 把比例寫在下面一行。"""
         s.text(t, (x, y), 1, 4.5, "BL", sp=sheet); w = wid(t)*4.5; s.ln((x, y - 1.4), (x + w, y - 1.4), "G-FRAM", sheet); s.text(scale, (x, y - 6.4) if below else (x + w + 4, y), 1, 3, "BL", sp=sheet)
@@ -172,20 +173,27 @@ class Drawing:
         s.doc.set_modelspace_vport(max((v.win[3] - v.win[1] for v in s.views), default=10), s.views[0].mid if s.views else (0, 0)); s.doc.saveas(path); return Path(path)
 
 class View:
-    """圖紙上的一個視窗。k 是紙上 1 mm 等於模型多少公尺。"""
-    def __init__(s, D, sheet, box, center, sc, tag=None, freeze=()):
-        s.D, s.sc, s.k, s.mid = D, sc, sc/1000, center; x, y, w, h = s.box = box; k = s.k; s.win = (center[0] - w*k/2, center[1] - h*k/2, center[0] + w*k/2, center[1] + h*k/2); s.freeze = set(freeze); s.want = []
+    """圖紙上的一個視窗。k 是紙上 1 mm 等於模型多少公尺。along 是模型裡的一個方向（度），視窗會轉到它在紙上是水平的；to() 把模型的點換成轉正以後的坐標，back() 換回來。"""
+    def __init__(s, D, sheet, box, center, sc, tag=None, freeze=(), along=0):
+        s.D, s.sc, s.k, s.mid, s.sheet, s.along = D, sc, sc/1000, center, sheet, along; c, q = s.ax = math.cos(math.radians(along)), math.sin(math.radians(along)); s.to = lambda p: Vec2(p[0]*c + p[1]*q, p[1]*c - p[0]*q); s.back = lambda p: Vec2(p[0]*c - p[1]*q, p[1]*c + p[0]*q)
+        s.ucs = UCS(ux=Vec3.from_deg_angle(along), uz=Vec3(0, 0, 1)) if along else None; center = tuple(s.to(center)); x, y, w, h = s.box = box; k = s.k; s.win = (center[0] - w*k/2, center[1] - h*k/2, center[0] + w*k/2, center[1] + h*k/2); s.freeze = set(freeze); s.want = []
         t = f"-{tag}" if tag else ""; s.TX, s.DM = (D.layer(f"{n}{t}", *LAYERS[n][:3], f"{LAYERS[n][3]}{f'（{tag} 專用）' if tag else ''}") for n in ("G-TEXT", "G-DIMS")); s.own = {s.TX, s.DM} if tag else set()
-        v = s.vp = sheet.add_viewport(center=(x + w/2, y + h/2), size=(w, h), view_center_point=center, view_height=h*k, dxfattribs={"layer": "G-VPRT"}); v.dxf.flags |= 16384; s.style = D.tpl and D.tpl.dim(sc, k) or f"D-1-{sc:g}"
+        v = s.vp = sheet.add_viewport(center=(x + w/2, y + h/2), size=(w, h), view_center_point=center, view_height=h*k, dxfattribs={"layer": "G-VPRT", "view_twist_angle": -along % 360}); v.dxf.flags |= 16384; s.style = D.tpl and D.tpl.dim(sc, k) or f"D-1-{sc:g}"
         if s.style not in D.doc.dimstyles: D.doc.dimstyles.new(s.style, dxfattribs=dict(dimtxsty=FONT, dimtxt=2.5, dimasz=1.8, dimexe=1.0, dimexo=1.0, dimgap=.7, dimscale=k, dimdec=2, dimtad=1, dimzin=0, dimdsep=46, dimtih=0, dimtoh=0, dimlunit=2, dimtix=0, dimtmove=2, dimtofl=1, dimclrt=256, dimclrd=256, dimclre=256, dimtfill=1))
-    def paper(s, p): return s.box[0] + (p[0] - s.win[0])/s.k, s.box[1] + (p[1] - s.win[1])/s.k
-    def text(s, t, p, h=2.5, al="ML", rot=0, layer=None): return s.D.text(t, p, s.k, h, al, rot, layer or s.TX)
-    def label(s, t, p, h=2.5, rot=0, al=5, layer=None):
+    def paper(s, p): p = s.to(p); return s.box[0] + (p[0] - s.win[0])/s.k, s.box[1] + (p[1] - s.win[1])/s.k
+    def text(s, t, p, h=2.5, al="ML", rot=None, layer=None):
+        """rot 是模型裡的角度，不給就是紙上水平。"""
+        return s.D.text(t, p, s.k, h, al, s.along if rot is None else rot, layer or s.TX)
+    def label(s, t, p, h=2.5, rot=None, al=5, layer=None):
         """有遮罩的字，壓在線上也看得清楚。al 是九宮格位置，5 是正中間。"""
-        s.D.late.append(lambda: s.D.msp.add_mtext(t, dxfattribs={"layer": layer or s.TX, "style": FONT, "char_height": h*s.k, "insert": tuple(p)[:2], "attachment_point": al, "rotation": upright(rot) if al == 5 else rot}).set_bg_color("canvas", scale=1.15))
-    def dim(s, a, b, base, ang=0, loc=None, text="<>"): s.D.late.insert(0, lambda: s.D.msp.add_linear_dim(text=text, base=base, p1=a, p2=b, angle=upright(ang), dimstyle=s.style, location=loc, dxfattribs={"layer": s.DM}).render())
+        rot = s.along if rot is None else rot
+        s.D.late.append(lambda: s.D.msp.add_mtext(t, dxfattribs={"layer": layer or s.TX, "style": FONT, "char_height": h*s.k, "insert": tuple(p)[:2], "attachment_point": al, "rotation": upright(rot - s.along) + s.along if al == 5 else rot}).set_bg_color("canvas", scale=1.15))
+    def dim(s, a, b, base, ang=None, loc=None, text="<>"):
+        """ang 是量的方向在模型裡的角度，不給就是紙上水平。"""
+        q = lambda p: p and tuple(s.to(p)); s._dim(q(a), q(b), q(base), 0 if ang is None else ang - s.along, q(loc), text)
+    def _dim(s, a, b, base, ang, loc=None, text="<>"): s.D.late.insert(0, lambda: s.D.msp.add_linear_dim(text=text, base=base, p1=a, p2=b, angle=upright(ang), dimstyle=s.style, location=loc, dxfattribs={"layer": s.DM}).render(ucs=s.ucs))
     def chain(s, vals, fixed, base, vert=False):
-        """一排連續尺寸。fixed 是被量的線的位置，base 是尺寸線。放不下數字的窄段，數字會移到旁邊。"""
+        """一排連續尺寸。fixed 是被量的線的位置，base 是尺寸線。放不下數字的窄段，數字會移到旁邊。視窗轉過的，坐標用 v.to(點) 換算。"""
         k = s.k; free = 1 if base > fixed else -1; up = -1 if vert else 1; n = len(vals) - 1; used = {}
         for i, (a, b) in enumerate(zip(vals, vals[1:])):
             w, t, m, loc = abs(b - a)/k, wid(f"{abs(b - a):.2f}")*2.5, (a + b)/2, None
@@ -193,23 +201,26 @@ class View:
                 if i in (0, n - 1): m += (1 if b > a else -1)*(1 if i else -1)*(w + t + 2)/2*k; o = up*1.95
                 else: row = next(r for r in range(9) if r not in used or abs(m - used[r])/k > t + .6); used[row] = m; o = free*(2.95 + 3.2*row)
                 loc = (base + o*k, m) if vert else (m, base + o*k)
-            s.dim((fixed, a) if vert else (a, fixed), (fixed, b) if vert else (b, fixed), (base, a) if vert else (a, base), 90 if vert else 0, loc)
-    def el(s, p, z, left=False, pre="EL."): return s.D.ins("EL-L" if left else "EL", p, s.k, s.TX, EL=z if isinstance(z, str) else f"{pre}{z:.2f}")
-    def water(s, a, b, t, at=None, left=False): s.D.ln(a, b, "C-WATR"); s.D.ins("WL-L" if left else "WL", at or a, s.k, s.TX, EL=t)
+            s._dim((fixed, a) if vert else (a, fixed), (fixed, b) if vert else (b, fixed), (base, a) if vert else (a, base), 90 if vert else 0, loc)
+    def el(s, p, z, left=False, pre="EL."): return s.D.ins("EL-L" if left else "EL", p, s.k, s.TX, s.along, EL=z if isinstance(z, str) else f"{pre}{z:.2f}")
+    def water(s, a, b, t, at=None, left=False): s.D.ln(a, b, "C-WATR"); s.D.ins("WL-L" if left else "WL", at or a, s.k, s.TX, s.along, EL=t)
     def flow(s, p, ang, size=1.0): return s.D.ins("FLOW", p, s.k*size, "C-FLOW", ang)
-    def bubble(s, no, p): return s.D.ins("BUBBLE", p, s.k, s.TX, NO=no)
-    def warn(s, no, p): return s.D.ins("WARN", p, s.k, "G-WARN", NO=no)
+    def bubble(s, no, p): return s.D.ins("BUBBLE", p, s.k, s.TX, s.along, NO=no)
+    def warn(s, no, p): return s.D.ins("WARN", p, s.k, "G-WARN", s.along, NO=no)
+    def north(s, p, k=1., true=0): """指北針，p 是紙上的位置。true 是真北離模型 +Y 幾度（逆時針）。"""; return s.D.ins("NORTH", p, k, "G-TEXT", true - s.along, sp=s.sheet)
     def cut(s, no, a, b, side):
         """剖面線：兩端各一個圈，箭頭指向看的方向（side 是角度）。"""
-        a, b = Vec2(a), Vec2(b); u = (b - a).normalize(); s.D.ln(a, b, "G-SECT"); [s.D.ins("SECT", p + u*q*3.2*s.k, s.k, "G-SECT", side, NO=no) for p, q in ((a, -1), (b, 1))]; [t.dxf.set("rotation", 0) for i in s.D.msp.query("INSERT")[-2:] for t in i.attribs]
+        a, b = Vec2(a), Vec2(b); u = (b - a).normalize(); s.D.ln(a, b, "G-SECT"); [s.D.ins("SECT", p + u*q*3.2*s.k, s.k, "G-SECT", side, NO=no) for p, q in ((a, -1), (b, 1))]; [t.dxf.set("rotation", s.along) for i in s.D.msp.query("INSERT")[-2:] for t in i.attribs]
     def note(s, t, tip, at=None, far=1.0, layer=None): s.want.append((t, Vec2(tip), Vec2(at) if at else None, far, layer or s.TX))
 
     # ── 引線自己找空位 ──
     def settle(s):
         if not s.want: return
-        D, k = s.D, s.k; fz = set(s.vp.frozen_layers); x0, y0, x1, y1 = s.win; near = lambda b: b[2] > x0 and b[0] < x1 and b[3] > y0 and b[1] < y1; words_ = [around(words(e)[-1]) for l, o, e in pieces(D.msp) if l not in fz and e.dxftype() in ("TEXT", "MTEXT", "ATTRIB")]; T = [b for b in words_ if near(b)]
-        B = flat(D.doc, D.msp); S = [(B.lines(l), 1.0) for l in B.seg if l not in fz] + [(b, .35) for b in D.under]; W = np.concatenate([np.full(len(a), w) for a, w in S]); S = np.concatenate([a for a, _ in S]); q = (S[:, [0, 2]].max(1) > x0) & (S[:, [0, 2]].min(1) < x1) & (S[:, [1, 3]].max(1) > y0) & (S[:, [1, 3]].min(1) < y1); S, W = S[q], W[q]; L = []
+        # 視窗轉過的，字、線、引線全部先換成轉正以後的坐標再找空位
+        D, k = s.D, s.k; fz = set(s.vp.frozen_layers); x0, y0, x1, y1 = s.win; fr = lambda e: (lambda b: around((*s.to(b), *b[2:4], b[4] - math.radians(s.along))))(words(e)[-1]); c, q = s.ax; turn = lambda a: np.column_stack([a[:, 0]*c + a[:, 1]*q, a[:, 1]*c - a[:, 0]*q, a[:, 2]*c + a[:, 3]*q, a[:, 3]*c - a[:, 2]*q]) if s.along and len(a) else a; near = lambda b: b[2] > x0 and b[0] < x1 and b[3] > y0 and b[1] < y1; words_ = [fr(e) for l, o, e in pieces(D.msp) if l not in fz and e.dxftype() in ("TEXT", "MTEXT", "ATTRIB")]; T = [b for b in words_ if near(b)]
+        B = flat(D.doc, D.msp); S = [(B.lines(l), 1.0) for l in B.seg if l not in fz] + [(b, .35) for b in D.under]; W = np.concatenate([np.full(len(a), w) for a, w in S]); S = turn(np.concatenate([a for a, _ in S])); q = (S[:, [0, 2]].max(1) > x0) & (S[:, [0, 2]].min(1) < x1) & (S[:, [1, 3]].max(1) > y0) & (S[:, [1, 3]].min(1) < y1); S, W = S[q], W[q]; L = []
         for t, tip, at, far, layer in sorted(s.want, key=lambda n: (n[2] is None, -len(n[0]))):
+            tip = s.to(tip); at = at and s.to(at)
             rows = t.split("\n"); w, h = max(map(wid, rows))*2.5*k, 2.5*k*(1 + 1.67*(len(rows) - 1)); best = None
             if at: right = at.x >= tip.x; best = (0, at, right)
             else:
@@ -219,14 +230,14 @@ class View:
                         p = tip + Vec2.from_deg_angle(a, r*k); right = math.cos(math.radians(a)) >= -.01; b0 = p.x + 2.8*k if right else p.x - 2.8*k - w; b = (b0, p.y - h + 1.25*k, b0 + w, p.y + 1.25*k); pad = .8*k; c = (b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad)
                         if b[0] < x0 + 2*k or b[2] > x1 - 2*k or b[1] < y0 + 2*k or b[3] > y1 - 2*k: continue
                         if c[0] < tip.x < c[2] and c[1] < tip.y < c[3]: continue   # 字不能蓋住自己指的東西
-                        hit = sum(max(0, min(c[2], u[2]) - max(c[0], u[0]))*max(0, min(c[3], u[3]) - max(c[1], u[1])) > 0 for u in T); lead = np.array([[tip.x, tip.y, p.x, p.y]])
-                        score = r*.5*far + hit*300 + 2.2*W[inside(S, c)].sum() + sum(len(inside(lead, (u[0] + pad, u[1] + pad, u[2] - pad, u[3] - pad))) for u in T)*120 + sum(cross(lead[0], g) for g in L)*60 + .5*min(6, W[crossed(S, lead[0])].sum())
+                        hit = sum(max(0, min(c[2], u[2]) - max(c[0], u[0]))*max(0, min(c[3], u[3]) - max(c[1], u[1])) > 0 for u in T); t0 = tip + Vec2.from_deg_angle(a, .3*k); lead = np.array([[t0.x, t0.y, p.x, p.y]])   # 從箭頭退一點再算，指著的那條線才不會有時算跨過、有時不算
+                        score = r*.5*far + hit*300 + 2.2*W[inside(S, c)].sum() + sum(len(inside(lead, (u[0] + pad, u[1] + pad, u[2] - pad, u[3] - pad))) for u in T)*120 + sum(cross(lead[0], g) for g in L)*60 + .5*min(6, W[crossed(S, lead[0])].sum()); score = round(score + 40*(on_line(S, lead[0], .5*k) > .4), 6)   # 引線不能疊在別的線上；取到小數六位，同分時才不會看運氣
                         if best is None or score < best[0]: best = (score, p, right)
-                if best is None: print(f"引線「{rows[0][:16]}」放不進視窗，箭頭在 ({tip.x:.1f}, {tip.y:.1f})"); continue
+                if best is None: print(f"引線「{rows[0][:16]}」放不進視窗，箭頭在 ({s.back(tip).x:.1f}, {s.back(tip).y:.1f})"); continue
                 if best[0] > 250: print(f"引線「{rows[0][:16]}」找不到夠大的空位，會壓到別的字")
             _, p, right = best; m = D.msp.add_multileader_mtext("Standard", dxfattribs={"layer": layer}); m.set_content(t.replace("\n", "\\P"), style=FONT, char_height=2.5*k, alignment=mleader.TextAlignment.left if right else mleader.TextAlignment.right)
-            m.set_leader_properties(color=256, linetype="BYLAYER", lineweight=-1); m.set_arrow_properties(size=1.8*k); m.set_connection_properties(landing_gap=.8*k, dogleg_length=2*k); m.add_leader_line(mleader.ConnectionSide.left if right else mleader.ConnectionSide.right, [tip]); m.build(insert=Vec2(p.x + (2.8 if right else -2.8)*k, p.y + 1.25*k)); e = m.multileader; e.dxf.layer = layer; c = e.context.mtext; c.has_bg_fill = c.use_window_bg_color = 1; c.bg_scale_factor = 1.1
-            T += [around(words(e_)[-1]) for l, o, e_ in pieces([e]) if e_.dxftype() in ("TEXT", "MTEXT")]; L.append((tip.x, tip.y, p.x, p.y))
+            m.set_leader_properties(color=256, linetype="BYLAYER", lineweight=-1); m.set_arrow_properties(size=1.8*k); m.set_connection_properties(landing_gap=.8*k, dogleg_length=2*k); m.add_leader_line(mleader.ConnectionSide.left if right else mleader.ConnectionSide.right, [tip]); m.build(insert=Vec2(p.x + (2.8 if right else -2.8)*k, p.y + 1.25*k), ucs=s.ucs); e = m.multileader; e.dxf.layer = layer; c = e.context.mtext; c.has_bg_fill = c.use_window_bg_color = 1; c.bg_scale_factor = 1.1
+            T += [fr(e_) for l, o, e_ in pieces([e]) if e_.dxftype() in ("TEXT", "MTEXT")]; L.append((tip.x, tip.y, p.x, p.y))
 
 def inside(S, b):
     """哪幾條線段碰到這個框。"""

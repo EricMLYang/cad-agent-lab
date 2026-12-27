@@ -76,6 +76,14 @@ def through(S, b, h):
         a, d = A[:, 0], A[:, 1] - A[:, 0]; d = np.where(np.abs(d) < 1e-12, 1e-12, d); lo, hi = (-m - a)/d, (m - a)/d; t0, t1 = np.maximum(t0, np.minimum(lo, hi)), np.minimum(t1, np.maximum(lo, hi))
     return near[(t1 - t0)*np.hypot(S[:, 2] - S[:, 0], S[:, 3] - S[:, 1]) > .25*k]
 
+def on_line(S, g, tol):
+    """線段 g 有多少比例疊在 S 的線上：方向差不多，又離不到 tol。引線疊在牆線或管線上，箭頭就看不見。"""
+    a, b = np.array(g[:2], float), np.array(g[2:], float); n = np.hypot(*(b - a)); lo, hi = np.minimum(a, b) - tol, np.maximum(a, b) + tol
+    if n < 1e-9 or not len(S): return 0.
+    S = S[(S[:, [0, 2]].min(1) < hi[0]) & (S[:, [0, 2]].max(1) > lo[0]) & (S[:, [1, 3]].min(1) < hi[1]) & (S[:, [1, 3]].max(1) > lo[1])]; d = S[:, 2:] - S[:, :2]; m = np.hypot(d[:, 0], d[:, 1]); q = (m > 1e-9) & (np.abs(d[:, 0]*(b - a)[1] - d[:, 1]*(b - a)[0]) < .12*m*n); S, d, m = S[q], d[q], m[q]
+    if not len(S): return 0.
+    w = (a + (b - a)*np.linspace(.1, .9, 9)[:, None])[:, None] - S[None, :, :2]; t = np.clip((w*d).sum(2)/m**2, 0, 1)[..., None]; return float((np.hypot(*np.moveaxis(w - t*d, 2, 0)) < tol).any(1).mean())
+
 def facing(v):
     """視窗轉過角度時（把斜的基地轉正），模型的點在視窗裡的位置。回傳（換算, 弧度, 視窗範圍）；範圍是換算以後的。"""
     r = math.radians(v.dxf.get("view_twist_angle", 0)); c, s = math.cos(r), math.sin(r); t = v.dxf.get("view_target_point", (0, 0, 0)); q = v.dxf.view_center_point; h = v.dxf.view_height/2; w = h*v.dxf.width/v.dxf.height
@@ -179,7 +187,7 @@ def check(path):
     pl = [e for e in ents if e.dxftype() == "LWPOLYLINE" and e.dxf.layer in ("A-WALL", "A-COLS", "C-STRC")]
     r["outline_closed"] = f"{sum(e.closed for e in pl)}/{len(pl)}"
     r["fonts"] = {s.dxf.name: s.dxf.font for s in doc.styles}; r["current_styles"] = current(doc); r["plot_setup"] = plot(doc); r["swc_format"] = swc(doc, doc.layout_names() + [t for l in doc.layouts for _, _, e in pieces(l) if e.dxftype() in ("TEXT", "MTEXT", "ATTRIB") for t in [words(e)[0]] if t]); r["swc_sheets"] = swc_sheets(doc); r["layouts"] = []
-    small = []; over = []; cut = []; struck = []; whole = set(); down = {}; part_of = {}; full = set(); drawn = set(); miss = {}; TEXT = ("TEXT", "MTEXT", "ATTRIB"); model = None; hidden = {l.dxf.name for l in doc.layers if l.is_off() or l.is_frozen()}
+    small = []; over = []; cut = []; struck = []; whole = set(); down = {}; part_of = {}; full = set(); drawn = set(); miss = {}; laid = {}; TEXT = ("TEXT", "MTEXT", "ATTRIB"); model = None; hidden = {l.dxf.name for l in doc.layers if l.is_off() or l.is_frozen()}
     order = {}  # 誰先畫。遮罩只蓋得住比它先畫的線
     def sort_out(ents, tol):  # 分成字和線
         ents = list(ents); order.update((id(e), i) for i, e in enumerate(ents))
@@ -194,6 +202,8 @@ def check(path):
             G = [g for g in G if g[0] != "G-REVC"]; A = np.array([g for *_, g in G], float).reshape(-1, 4); own = {}   # 修訂雲形本來就會跨過別的東西，不算
             if w: [own.setdefault(id(g[1]), []).append(i) for i, g in enumerate(G) if g[1].dxftype() == "INSERT" and g[1].attribs]
             if w and len(A): near_miss(name, G, A, w, 2.5/s, drawn, miss)
+            for l, o, g in G:   # 引線的斜線（短的是箭頭和轉折）
+                if o.dxftype() in ("MULTILEADER", "LEADER") and math.dist(g[:2], g[2:])*s > 3 and (not w or w[0] < g[0] < w[2] and w[1] < g[1] < w[3]) and on_line(A[[q[1] is not o for q in G]], g, .4/s) > .5: laid[id(o)] = (name, (o.context.mtext.default_content if o.dxftype() == "MULTILEADER" and o.context.mtext else l)[:24])
             for l, o, t, h, mask, b, key, R in T:   # key 是字在模型裡的位置，不管視窗怎麼轉都一樣
                 if not t: continue
                 q = around(b); R = [around(u) for u in R]
@@ -205,7 +215,7 @@ def check(path):
                     if S := own.pop(id(o), None):  # 剖面記號、標高這類有字的符號，外框也要整個在視窗裡
                         a = A[S]; e = .3/s; ok = a[:, [0, 2]].min() > w[0] - e and a[:, [0, 2]].max() < w[2] + e and a[:, [1, 3]].min() > w[1] - e and a[:, [1, 3]].max() < w[3] + e; full.add(id(o)) if ok else part_of.setdefault(id(o), (name, f"符號「{t[:12]}」"))
                 if l != "G-REVC": items.append((t, h*s, q, R))   # 版次三角常放在一段說明右邊的空白，整段的外框蓋得到，其實沒壓到
-                if 110 < math.degrees(b[4]) % 360 < 271: down[key] = (name, t[:24])
+                if 110 < math.degrees(b[4]) % 360 < 271 and t.strip() != "N": down[key] = (name, t[:24])   # 指北針的 N 跟著針轉
                 if n := sorted({g[0] for g in (G[i] for i in through(A, b, h)) if (order[id(g[1])] > order[id(o)] if mask else g[1] is not o or o.dxftype() == "DIMENSION")}): struck.append((name, t[:24], "、".join(n[:3])))
         small += [(name, t, round(h, 2)) for t, h, *_ in items if h < 1.95]; over += [(name, items[i][0][:24], items[j][0][:24]) for i, j in overlaps(items)]
         r["layouts"].append({"name": name, "paper": [round(lay.dxf.paper_width), round(lay.dxf.paper_height)], "viewport_scales": [f"1:{(1000 if r['insunits'] == 6 else 1)/s:.4g}" for _, s, _ in vs], "locked": [bool(v.dxf.flags & 16384) for v, _, _ in vs], "texts": len(items)})
@@ -213,6 +223,7 @@ def check(path):
     seen = whole | {t for _, t in cut}; lost = [t[2][:24] for t in model[0] if t[2] and t[6] not in seen] if model else []
     r["text_hidden"] = len(lost); r["text_hidden_examples"] = lost[:12]  # 寫在模型裡，但哪一張圖都印不出來的字：多半是落在視窗外面，或圖層被凍結
     gone = [v for i, v in miss.items() if i not in drawn]; r["lines_cut"] = len(gone); r["lines_cut_examples"] = gone[:8]  # 整條線剛好落在視窗邊外面一點點，像表格最下面那條線。離得遠的（等高線、別張圖的東西）不算
+    r["lines_leader_hidden"] = len(laid); r["lines_leader_hidden_examples"] = list(laid.values())[:8]  # 引線疊在別的線上，看不出指哪裡
     cut = [(n, t[0]) for n, t in cut if t not in whole] + [v for i, v in part_of.items() if i not in full]; r["text_cut"] = len(cut); r["text_cut_examples"] = cut[:8]  # 在別的視窗看得到完整的不算
     r["text_upside_down"] = len(down); r["text_upside_down_examples"] = list(down.values())[:8]  # 上下顛倒，或要從左邊看的字。直的字要從右邊看得順
     r["text_struck"] = len(struck); r["text_struck_examples"] = struck[:40]  # 被線穿過的字：（圖紙, 字, 線的圖層）。移開、改引線，或給文字加遮罩

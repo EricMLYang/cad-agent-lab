@@ -42,7 +42,7 @@ class Sheet:
         elif t == "MULTILEADER" and e.context.mtext:  # 位置用箭頭指到的點
             tip = [v for l in e.context.leaders for n in l.lines for v in n.vertices[:1]]; yield e, fast_plain_mtext(e.context.mtext.default_content), tip[0] if tip else e.context.mtext.insert
 
-    def on(self, p, layer): return next((n for n, v, _, w, f in self.vp if w[0] <= p[0] <= w[2] and w[1] <= p[1] <= w[3] and layer.lower() not in f and (not v.dxf.get("view_twist_angle", 0) or seen_by(v, *p[:2]))), "沒印出來")
+    def on(self, p, layer): return next((n for n, v, _, w, f in self.vp if w[0] <= p[0] <= w[2] and w[1] <= p[1] <= w[3] and layer.lower() not in f and (not v.dxf.get("view_twist_angle", 0) or seen_by(v, p[0], p[1]))), "沒印出來")
     def lines(self):
         for e in self.msp:
             t = e.dxftype()
