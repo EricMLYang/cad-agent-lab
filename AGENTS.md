@@ -6,7 +6,7 @@
 
 1. 讀完使用者給的所有文件和資料，再讀 `common/cad-standard.md`。
 2. 先找矛盾和缺漏：算得出來的都重算一次（級高、體積、坡度、流量、面積），測量值跟前後比。影響大的先問；不能問就照文件畫，在圖上和 `notes.md` 註明，不要自己默默改掉。
-3. 用 `.venv/bin/python` 寫 `draw.py` 產生 `output.dxf`。圖框、尺寸、標高、引線、表格、縱斷面用 `tools/kit.py` 的零件，用法在檔案開頭；零件庫沒有的才自己用 ezdxf 畫。圖上的數字由程式從幾何算出來，不要手打。
+3. 用 `.venv/bin/python` 寫 `draw.py` 產生 `output.dxf`。圖框、尺寸、標高、引線、表格、縱斷面用 `tools/kit.py` 的零件，用法在檔案開頭；等高線、現況地面線、整地的坡頂坡趾和土方用 `tools/terrain.py`，畫之前先看 `odd()` 列出的可疑測點。零件庫沒有的才自己用 ezdxf 畫。圖上的數字由程式從幾何算出來，不要手打。
    **對方有給範本就用他們的**：先跑 `python tools/template.py 範本.dwg work/案子/範本`，看 `圖框.png`、改好 `範本對照.csv`，跟使用者確認過，再用 `Drawing("工程名稱", template="work/案子/範本")` 畫，視窗排在 `D.free` 裡。畫完跑 `python tools/template.py --check output.dxf work/案子/範本`。
 4. 等高線要帶高程 Z；填充要綁邊界；門窗、內牆位置都要標尺寸。
 5. `python tools/preview.py output.dxf preview` 轉圖（要給人看的 PDF 加 `--pdf`），每張都打開來看，再跑 `python tools/handoff_check.py output.dxf`、`python tools/number_check.py output.dxf <需求所在的資料夾>` 和 `python tools/clash_check.py output.dxf`。有問題就改，`text_` 和 `lines_` 開頭的每一項都要改到 0（字太小、互壓、被線穿過、上下顛倒、被視窗切掉、印不出來）。`number_check.py` 沒報錯，只代表它認得出來的數字沒錯，最後一行會寫它對過哪些。

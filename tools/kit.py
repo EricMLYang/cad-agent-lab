@@ -20,6 +20,7 @@ FONT = "TC"; ALIGN = {"ML": TA.MIDDLE_LEFT, "MC": TA.MIDDLE_CENTER, "MR": TA.MID
 LAYERS = {   # 名稱: (顏色, 線寬 1/100 mm, 線型, 說明)
  "C-BNDY": (1, 50, "PHANTOM", "基地界線"), "C-EXST": (34, 18, "DASHED", "現況：地盤、既有構造"), "C-STRC": (7, 50, "Continuous", "新設構造物外輪廓、剖到的線"), "C-STRC-VIEW": (7, 25, "Continuous", "看到的線"),
  "C-STRC-HIDN": (8, 18, "DASHED", "看不到的線"), "C-DRAN": (5, 35, "Continuous", "新設溝、管、陰井"), "C-DRAN-PIPE": (5, 25, "DASHED", "新設暗管"), "C-CNTR": (6, 13, "CENTER", "中心線"), "C-WATR": (4, 18, "DASHED", "水面線"),
+ "C-TOPO": (8, 13, "Continuous", "等高線"), "C-TOPO-MAJR": (36, 30, "Continuous", "計曲線"), "C-TOPO-TEXT": (36, 18, "Continuous", "等高線的高程"), "C-GRAD": (30, 35, "Continuous", "平台邊、坡頂線、坡趾線"), "C-SLOP": (30, 13, "Continuous", "示坡線"),
  "C-FLOW": (5, 18, "Continuous", "流向"), "C-RBAR": (1, 35, "Continuous", "鋼筋"), "G-HATC": (8, 9, "Continuous", "填充"), "G-SECT": (1, 35, "CENTER", "剖面線"), "G-TEXT": (7, 18, "Continuous", "文字"), "G-DIMS": (96, 18, "Continuous", "尺寸"),
  "G-GRID": (9, 9, "Continuous", "格線"), "G-TABL": (8, 13, "Continuous", "表格線"), "G-FRAM": (7, 50, "Continuous", "圖框、圖簽"), "G-WARN": (1, 35, "Continuous", "待設計者決定的地方"), "G-VPRT": (8, 9, "Continuous", "視埠框，不出圖")}
 RX, FR = 272, (10, 10, 410, 287)   # 右欄左緣；圖框

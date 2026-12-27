@@ -16,7 +16,7 @@ from handoff_check import pieces, read, words
 ROLE = {   # 我們的圖層: 範本的圖層名稱或說明像什麼
  "C-BNDY": r"地界|基地(界|線|範圍)|境界|計畫範圍|BNDY|BOUND|PROP", "C-EXST": r"現況|既有|既設|原有|EXIST|EXST", "C-STRC-HIDN": r"隱藏|虛線|HIDD?E?N", "C-STRC-VIEW": r"細線|可見|看線|THIN",
  "C-STRC": r"結構|構造|輪廓|粗線|STRC|STRUC", "C-DRAN-PIPE": r"暗管|排水管|雨水管|PIPE", "C-DRAN": r"溝|排水|陰井|DRAI?N|DITCH", "C-CNTR": r"中心線|CEN(TE?R?)?(?![A-Z])|CNTR|(?<![A-Z])CL(?![A-Z])", "C-WATR": r"水位|水面|WATE?R|(?<![A-Z])WL(?![A-Z])",
- "C-FLOW": r"流向|FLOW", "C-RBAR": r"鋼筋|配筋|RE?BAR", "G-HATC": r"填充|網底|HATCH?", "G-SECT": r"剖面(符號|記號|位置|線)|剖線|SECT", "G-DIMS": r"尺寸|標註|DIM", "G-TEXT": r"文字|註記|TEXT|TXT|NOTE|ANNO",
+ "C-FLOW": r"流向|FLOW", "C-TOPO-MAJR": r"計曲線|MAJOR|INDEX", "C-TOPO-TEXT": r"(等高線|高程)(文?字|標註|值)", "C-TOPO": r"等高線|首曲線|CONTOUR|TOPO|MINOR", "C-GRAD": r"坡[頂趾腳]|整地|平台|GRAD", "C-SLOP": r"示坡|坡面|SLOP", "C-RBAR": r"鋼筋|配筋|RE?BAR", "G-HATC": r"填充|網底|HATCH?", "G-SECT": r"剖面(符號|記號|位置|線)|剖線|SECT", "G-DIMS": r"尺寸|標註|DIM", "G-TEXT": r"文字|註記|TEXT|TXT|NOTE|ANNO",
  "G-GRID": r"格線|網格|GRID", "G-TABL": r"表格|TABL", "G-FRAM": r"圖框|圖[簽籤]|FRAM|TITL|BORDER", "G-WARN": r"待(確認|決定)|修正|雲形|REV|CLOUD", "G-VPRT": r"視埠|視窗|VPORT|VPRT|VIEWPORT"}
 FIELD = {"工程名稱": r"工程名稱|計[畫劃]名稱|案名|PROJ\w*", "圖名": r"圖名|圖面名稱|(DWG|SHEET|DRAWING)?[ _.-]*(TITLE|NAME)", "圖號": r"圖號|圖面編號|張號|(DWG|SHEET|DRAWING)[ _.-]*NO", "比例": r"比例尺?|SCALE", "日期": r"日期|DATE",
          "版次": r"版次|版本|REV\w*", "設計": r"設計者?|DESIGN\w*", "審核": r"審核|[校複]核|CHECK\w*", "單位": r"單位|UNITS?"}
