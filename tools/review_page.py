@@ -11,7 +11,6 @@ review.json 由畫圖的 agent 寫：notes.md 裡要人決定的事都變成題�
 import argparse, base64, gzip, hashlib, html, json, random, re, sys, time
 from collections import Counter
 from pathlib import Path
-from unittest import mock
 import ezdxf
 from ezdxf import bbox, recover
 from ezdxf.addons.drawing import RenderContext, config
@@ -266,7 +265,7 @@ def build(path, items=None, brief="", notes="", title=""):
 
     sys.path.insert(0, str(HERE)); from handoff_check import check
     try:
-        with mock.patch("shutil.which", return_value=None): r = check(path)  # 不做 DWG 來回轉，審圖用不到，大檔要一分多鐘
+        r = check(path, dwg=False)  # 審圖用不到 DWG 來回轉
     except Exception as e: r = None; warn.append(f"handoff_check.py 跑不完：{type(e).__name__} {e}")
     unit = UNITS.get(doc.header.get("$INSUNITS", 0), "")
     gone = "、".join(f"「{re.sub(chr(10), ' ', words(e)).strip()[:20]}」" for e in lost if e.dxftype() in ("TEXT", "MTEXT"))[:120]; gone = f"，內容是{gone}" if gone else ""
