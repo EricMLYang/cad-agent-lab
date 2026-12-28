@@ -6,3 +6,4 @@ __pycache__/
 work/
 tools/dwg_src/bin/
 tools/dwg_src/obj/
+.cache/

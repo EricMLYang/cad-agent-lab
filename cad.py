@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""讀圖、改圖、查圖、給人審、管版本，都從這裡進。
+
+看懂一張圖（map、find 也可以給一個資料夾）
+  map 圖            全圖概況。不管多大的檔，先跑這個
+  find 圖 要找的    找字、找物件；--near、--in、--layer、--kind 縮小範圍
+  what 圖 "#2D7"    這個物件是什麼、誰標它、接著什麼
+  look 圖 "#2D7"    切一張小圖來看；--all 是全部的圖拼成一張
+  near in trace measure table layers sql      附近、範圍裡、沿線走、量、讀表格、圖層、直接查
+
+動手
+  new 案子          開一個案子的資料夾
+  edit 圖 改.py -m "改了什麼" --only 範圍      改圖。做完才存，動到範圍外就整個不算，自動存版本
+  check 圖          一次跑完所有檢查；給案子的資料夾就全部查。--real 加上用真的 CAD 開一次
+  audit 圖          另外開兩個 agent 各審一次。會花模型費用，先問使用者
+  known 圖 3 --why  第 3 項看過了、不改，寫下理由
+  preview 圖        整張轉成圖片或 PDF
+
+給負責的人審
+  review 圖         產生審圖網頁：要決定什麼、改了什麼、根據在哪、什麼還沒有人查過
+  reply 圖 回覆     收下他的回覆，變成要做的事
+  record 圖         審查紀錄草稿：每個數字的來源、算法、誰確認的
+
+版本
+  save log diff prove back undo merge approve      存、看、比、證明別的沒動、退回、只取消一版、合併、核可
+  deliver 案子      把核可的那一版打包交出去：DXF、DWG、PDF、底圖、清單和指紋
+
+別人的圖
+  base 底圖         判讀單位、坐標、圖層；clean 清圖；rebase 新舊兩版底圖差在哪
+  template 範本     用事務所自己的圖框、圖層；cloud 圈出改過的地方；dwg 轉檔
+
+專業知識
+  know 管徑 --for 圖      這個案子的領域包怎麼說，附出處。沒寫的不要自己填
+  domain 圖         這張圖用哪幾包、動手前要讀什麼、哪些規定要自己看。換一包：--domain tw-soil-water，或寫在 case.toml
+  real 圖           只用真的 CAD 開
+  doctor            這台電腦缺什麼
+
+每個指令加 --help 看全部用法，多半可以加 --json。"""
+
+import importlib.util, os, subprocess, sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TOOLS = HERE / "tools"
+READ = ("map", "find", "what", "near", "in", "trace", "measure", "table", "look", "layers", "sql")
+KEEP = ("save", "log", "diff", "prove", "back", "undo", "merge", "approve")
+RUN = {  # 指令：(tools/ 裡的哪一支, 哪個函式)
+    "edit": ("vault", "main_edit"),
+    "check": ("verify", "main"),
+    "known": ("verify", "main_known"),
+    "real": ("realcad", "main"),
+    "review": ("review_page", "main"),
+    "reply": ("ledger", "main_reply"),
+    "record": ("ledger", "main_record"),
+    "deliver": ("deliver", "main"),
+    "new": ("case", "main_new"),
+    "doctor": ("case", "main_doctor"),
+    "know": ("domain", "main_know"),
+    "domain": ("domain", "main"),
+    "base": ("base_map", "cli"),
+    "clean": ("base_clean", "cli"),
+    "rebase": ("base_diff", "cli"),
+    "template": ("template", "cli"),
+    "cloud": ("rev_cloud", "cli"),
+    "dwg": ("dwg", "cli"),
+    "preview": ("preview", "cli"),
+    "audit": ("run_review", "cli"),
+}
+
+
+ONE = "what near in trace measure table look layers sql edit known real review reply record cloud dwg preview audit".split()  # 一次給一張圖的
+
+
+def single(v, rest):
+    """一次只收一張圖的指令，給了案子的資料夾：裡面只有一張就用那一張，不只一張就列出來。"""
+    i = 1 if v == "cloud" else 0
+    if len(rest) <= i or rest[i].startswith("-") or not Path(rest[i]).is_dir():
+        return rest
+    from read import ours
+
+    d = Path(rest[i])
+    F = ours(d)
+    if len(F) == 1:
+        print(f"（{d.name} 裡只有一張圖，用 {F[0].relative_to(d.resolve())}）", file=sys.stderr)
+        return [*rest[:i], str(F[0]), *rest[i + 1 :]]
+    L = "、".join(str(f.relative_to(d.resolve())) for f in F[:12]) + (f"…共 {len(F)} 個" if len(F) > 12 else "")
+    print(
+        f"{d} 是資料夾，{v} 一次給一個檔。"
+        + (f"裡面我們畫的有：{L}" if F else "裡面沒有我們畫的圖（對方的原檔、底圖、交出去的不算）")
+        + "。map、find、check 可以給整個資料夾",
+        file=sys.stderr,
+    )
+    return None
+
+
+def ready():
+    """用沒裝套件的 Python 跑也可以：這個資料夾有 .venv 就換過去。"""
+    if importlib.util.find_spec("ezdxf"):
+        return
+    p = HERE / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if p.is_file() and Path(sys.prefix).resolve() != (HERE / ".venv").resolve():
+        sys.exit(subprocess.call([str(p), __file__, *sys.argv[1:]]))
+    sys.exit(
+        "套件還沒裝。在這個資料夾跑 uv sync；沒有 uv 的話：python3 -m venv .venv，再 .venv/bin/pip install ezdxf numpy scipy shapely matplotlib pillow"
+    )
+
+
+def main(argv):
+    try:
+        c = go(argv)
+        sys.stdout.flush()
+        return c
+    except BrokenPipeError:  # 後面接 head 之類，讀到一半就關掉
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
+    except Exception as e:  # 使用的人給錯東西，講清楚就好；工具自己的錯才把整串印出來
+        if isinstance(e, FileNotFoundError):
+            print(f"找不到 {e.filename or e}", file=sys.stderr)
+            return 2
+        if type(e).__name__ in ("Bad", "Stop", "Wrong", "Lost", "NoCad"):
+            print(e, file=sys.stderr)
+            return 2
+        raise
+
+
+def go(argv):
+    if "--domain" in argv and argv[0] != "new":
+        i = argv.index("--domain")
+        os.environ["CAD_DOMAIN"] = argv[i + 1]
+        argv = argv[:i] + argv[i + 2 :]
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    v, rest = argv[0], argv[1:]
+    ready()
+    sys.path.insert(0, str(TOOLS))
+    if v in ONE:
+        rest = single(v, rest)
+        if rest is None:
+            return 2
+        argv = [v, *rest]
+    if v in READ or v in KEEP:
+        return importlib.import_module("read" if v in READ else "vault").main(argv)
+    if v in RUN:
+        m, f = RUN[v]
+        if not (TOOLS / f"{m}.py").is_file():
+            print(f"這個資料夾沒有帶 {v} 這支工具", file=sys.stderr)
+            return 2
+        return int(getattr(importlib.import_module(m), f)(rest) or 0)
+    import difflib
+
+    near = difflib.get_close_matches(v, [*READ, *KEEP, *RUN], 1, 0.5)
+    print(
+        f"沒有「{v}」這個指令" + (f"，是不是 {near[0]}？" if near else "。") + " 跑 python cad.py 看全部",
+        file=sys.stderr,
+    )
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+        sys.exit(0)

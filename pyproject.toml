@@ -1,0 +1,20 @@
+[project]
+name = "cad-agent-lab"
+version = "0.1.0"
+description = "讓 agent 讀、改、檢查工程圖（DXF、DWG），交給負責的人審；專業知識做成可以換的領域包"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["ezdxf>=1.4.4", "numpy>=2", "scipy>=1.14", "shapely>=2.0.6", "matplotlib>=3.9", "pillow>=11"]
+
+[tool.uv]
+package = false   # 不打包，clone 下來 uv sync 就能用
+
+[tool.cad]
+domains = ["tw-site-drainage"]   # 沒有人指定時用哪幾包知識。案子自己的寫在 case.toml
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["cases", "edits", "work", "checks"]   # 各個模型交的卷，和判分的程式，都原樣留著
+
+[tool.ruff.lint]
+select = ["F", "E9", "B006", "B008", "B904", "PLE"]   # 只查會出錯的：沒用到的、沒定義的

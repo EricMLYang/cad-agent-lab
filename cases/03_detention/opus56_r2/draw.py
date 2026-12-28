@@ -151,7 +151,7 @@ def tx(s, p, h, layer="G-TEXT", al=TA.LEFT, rot=0, sp=msp):
     t = sp.add_text(s, height=h, rotation=rot, dxfattribs={"layer": layer, "style": "TJH"}); t.set_placement(p, align=al); return t
 def mt(s, p, h, layer="G-TEXT", att=1, rot=0, sp=msp, mask=False, ls=1.0):
     if mask and mask != "now": LATE.append((1, mt, (s, p, h, layer, att, rot, sp, "now", ls), {})); return
-    m = sp.add_mtext(s, dxfattribs={"layer": layer, "style": "TJH", "char_height": h, "insert": p, "attachment_point": att, "rotation": rot, "line_spacing_factor": ls})
+    m = sp.add_mtext(s, dxfattribs={"layer": layer, "style": "TJH", "char_height": h, "insert": p, "attachment_point": att, "rotation": rot, "line_spacing_factor": ls, "line_spacing_style": 2})   # 行距用固定，真 CAD 印出來才不會撐開
     if mask: m.set_bg_color("canvas", scale=1.15)
     return m
 def hatch(poly, pat, scale, angle=0, holes=(), layer="G-HATC", sp=msp):

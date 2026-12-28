@@ -1,0 +1,143 @@
+id = "tw-base"
+name = "台灣圖面的共通習慣"
+version = "1"
+checked = 2026-12-28
+scope = "看懂建築、測量和土木底圖要用的：圖層怎麼認、同一個東西有哪些叫法。不含任何法規"
+
+# 同一個東西的各種叫法。找字的時候，寫其中一個，其他的也會找。
+words = [
+  ["平面圖", "平面", "plan"], ["立面圖", "立面", "elevation"], ["剖面圖", "剖面", "斷面", "section"], ["詳圖", "大樣", "detail"], ["配置圖", "配置", "site plan", "layout plan"],
+  ["地界", "基地界線", "基地線", "境界線", "地籍線", "用地範圍", "boundary", "property line"], ["建築線", "退縮線", "setback"], ["地下室", "地下一層", "地下1層", "B1", "B1F", "basement"], ["車道", "坡道", "ramp"], ["樓梯", "stair"], ["電梯", "昇降機", "elevator", "lift"],
+  ["高程", "標高", "EL.", "E.L.", "elevation"], ["現況高程", "現況地面", "原地面", "EGL", "既有地面"], ["設計高程", "設計地面", "完成面", "FGL", "FL"], ["既有", "現有", "現況", "existing", "EXST"], ["新設", "新建", "擬建", "proposed", "new"],
+  ["圍牆", "圍籬", "fence"], ["擋土牆", "駁坎", "擋土設施", "retaining wall"], ["道路", "計畫道路", "馬路", "road"], ["停車位", "停車格", "車位", "parking"], ["柱", "column"], ["軸線", "柱心線", "grid"],
+]
+
+# 說位置時拿來當地標的字：樁號、軸號
+landmarks = ['^\d+\+\d{2,3}(\.\d+)?$']
+
+# 哪些圖層會把空間隔開（找一個房間的範圍用）：牆、柱、門、窗
+walls = '牆|柱|門|窗|隔間|WALL|COLS?(?![A-Z])|COLUMN|DOOR|WIND|GLAZ|PARTI'
+
+# 測量圖的圖層常常用官方編碼當名稱：95117 或 95117_小水溝
+[codes]
+name = "地形圖官方編碼"
+file = "地形圖編碼.csv"        # 內政部地形資料分類架構附錄 B，加臺北市的，967 筆
+like = '9\d{4}(?:\d\d)?[a-z]?'
+
+# 國家坐標的範圍（公尺）。圖的坐標落在裡面，就知道單位和正北
+[[grid]]
+name = "二度分帶"
+e = [140000, 360000]
+n = [2400000, 2950000]
+ask = "分不出 TWD97 還是 TWD67（差約 800 公尺），要問"
+
+# 圖層是什麼。由上往下比，先中先贏。layer 比圖層名稱，text 比圖層上的字。
+
+[[layer]]
+name = "地界"
+layer = '地界|地籍|基地線|基地範圍|界樁|用地範圍|計畫範圍|PROP|BNDY|BOUND|LOT.?LINE'
+text = '地界|基地界線|基地範圍|界樁|境界線'
+
+[[layer]]
+name = "建築線"
+layer = '建築線|退縮|SETB|BLDG?.?LINE'
+text = '建築線|退縮'
+
+[[layer]]
+name = "圍牆、擋土牆"
+layer = '圍牆|擋土|駁坎|FENCE|RETAIN|板牆|土牆|圍籬|柵欄'
+text = '圍牆|擋土牆|駁坎'
+
+[[layer]]
+name = "地下室、開挖範圍"
+layer = '地下(?!水|道)|開挖|連續壁|筏基|擋土樁|BASEMENT|BSMT|DIAPH|(?<![A-Z0-9])B[1-6]F?(?![A-Z0-9])'
+text = '地下(室|[一二三四五\d]+[層樓F])|開挖(範圍|線|面)|連續壁|(?<![A-Z0-9])B[1-6]F(?!L)'
+
+[[layer]]
+name = "排水"
+layer = '溝|渠|排水|雨水|污水|箱涵|管涵|陰井|集水|滯洪|沉砂|暗管|RCP|HDPE|DRAI?N|DITCH|STRM|STORM|SEWER|SWR|(?<![A-Z])(DRN|RD)(?![A-Z])'
+text = '(?<![A-Z])RD\s*[⌀Φφ∅%]|落水管|[水側明暗邊]溝|排水|陰井|集水井|雨水|污水|箱涵|溝底|滯洪|RCP|HDPE'
+
+[[layer]]
+name = "其他管線、人孔"
+layer = '人孔|電力|電信|瓦斯|自來水|管線|消防|弱電|變壓器|配電|受電|化糞|電桿|電線桿|水管|油管|UTIL|ELEC|TELE|(?<![A-Z])GAS|PIPE|MANHOLE'
+text = '瓦斯|電信|電力|台電|自來水|消防栓|管溝|變壓器|配電箱|受電箱|化糞池'
+
+[[layer]]
+name = "河川、水體"
+layer = '(?<!路)堤|護岸|河|溪|湖泊|池塘|乾池|蓄水池|埤|圳|水[庫壩閘系]|洩洪道|攔[河砂沙]|防砂|固床|蛇籠|沼澤|濕地|引水槽|RIVER|CREEK|STREAM|LEVEE|REVET'
+text = '野溪|河川|護岸|堤防|池塘|水圳|埤塘'
+
+[[layer]]
+name = "等高線、高程"
+layer = '等高線|計曲線|首曲線|間曲線|助曲線|高程|標高|測點|TOPO|CONTOUR|SPOT|(?<![A-Z])EL(?![A-Z])'
+text = '(?<![A-Z])[EGF]\.?L\.?\s*[-+±]?\s*\d|^[-+±]\d{1,2}\.\d{2}$'
+
+[[layer]]
+name = "坡頂、坡面"
+layer = '坡(頂|趾|面)|邊坡|示坡|SLOP|(?<![A-Z])GRAD(?!E)'
+text = '坡頂|坡趾'
+
+[[layer]]
+name = "道路、車道"
+layer = '道路|車道|坡道|人行|路緣|緣石|停車|國道|省道|縣道|鄉道|小徑|路面|ROAD|RAMP|PARKING|CURB|PAVE'
+text = '計畫道路|道路|車道|坡道|停車|人行道|\d\s*[mM公]尺?寬?.?路'
+
+[[layer]]
+name = "植栽、景觀"
+layer = '植栽|樹|草地|綠化|景觀|鋪面|果園|水田|旱田|竹林|TREE|PLNT|PLANT|LANDS'
+text = '喬木|灌木|草坪|植栽'
+
+[[layer]]
+name = "門窗、室內、樓梯"
+layer = '門|窗|家具|傢俱|衛浴|廚具|樓梯|電梯|天花|裝修|設備|DOOR|WIND|GLAZ|FURN|FIXT|STRS|STAIR|CEIL|EQPM|FLOR|FNSH'
+
+[[layer]]
+name = "圖框、圖簽"
+layer = '圖框|圖簽|圖廓|圖名|圖號|FRAM|TITL|TTLB|BORDER|VPORT|VPRT|SHEET'
+text = '圖號|圖名|繪圖|審核|設計者'
+
+[[layer]]
+name = "尺寸"
+layer = '尺寸|標註|DIMS?(?![A-Z])|DIMENSION'
+
+[[layer]]
+name = "軸線"
+layer = '軸線|軸號|柱心|中心線|GRID|AXIS|(?<![A-Z])(CNTR|CENTER)'
+
+[[layer]]
+name = "立面、剖面、詳圖"
+layer = '立面|剖面|詳圖|SECT|ELEVATION|DETL|DETAIL'
+
+[[layer]]
+name = "建物、牆、柱"
+layer = '房屋|建物|外牆|牆|柱|樓板|屋頂|WALL|COLS?(?![A-Z])|COLUMN|BLDG|BUILDING|ROOF|SLAB'
+
+[[layer]]
+name = "填充"
+layer = '填充|網底|HATCH|PATT|HATC'
+
+[[layer]]
+name = "文字"
+layer = '文字|註記|說明|TEXT|ANNO|NOTE|IDEN|G-WARN'
+
+# 下面幾種放最後：前面都認不出來才輪到。前幾個是 common/cad-standard.md 自己的圖層
+[[layer]]
+name = "新設構造物"
+layer = 'C-STRC|C-POND|構造物|S-(BEAM|SLAB|FNDN|FOUN)'
+
+[[layer]]
+name = "水面、流向"
+layer = 'C-WATR|C-FLOW|水面|流向'
+
+[[layer]]
+name = "現況"
+layer = 'EXST|EXIST|現況|既有'
+
+[[layer]]
+name = "外部參照"
+layer = 'XREF|外部參照'
+
+[[layer]]
+name = "表格"
+layer = 'TABL|表格'

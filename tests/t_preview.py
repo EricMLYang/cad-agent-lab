@@ -1,42 +1,206 @@
 """轉圖程式的測試：已知的虛線、線寬和文字遮罩，從 PNG 量回來。1:100 的視窗，模型單位公尺，A3。"""
-import re, sys, tempfile, ezdxf, numpy as np; from concurrent.futures import ProcessPoolExecutor; from multiprocessing import get_context; from pathlib import Path; from PIL import Image; from ezdxf.math import Vec2; from ezdxf.render import mleader
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"tools")); import preview as pv
-R = Path(__file__).resolve().parents[1]; T = Path(tempfile.mkdtemp()); DPI = 600; mm = DPI/25.4
+
+import re, sys, tempfile, ezdxf, numpy as np
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
+from pathlib import Path
+from PIL import Image
+from ezdxf.math import Vec2
+from ezdxf.render import mleader
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import preview as pv
+
+R = Path(__file__).resolve().parents[1]
+T = Path(tempfile.mkdtemp())
+DPI = 600
+mm = DPI / 25.4
+
+
 def make(ps, lt):
-    d = ezdxf.new("R2018", setup=True); d.header["$PSLTSCALE"] = ps; d.header["$LTSCALE"] = lt; d.header["$INSUNITS"] = 6
-    d.linetypes.add("D2", pattern=[3.0, 2.0, -1.0]); m = d.modelspace(); p = d.layouts.get("Layout1"); p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
-    [p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]; p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28)
+    d = ezdxf.new("R2018", setup=True)
+    d.header["$PSLTSCALE"] = ps
+    d.header["$LTSCALE"] = lt
+    d.header["$INSUNITS"] = 6
+    d.linetypes.add("D2", pattern=[3.0, 2.0, -1.0])
+    m = d.modelspace()
+    p = d.layouts.get("Layout1")
+    p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
+    [p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]
+    p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28)
     m.add_line((2, 20), (38, 20), dxfattribs={"linetype": "D2", "lineweight": 25})  # 紙上 y = 148.5 + 60 = 208.5
-    for i, w in enumerate((13, 18, 25, 35, 50, 100)): p.add_line((30, 40 + 12*i), (390, 40 + 12*i), dxfattribs={"lineweight": w})
-    p.add_line((30, 250), (390, 250), dxfattribs={"linetype": "D2", "lineweight": 25}); f = T/f"t{ps}{lt}.dxf"; d.saveas(f); return f
-def runs(row): r = np.flatnonzero(np.diff(np.concatenate([[0], row.astype(int), [0]]))); return (r[1::2] - r[::2]) / mm, (r[2::2] - r[1:-1:2]) / mm
-ok = n = 0; pool = ProcessPoolExecutor(5, mp_context=get_context("fork")); shot = lambda f, dpi=150, **k: pool.submit(pv.render, f, T/f"out_{f.stem}", dpi, **k)   # 先全部送去轉，再一張一張量
-CASES = ((1, 1, (2, 1)), (0, .1, (2, 1)), (0, .2, (4, 2)), (1, 2, (4, 2))); big = [shot(make(ps, lt), DPI) for ps, lt, _ in CASES]; pdf = pool.submit(pv.render, R/"cases/02_channel/opus56_r2/output.dxf", T/"p", dpi=30, pdf=True)
+    for i, w in enumerate((13, 18, 25, 35, 50, 100)):
+        p.add_line((30, 40 + 12 * i), (390, 40 + 12 * i), dxfattribs={"lineweight": w})
+    p.add_line((30, 250), (390, 250), dxfattribs={"linetype": "D2", "lineweight": 25})
+    f = T / f"t{ps}{lt}.dxf"
+    d.saveas(f)
+    return f
+
+
+def runs(row):
+    r = np.flatnonzero(np.diff(np.concatenate([[0], row.astype(int), [0]])))
+    return (r[1::2] - r[::2]) / mm, (r[2::2] - r[1:-1:2]) / mm
+
+
+ok = n = 0
+pool = ProcessPoolExecutor(5, mp_context=get_context("fork"))
+shot = lambda f, dpi=150, **k: pool.submit(pv.render, f, T / f"out_{f.stem}", dpi, **k)  # 先全部送去轉，再一張一張量
+CASES = ((1, 1, (2, 1)), (0, 0.1, (2, 1)), (0, 0.2, (4, 2)), (1, 2, (4, 2)))
+big = [shot(make(ps, lt), DPI) for ps, lt, _ in CASES]
+pdf = pool.submit(pv.render, R / "cases/02_channel/opus56_r2/output.dxf", T / "p", dpi=30, pdf=True)
+
+
 def block(how, nest=False):
     """圖塊所在的圖層：凍結（整張圖，或只在這個視窗）整塊看不到；只是關閉，塊裡別層的線還在。巢狀的也一樣。"""
-    d = ezdxf.new("R2018", setup=True); d.header["$INSUNITS"] = 6; F = d.layers.add("F"); d.layers.add("L"); d.blocks.new("B").add_line((0, 0), (30, 0), dxfattribs={"layer": "L", "lineweight": 100}); d.blocks.new("OUT").add_blockref("B", (0, 0), dxfattribs={"layer": "F"}); d.modelspace().add_blockref("OUT" if nest else "B", (5, 14), dxfattribs={"layer": "0" if nest else "F"})
-    p = d.layouts.get("Layout1"); p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm"); [p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]; v = p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28)
-    {"視窗凍結": lambda: setattr(v, "frozen_layers", ["F"]), "整張凍結": F.freeze, "關閉": F.off, "開著": lambda: 0}[how](); f = T/f"b_{how}{int(nest)}.dxf"; d.saveas(f); return shot(f, 100)
-BLOCKS = (("開著", 0, True), ("關閉", 0, True), ("視窗凍結", 0, False), ("整張凍結", 0, False), ("視窗凍結", 1, False)); small = [block(h, q) for h, q, _ in BLOCKS]
+    d = ezdxf.new("R2018", setup=True)
+    d.header["$INSUNITS"] = 6
+    F = d.layers.add("F")
+    d.layers.add("L")
+    d.blocks.new("B").add_line((0, 0), (30, 0), dxfattribs={"layer": "L", "lineweight": 100})
+    d.blocks.new("OUT").add_blockref("B", (0, 0), dxfattribs={"layer": "F"})
+    d.modelspace().add_blockref("OUT" if nest else "B", (5, 14), dxfattribs={"layer": "0" if nest else "F"})
+    p = d.layouts.get("Layout1")
+    p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
+    [p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]
+    v = p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28)
+    {"視窗凍結": lambda: setattr(v, "frozen_layers", ["F"]), "整張凍結": F.freeze, "關閉": F.off, "開著": lambda: 0}[
+        how
+    ]()
+    f = T / f"b_{how}{int(nest)}.dxf"
+    d.saveas(f)
+    return shot(f, 100)
+
+
+BLOCKS = (("開著", 0, True), ("關閉", 0, True), ("視窗凍結", 0, False), ("整張凍結", 0, False), ("視窗凍結", 1, False))
+small = [block(h, q) for h, q, _ in BLOCKS]
 for (ps, lt, want), job in zip(CASES, big):  # 紙上固定長度；或跟著圖的比例：0.1 公尺的倍率在 1:100 是 1 mm
-    g = np.asarray(Image.open(job.result()[0]).convert("RGB")).min(axis=2) / 255.0; H = g.shape[0]; at = lambda y: g[int(round(H - y*mm))-1:int(round(H - y*mm))+2].min(axis=0) < .5
-    a, b = runs(at(208.5)); good = len(a) > 5 and abs(np.median(a) - want[0]) < .15 and abs(np.median(b) - want[1]) < .15; n += 1; ok += good
-    print("OK " if good else "錯 ", f"PSLTSCALE {ps} LTSCALE {lt}：視窗裡的虛線", f"畫 {np.median(a):.2f} 空 {np.median(b) if len(b) else 0:.2f} mm，應該 {want}，共 {len(a)} 段")
+    g = np.asarray(Image.open(job.result()[0]).convert("RGB")).min(axis=2) / 255.0
+    H = g.shape[0]
+    at = lambda y: g[int(round(H - y * mm)) - 1 : int(round(H - y * mm)) + 2].min(axis=0) < 0.5
+    a, b = runs(at(208.5))
+    good = len(a) > 5 and abs(np.median(a) - want[0]) < 0.15 and abs(np.median(b) - want[1]) < 0.15
+    n += 1
+    ok += good
+    print(
+        "OK " if good else "錯 ",
+        f"PSLTSCALE {ps} LTSCALE {lt}：視窗裡的虛線",
+        f"畫 {np.median(a):.2f} 空 {np.median(b) if len(b) else 0:.2f} mm，應該 {want}，共 {len(a)} 段",
+    )
     if ps == 1 and lt == 1:
         for i, w in enumerate((13, 18, 25, 35, 50, 100)):
-            y = 40 + 12*i; c = 1 - g[int(H - (y+3)*mm):int(H - (y-3)*mm), int(200*mm)]; got = c.sum()/c.max()/mm; good = abs(got - w/100) < .04; n += 1; ok += good; print("OK " if good else "錯 ", f"線寬 {w/100} mm，量到 {got:.3f} mm")
+            y = 40 + 12 * i
+            c = 1 - g[int(H - (y + 3) * mm) : int(H - (y - 3) * mm), int(200 * mm)]
+            got = c.sum() / c.max() / mm
+            good = abs(got - w / 100) < 0.04
+            n += 1
+            ok += good
+            print("OK " if good else "錯 ", f"線寬 {w / 100} mm，量到 {got:.3f} mm")
 
 # 遮罩：四種字各有一條黑線穿過，量線在字中間那一段還看不看得到
-d = ezdxf.new("R2018", setup=True); d.header["$INSUNITS"] = 6; m = d.modelspace(); p = d.layouts.get("Layout1"); p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
-[p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]; p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28); BG = dict(bg_fill=3, box_fill_scale=1.3, bg_fill_color=7); W = "一一一一一一"
-text = lambda y, **k: m.add_mtext(W, dxfattribs={"char_height": 1, "insert": (10, y), "attachment_point": 4, **k}); line = lambda y: m.add_line((5, y), (25, y), dxfattribs={"lineweight": 50})
-line(24); text(24.6, **BG); line(20); text(20.6); text(16.6, **BG); line(16)
-line(12); q = m.add_multileader_mtext("Standard"); q.set_content(W, char_height=1); q.add_leader_line(mleader.ConnectionSide.left, [Vec2(3, 5)]); q.build(insert=Vec2(10, 12.6)); c = q.multileader.context.mtext; c.has_bg_fill = c.use_window_bg_color = 1; c.bg_scale_factor = 1.3
-s = d.dimstyles.duplicate_entry("Standard", "S"); s.dxf.dimtxt, s.dxf.dimasz, s.dxf.dimexe, s.dxf.dimtad, s.dxf.dimtfill, s.dxf.dimscale = 1, .5, .3, 1, 1, 1; m.add_line((20, 2), (20, 8), dxfattribs={"lineweight": 50}); m.add_linear_dim(base=(10, 4), p1=(10, 7), p2=(30, 7), dimstyle="S").render()
-d.saveas(T/"m.dxf"); im = Image.open(pv.render(T/"m.dxf", T/"m")[0]).convert("L"); z = im.width/420; dark = lambda x, y: min(im.getpixel((round((x*10 + 10)*z) + i, round((297 - (y*10 + 8.5))*z) + j)) for i in (-1, 0, 1) for j in (-1, 0, 1)) < 100
-for name, got in (("有遮罩，線先畫：蓋掉", not dark(13.33, 24) and dark(7, 24)), ("沒有遮罩：線還在", dark(13.33, 20)), ("有遮罩，線後畫：蓋不住", dark(13.33, 16)), ("引線的字有遮罩：蓋掉", not dark(13.33, 12) and dark(22, 12)), ("尺寸數字有遮罩：蓋掉", not dark(20, 4.8) and dark(20, 7.5))): n += 1; ok += got; print("OK " if got else "錯 ", name)
+d = ezdxf.new("R2018", setup=True)
+d.header["$INSUNITS"] = 6
+m = d.modelspace()
+p = d.layouts.get("Layout1")
+p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
+[p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]
+p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28)
+BG = dict(bg_fill=3, box_fill_scale=1.3, bg_fill_color=7)
+W = "一一一一一一"
+text = lambda y, **k: m.add_mtext(W, dxfattribs={"char_height": 1, "insert": (10, y), "attachment_point": 4, **k})
+line = lambda y: m.add_line((5, y), (25, y), dxfattribs={"lineweight": 50})
+line(24)
+text(24.6, **BG)
+line(20)
+text(20.6)
+text(16.6, **BG)
+line(16)
+line(12)
+q = m.add_multileader_mtext("Standard")
+q.set_content(W, char_height=1)
+q.add_leader_line(mleader.ConnectionSide.left, [Vec2(3, 5)])
+q.build(insert=Vec2(10, 12.6))
+c = q.multileader.context.mtext
+c.has_bg_fill = c.use_window_bg_color = 1
+c.bg_scale_factor = 1.3
+s = d.dimstyles.duplicate_entry("Standard", "S")
+s.dxf.dimtxt, s.dxf.dimasz, s.dxf.dimexe, s.dxf.dimtad, s.dxf.dimtfill, s.dxf.dimscale = 1, 0.5, 0.3, 1, 1, 1
+m.add_line((20, 2), (20, 8), dxfattribs={"lineweight": 50})
+m.add_linear_dim(base=(10, 4), p1=(10, 7), p2=(30, 7), dimstyle="S").render()
+d.saveas(T / "m.dxf")
+im = Image.open(pv.render(T / "m.dxf", T / "m")[0]).convert("L")
+z = im.width / 420
+dark = lambda x, y: (
+    min(
+        im.getpixel((round((x * 10 + 10) * z) + i, round((297 - (y * 10 + 8.5)) * z) + j))
+        for i in (-1, 0, 1)
+        for j in (-1, 0, 1)
+    )
+    < 100
+)
+for name, got in (
+    ("有遮罩，線先畫：蓋掉", not dark(13.33, 24) and dark(7, 24)),
+    ("沒有遮罩：線還在", dark(13.33, 20)),
+    ("有遮罩，線後畫：蓋不住", dark(13.33, 16)),
+    ("引線的字有遮罩：蓋掉", not dark(13.33, 12) and dark(22, 12)),
+    ("尺寸數字有遮罩：蓋掉", not dark(20, 4.8) and dark(20, 7.5)),
+):
+    n += 1
+    ok += got
+    print("OK " if got else "錯 ", name)
 for (how, nest, want), job in zip(BLOCKS, small):
-    im = Image.open(job.result()[0]).convert("L"); c = im.height//2; good = (min(im.getpixel((im.width//2, c + i)) for i in range(-3, 4)) < 128) is want; n += 1; ok += good; print("OK " if good else "錯 ", f"圖塊的圖層{how}{'（巢狀）' if nest else ''}：{'看得到' if want else '看不到'}")
+    im = Image.open(job.result()[0]).convert("L")
+    c = im.height // 2
+    good = (min(im.getpixel((im.width // 2, c + i)) for i in range(-3, 4)) < 128) is want
+    n += 1
+    ok += good
+    print("OK " if good else "錯 ", f"圖塊的圖層{how}{'（巢狀）' if nest else ''}：{'看得到' if want else '看不到'}")
 # 整套 PDF：一個檔，頁數跟圖紙一樣，每頁都是 A3 實際大小
-b = Path(pdf.result()[-1]).read_bytes(); box = [tuple(map(float, x)) for x in re.findall(rb"/MediaBox \[ 0 0 ([\d.]+) ([\d.]+) \]", b)]; got = len(box) == 3 and all(abs(w/72*25.4 - 420) < .1 and abs(h/72*25.4 - 297) < .1 for w, h in box); n += 1; ok += got; print("OK " if got else "錯 ", "PDF 三頁都是 A3", box[:1])
+b = Path(pdf.result()[-1]).read_bytes()
+box = [tuple(map(float, x)) for x in re.findall(rb"/MediaBox \[ 0 0 ([\d.]+) ([\d.]+) \]", b)]
+got = len(box) == 3 and all(abs(w / 72 * 25.4 - 420) < 0.1 and abs(h / 72 * 25.4 - 297) < 0.1 for w, h in box)
+n += 1
+ok += got
+print("OK " if got else "錯 ", "PDF 三頁都是 A3", box[:1])
+# 同一張圖每次轉出來都要一模一樣，不然不能拿畫面證明「別的都沒動」
+d = ezdxf.new("R2018", setup=True)
+p = d.layouts.get("Layout1")
+p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
+[p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]
+h = p.add_hatch(color=1)
+h.set_pattern_fill("ANSI31", scale=2)
+h.paths.add_polyline_path([(50, 50), (200, 50), (200, 150), (50, 150)])
+d.saveas(T / "h.dxf")
+a, b = (Path(pv.render(T / "h.dxf", T / k, 100)[0]).read_bytes() for k in "ab")
+got = a == b and len(a) > 2000
+n += 1
+ok += got
+print("OK " if got else "錯 ", "填充線轉兩次一模一樣")
+
+# 減色：灰的、黑的東西很多時，面積小的顏色也要留著原來的樣子
+import numpy as np
+from PIL import Image
+from ezdxf_fix import small
+
+a = np.full((600, 900, 3), 255, np.uint8)
+rng = np.random.default_rng(1)
+for i in range(400):  # 深淺不一的灰，像整張圖的字和填充
+    x, y = rng.integers(0, 880), rng.integers(0, 580)
+    a[y : y + 6, x : x + 20] = rng.integers(0, 250)
+C = {
+    "紅": (255, 0, 0),
+    "洋紅": (255, 0, 255),
+    "綠": (0, 165, 0),
+    "藍": (0, 0, 255),
+    "青": (0, 200, 200),
+    "橘": (255, 127, 0),
+}
+for i, c in enumerate(C.values()):
+    a[20 + 90 * i, 100:400] = c  # 一條一個點寬的線
+z = np.asarray(small(Image.fromarray(a)).convert("RGB")).astype(int)
+bad = {
+    k: tuple(z[20 + 90 * i, 250]) for i, (k, c) in enumerate(C.items()) if np.abs(z[20 + 90 * i, 250] - c).max() > 40
+}
+n += 1
+ok += not bad
+print("錯 " if bad else "OK ", "圖片減到 64 色，細線的顏色沒有跑掉", bad or "")
 print(f"{ok}/{n}")

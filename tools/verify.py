@@ -1,0 +1,393 @@
+"""一次跑完所有檢查：檔案能不能接手、數字對不對得起來、有沒有撞到底圖、真的 CAD 開不開得起來。三類分開講：要改的、要看一下的、過了的。
+
+    python cad.py check 圖.dxf [--need 需求資料夾] [--map 圖層對照.csv] [--real] [--all] [--json]
+
+    python cad.py check work/案子              整個案子一起查：平面圖和縱斷面分在不同檔的，高程也互相比
+
+    python cad.py check 圖.dxf --since v1      改別人的圖用這個：只列 v1 以後才有的毛病，原本就有的不算你的
+
+    python cad.py known 圖.dxf 3 --why "上下隔 10 cm，D-02 有畫，列在待決定第 5 項"      第 3 項看過了、不改。理由會出現在審圖頁上，那一項的內容一變就要重新看
+
+需求資料夾和圖層對照表會自己在圖旁邊找。結束碼 1 是有要改的。**過了只代表程式查得到的沒錯**：設計對不對、數字該是多少，程式不知道。"""
+
+import argparse, csv, json, re, sys, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+KNOWN = "已知不改.json"
+NAMES = {"handoff": "交接", "number": "數字", "clash": "碰撞", "real": "真的 CAD"}
+
+
+def one(job):
+    """跑一種檢查，回傳 ([(過不過, 說明)], 每個數字有沒有對過)；過不過是 None 的，要人看一下。跑不完就是沒查，不算過。"""
+    kind, path, need, table = job
+    try:
+        if kind == "handoff":
+            from handoff_check import check, told
+
+            return told(check(path)), {}
+        if kind == "number":
+            import number_check as nc
+
+            bad, n = nc.check(path, need)
+            c = nc.covered(nc.Sheet(path), n)
+            k = {w: sum(v == w for v in c.values()) for w in ("對過", "量的", "沒對過")}
+            got = "、".join(f"{x} {v} 個" for x, v in n.items() if v) or "沒有認得出來可以對的"
+            return [
+                *((False, b) for b in bad),
+                *((None, b) for b in n.odd),
+                (True, f"互相對得起來的數字：{got}"),
+                (
+                    None if k["沒對過"] else True,
+                    f"圖上 {sum(k.values())} 個數字：程式對過 {k['對過']} 個，CAD 自己量的 {k['量的']} 個，**沒有程式對過的 {k['沒對過']} 個**（審圖頁會標橘色）",
+                ),
+            ], c
+        if kind == "clash":
+            import clash_check as cc
+
+            T, sure = {}, True
+            if table:
+                R = list(csv.DictReader(open(table, encoding="utf-8-sig")))
+                T = {r["原圖層"]: r["人確認"].strip() or r["看起來是"] for r in R}
+                sure = any(r["人確認"].strip() for r in R)
+            bad, ask, near, site, N, other, miss = cc.check(path, T)
+            miss = [(False, f"底圖 {'、'.join(miss)} 讀不到，有沒有撞到它們**沒有查**")] if miss else []
+            if not N or not other:
+                return miss, {}  # 圖上沒有新設排水，或沒有底圖可以比
+            return [
+                *miss,
+                *((False, f"撞到：{x}") for x in bad),
+                *((None, f"要確認：{x}") for x in ask),
+                *([] if sure else [(None, "圖層對照表還沒有人確認過，碰撞是照程式猜的比")]),
+                *([(True, "新設的排水沒有撞到：" + "、".join(other))] if not bad and not miss else []),
+                *([] if site is not None else [(None, "找不到圍起來的地界，有沒有跑出去看不出來")]),
+            ], {}
+        import realcad
+
+        r = realcad.keep(realcad.run(path))
+        L = realcad.say(r).splitlines()
+        return [(bool(r["ok"]), "；".join(x.strip() for x in L if x.strip())[:700])], {}
+    except (Exception, SystemExit) as e:
+        return [(False, f"{NAMES[kind]}檢查跑不完，**這一種等於沒查**：{type(e).__name__} {str(e)[:160]}")], {}
+
+
+def around(path, need=None, table=None):
+    """需求資料夾和圖層對照表，沒說就在圖旁邊找。"""
+    from review_page import beside
+
+    need = need or beside(path)["need"]
+    table = table or next(
+        (
+            p
+            for d in (path.parent, path.parent / "判讀", path.parent.parent / "判讀")
+            for p in [d / "圖層對照.csv"]
+            if p.is_file()
+        ),
+        None,
+    )
+    return need and str(need), table and str(table)
+
+
+def items(job):
+    """每一個毛病一條，不併在一起，也不截短：改圖前後拿來比，才說得出多了哪一個。跑不完也是一條。"""
+    path, need, table = job
+    out = []
+    for kind in ("handoff", "number", "clash"):
+        try:
+            if kind == "handoff":
+                from handoff_check import check, each
+
+                out += each(check(path))
+            elif kind == "number":
+                import number_check
+
+                out += number_check.check(path, need)[0]
+            else:
+                out += [s for ok, s in one((kind, path, need, table))[0] if ok is False]
+        except (Exception, SystemExit) as e:
+            out.append(f"{NAMES[kind]}檢查跑不完，這一種等於沒查：{type(e).__name__} {str(e)[:80]}")
+    return out
+
+
+def versus(old, new, need=None, table=None):
+    """old 改成 new，多了哪些毛病（worse）、修好哪些（better）、哪些原本就有但寫的東西變了（still）、原本就有的共幾個（had）。
+    物件編號不拿來比，換了編號不算新的。"""
+    from collections import Counter
+    from records import spread
+
+    a, b = spread(items, [(str(old), need, table), (str(new), need, table)])
+    bare = lambda x: re.sub(
+        r"(?<=讀不到。)[^；]*|(?:，?物件 ?)?#[0-9A-F.|]+(?:、#[0-9A-F.|]+)*", "", x
+    )  # 底圖讀不到時，後面那句是去哪裡找的提示，放的地方不同就會不一樣
+
+    def extra(L, M):  # 同一句話有兩個，只修掉一個，還是有一個
+        n = Counter(map(bare, M))
+        out = []
+        for x in L:
+            if n[bare(x)]:
+                n[bare(x)] -= 1
+            else:
+                out.append(x)
+        return out
+
+    worse, better = extra(b, a), extra(a, b)
+    # 牽涉的物件一樣、毛病也一樣，只是字或數字變了：不是這次弄出來的，但也還沒修好
+    kind = lambda x: re.sub(r"「[^」]*」|\d+(?:[.,]\d+)*", "", bare(x))
+    ids = lambda x: set(re.findall(r"#([0-9A-F][0-9A-F.|]*)", x))
+    still = []
+    for x in list(worse):
+        if y := next((y for y in better if ids(x) and ids(y) == ids(x) and kind(y) == kind(x)), None):
+            worse.remove(x)
+            better.remove(y)
+            still.append(x)
+    return {"worse": worse, "better": better, "still": still, "had": len(b) - len(worse)}
+
+
+def since(path, v, need=None, table=None):
+    """跟存過的某一版比，只說這中間多了什麼毛病。"""
+    from vault import Vault
+
+    path = Path(path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"找不到 {path}")
+    t = time.time()
+    V = Vault(path.parent)
+    n = V.rev(v)[0]
+    f = path.relative_to(V.dir).as_posix()
+    if f not in V.files(n):
+        raise ValueError(f"v{n} 還沒有 {f}")
+    r = V.worse(f, path, n, *around(path, need, table))
+    return {"file": str(path), "since": n, "pass": not r["worse"], **r, "sec": round(time.time() - t, 1)}
+
+
+def say_since(r, all_=False):
+    n = lambda k: len(r[k])
+    most = 10**6 if all_ else 40
+    return "\n".join(
+        [
+            f"{r['file']}　跟 v{r['since']} 比：多了 {n('worse')} 個毛病、修好 {n('better')} 個、原本就有的 {r['had']} 個（{r['sec']} 秒）"
+        ]
+        + [f"  多了　{x}" for x in r["worse"][:most]]
+        + ([f"  …還有 {n('worse') - most} 個，加 --all 看全部"] if n("worse") > most else [])
+        + [f"  原本就有，改過還在　{x}" for x in r["still"][:most]]
+        + [f"  修好了　{x}" for x in r["better"][: most if all_ else 10]]
+        + ([f"  …還修好 {n('better') - 10} 個"] if n("better") > 10 and not all_ else [])
+    )
+
+
+def run(path, need=None, table=None, real=False):
+    r = runs([path], need, table, real)[0]
+    if isinstance(r, Exception):
+        raise r
+    return r
+
+
+def runs(paths, need=None, table=None, real=False):
+    """一次查好幾個檔，所有的檢查一起排隊跑。有一個檔讀不了，它那一格放的是錯誤，其他照查。"""
+    from index import Index
+    from records import sniff, spread
+
+    K = ["handoff", "number", "clash"] + (["real"] if real else [])
+    t, out, jobs = time.time(), [], []
+    for p in (Path(p).resolve() for p in paths):
+        try:
+            if not p.is_file():
+                raise FileNotFoundError(f"找不到 {p}")
+            n, m = around(p, need, table)
+            b = p.read_bytes()
+            sniff(b, p.name)  # 檔案本身就壞了，不用往下查
+            if b[:2] == b"AC":
+                import dwg
+
+                dwg.text(b, p.name)  # 先轉好，下面三種檢查才不會各轉一次
+            Index.open(p)  # 索引先建好，三種檢查共用
+            jobs += [(k, str(p), n, m) for k in K]
+            out.append((p, n))
+        except Exception as e:
+            out.append(e)
+    R = iter(spread(one, jobs))
+    got = [x if isinstance(x, Exception) else (*x, {k: next(R) for k in K}) for x in out]
+    return [x if isinstance(x, Exception) else report(*x, K, round(time.time() - t, 1)) for x in got]
+
+
+def report(path, need, R, K, sec):
+    """一個檔的結果，分成要改的、看一下的、已知不改的、過了的。"""
+    flat = list(dict.fromkeys((k, ok, s) for k in K for ok, s in R[k][0]))
+    W = known(path)
+    pick = lambda v: [{"by": NAMES[k], "say": s} for k, ok, s in flat if ok is v and s not in W]
+    r = {
+        "file": str(path),
+        "need": need,
+        "sec": sec,
+        "fix": pick(False),
+        "look": pick(None),
+        "known": [{"by": NAMES[k], "say": s, **W[s]} for k, ok, s in flat if ok is not True and s in W],
+        "ok": pick(True),
+        "pass": not pick(False),
+        "cover": R["number"][1],
+    }
+    for i, x in enumerate((*r["fix"], *r["look"]), 1):
+        x["n"] = i
+    return r
+
+
+def whole(folder, need=None, table=None, real=False):
+    """整個案子一起查：我們畫的每一張圖，加上不同檔之間同一個點的高程。"""
+    import number_check
+    from read import ours
+    from records import spread
+
+    F = ours(folder)
+    if not F:
+        raise FileNotFoundError(f"{folder} 裡沒有我們畫的圖（對方的原檔、底圖、交出去的不算）")
+    t = time.time()
+    R = [
+        {"file": str(p), "error": str(r), "pass": False} if isinstance(r, Exception) else r
+        for p, r in zip(F, runs(F, need, table, real))
+    ]
+    n, odd = number_check.across(F, spread(number_check.told_by, [str(p) for p in F])) if len(F) > 1 else (0, [])
+    return {
+        "folder": str(Path(folder).resolve()),
+        "files": R,
+        "across": odd,
+        "shared": n,
+        "sec": round(time.time() - t, 1),
+        "pass": all(r["pass"] for r in R),
+    }
+
+
+def say_whole(w, all_=False):
+    L = [f"{w['folder']}　{len(w['files'])} 個檔（{w['sec']} 秒）"]
+    for r in w["files"]:
+        name = Path(r["file"]).relative_to(w["folder"])
+        L.append(f"{name}　讀不了：{r['error']}" if "error" in r else say({**r, "file": str(name)}, all_))
+    if len(w["files"]) > 1:
+        L.append(
+            f"不同檔互相比：{w['shared']} 個陰井、人孔的高程在兩個檔以上都有寫"
+            + (f"，**{len(w['across'])} 個對不上**" if w["across"] else "，都一樣" if w["shared"] else "，沒有可以比的")
+        )
+        L += [f"     看一下　{x}" for x in w["across"][:20]]
+    return "\n".join(L)
+
+
+def brief(sha):
+    """這一版有沒有用真的 CAD 開過，一句話。改過就不算。"""
+    import realcad
+
+    r = realcad.last(sha)
+    if not r:
+        return None
+    name = "AutoCAD" if r["autocad"] else r["engine"]
+    n = sum(len(q["piled"]) for q in r.get("sheets", ()))
+    t = (
+        f"檢查錯誤 {len(r['errors'])} 個，另存後掉了 {len(r.get('lost', []))} 個物件，印出 {len(r.get('sheets', []))} 張，字疊在一起 {n} 處"
+        if r.get("opened")
+        else "打不開"
+    )
+    return {k: r.get(k) for k in ("engine", "autocad", "date", "ok")} | {
+        "say": f"{r['date']} 用 {name} 真的開過：{t}" + ("" if r["autocad"] else "。它不是 AutoCAD")
+    }
+
+
+def known(path):
+    """看過、決定不改的：{說明: {"why", "who", "time"}}。說明要一個字都不差才算，所以圖一改就會重新跳出來。"""
+    f = Path(path).with_name(KNOWN)
+    return json.loads(f.read_text(encoding="utf-8")).get(Path(path).name, {}) if f.is_file() else {}
+
+
+def accept(path, nums, why, who="agent", **k):
+    if len(why.strip()) < 6:
+        raise ValueError("--why 要寫清楚為什麼不改，審圖的人會看到")
+    r = run(path, **k)
+    L = {x["n"]: x["say"] for x in (*r["fix"], *r["look"])}
+    miss = [n for n in nums if n not in L]
+    if miss:
+        raise ValueError(f"沒有第 {'、'.join(map(str, miss))} 項，先跑一次 check 看編號")
+    f = Path(path).with_name(KNOWN)
+    d = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+    d.setdefault(Path(path).name, {}).update(
+        {L[n]: {"why": why.strip(), "who": who, "time": time.strftime("%Y-%m-%d %H:%M")} for n in nums}
+    )
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    return [L[n] for n in nums]
+
+
+def say(r, all_=False):
+    n = lambda k: len(r[k])
+    L = [
+        f"{r['file']}　要改 {n('fix')} 項、要看一下 {n('look')} 項"
+        + (f"、已知不改 {n('known')} 項" if r["known"] else "")
+        + f"、過了 {n('ok')} 項（{r['sec']} 秒）"
+        + ("" if r["need"] else "。沒有找到需求資料夾，沒有拿需求的數字來對")
+    ]
+    for k, t in (("fix", "要改"), ("look", "看一下")):
+        L += [f"  {x['n']:>2} {t}　{x['say']}" for x in r[k]]
+    if all_:
+        L += [f"     已知　{x['say']}　不改：{x['why']}（{x['who']}，{x['time']}）" for x in r["known"]] + [
+            f"     過了　{x['say']}" for x in r["ok"]
+        ]
+    return "\n".join(L)
+
+
+def where(a):
+    """check 和 known 都有的選項。要一樣，號碼才對得起來。"""
+    a.add_argument("--need", metavar="需求資料夾", help="不寫就用圖旁邊的 需求/ 或 input/")
+    a.add_argument("--map", metavar="圖層對照.csv", help="base 產生、人確認過的那一份，不寫就在圖旁邊找")
+    a.add_argument("--real", action="store_true", help="加上用真的 CAD 開一次")
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser(
+        prog="cad.py check", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    a.add_argument(
+        "dxf", nargs="+", metavar="圖.dxf", help="可以一次給好幾個；給案子的資料夾就全部查，也比不同檔之間的高程"
+    )
+    where(a)
+    a.add_argument("--since", metavar="v1", help="跟存過的這一版比，只列多出來的毛病")
+    a.add_argument("--all", action="store_true", help="過了的也列出來")
+    a.add_argument("--json", action="store_true", help="給程式讀的")
+    a = a.parse_args(argv)
+    R = []
+    from vault import Stop
+
+    for f in a.dxf:
+        try:
+            if Path(f).is_dir() and not a.since:
+                R.append(whole(f, a.need, a.map, a.real))
+                if not a.json:
+                    print(say_whole(R[-1], a.all))
+                continue
+            R.append(since(f, a.since, a.need, a.map) if a.since else run(f, a.need, a.map, a.real))
+        except (FileNotFoundError, ValueError, Stop) as e:
+            print(e, file=sys.stderr)
+            return 2
+        if not a.json:
+            print((say_since if a.since else say)(R[-1], a.all))
+    if a.json:
+        [r.pop("cover", None) for x in R for r in x.get("files", [x])]
+        print(json.dumps(R if len(R) > 1 else R[0], ensure_ascii=False))
+    return int(any(not r["pass"] for r in R))
+
+
+def main_known(argv=None):
+    a = argparse.ArgumentParser(
+        prog="cad.py known", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    a.add_argument("dxf", metavar="圖.dxf", help="剛剛查過的圖")
+    a.add_argument("nums", nargs="+", type=int, metavar="第幾項", help="check 印出來的號碼")
+    a.add_argument("--why", required=True, metavar="理由", help="為什麼不改。會印在審圖頁上")
+    a.add_argument("--who", default="agent", metavar="誰", help="誰看的，不寫是 agent")
+    where(a)
+    a = a.parse_args(argv)
+    try:
+        L = accept(a.dxf, a.nums, a.why, a.who, need=a.need, table=a.map, real=a.real)
+    except (ValueError, FileNotFoundError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    print("\n".join(f"記下來了，不改：{x}" for x in L))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

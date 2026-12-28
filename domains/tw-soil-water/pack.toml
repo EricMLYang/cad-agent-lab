@@ -1,0 +1,274 @@
+id = "tw-soil-water"
+name = "山坡地水土保持計畫"
+version = "2025.08"
+checked = 2026-12-28
+scope = "水土保持計畫的圖名、比例、設施圖層和顏色。水理、泥砂和穩定的計算公式還沒有放進來"
+needs = ["tw-base", "tw-site-drainage"]
+read = ["交圖.md"]
+detect = "水土保持設施配置"   # 圖名或圖上有這幾個字，就自動加上這一包
+checks = ["checks.py:layers", "checks.py:names"]
+
+words = [["計畫範圍", "開發範圍", "水土保持計畫範圍"], ["沉砂池", "臨時沉砂池", "永久沉砂池"], ["滯洪沉砂池", "永久性滯洪池", "臨時性滯洪池"], ["植生", "植生設施", "植栽"], ["土方暫置區", "暫置場", "堆置區"], ["開挖整地", "整地", "grading"], ["坡度圖", "坡度分析", "slope map"]]
+
+[[source]]
+id = "swc-plan"
+name = "水土保持計畫格式和計畫內容"
+by = "農業部農村發展及水土保持署"
+date = "2025-08"
+url = "https://www.ardswc.gov.tw/home/Laws/laws_more?id=797fcb9d6be0462f9a2d545addda59cb"
+read = 2026-12-28
+
+[[source]]
+id = "swc-layout"
+name = "水土保持設施配置圖格式"
+by = "農業部農村發展及水土保持署，臺中市轉載"
+date = "2024-11-21"
+url = "https://www.wufeng.taichung.gov.tw/media/1267113/%E8%87%BA%E4%B8%AD%E5%B8%82%E6%94%BF%E5%BA%9C%E6%B0%B4%E5%88%A9%E5%B1%80-%E7%B0%A1%E6%98%93%E6%B0%B4%E4%BF%9D%E7%94%B3%E5%A0%B1%E6%9B%B8-1140909-%E7%89%88-%E5%90%AB%E8%87%AA%E4%B8%BB%E6%AA%A2%E6%9F%A5%E8%A1%A8-%E5%A7%94%E8%A8%97%E6%9B%B8-250915.pdf"
+read = 2026-12-28
+
+[[rule]]
+say = "核定時要交 TWD97 坐標、1:1 的 CAD 或 DXF 檔"
+about = "坐標 核定本"
+source = "swc-layout"
+at = "第 4 頁"
+check = "程式"
+
+[[rule]]
+say = "開挖整地縱、橫斷面剖面圖每 25 公尺一處，要標樁號位置；水平不小於 1/1200，垂直不小於 1/600"
+about = "剖面 樁號"
+source = "swc-plan"
+check = "agent"
+
+# 配置圖的六種設施，圖層名稱和顏色
+[[draw]]
+layer = "計畫範圍"
+color = 10
+rgb = "FF0000"
+how = "實線"
+need = true
+source = "swc-layout"
+
+[[draw]]
+layer = "排水設施"
+color = 5
+rgb = "0000FF"
+how = "明溝實線、暗管虛線，都要標流向；包括臨時和永久的溝、集水井"
+need = true
+source = "swc-layout"
+
+[[draw]]
+layer = "滯洪沉砂池"
+color = 210
+rgb = "FF00FF"
+how = "外框加網底；包括臨時和永久的"
+when = '滯洪.{0,3}池|沉砂池'
+source = "swc-layout"
+
+[[draw]]
+layer = "植生設施"
+color = 90
+rgb = "00FF00"
+how = "外框加網底"
+source = "swc-layout"
+
+[[draw]]
+layer = "擋土設施"
+color = 32
+rgb = "A55200"
+how = "標出背填土那一側"
+source = "swc-layout"
+
+[[draw]]
+layer = "土方暫置區"
+color = 40
+rgb = "FFBF00"
+how = "實線"
+source = "swc-layout"
+
+[[sheet]]
+name = "地理位置圖"
+scale = 5000
+source = "swc-plan"
+
+[[sheet]]
+name = "環境水系圖"
+scale = 5000
+source = "swc-plan"
+
+[[sheet]]
+name = "土地使用計畫圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "現況地形圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "坡度圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "坡向圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "基地地質圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "地質剖面圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "開挖整地縱、橫斷面剖面圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "整地平面配置圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "水土保持設施配置圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "排水系統配置圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "植生設計範圍及配置圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "道路平面配置圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "臨時性安全排水平面配置圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "攔砂設施平面配置圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "施工便道平面配置圖"
+scale = 1200
+source = "swc-plan"
+
+[[sheet]]
+name = "道路縱斷面圖"
+scale = 1000
+source = "swc-plan"
+
+[[sheet]]
+name = "排水系統設計圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "永久性滯洪池設計圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "臨時性滯洪池設計圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "永久性沉砂池設計圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "臨時性沉砂池設計圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "坡腳及坡面穩定工程設計圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "坡面截水及排水處理設計圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "植生方法設計圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "道路橫斷面圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "道路排水工程圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "構造物之設計圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "防災設施構造物設計圖"
+scale = 200
+source = "swc-plan"
+
+[[sheet]]
+name = "環境地質圖"
+source = "swc-plan"
+
+[[sheet]]
+name = "基地土壤圖"
+source = "swc-plan"
+
+[[sheet]]
+name = "土地利用現況圖"
+source = "swc-plan"
+
+[[sheet]]
+name = "基地現況照片"
+source = "swc-plan"
+
+[[sheet]]
+name = "開挖整地前、後等高線地形對照圖"
+source = "swc-plan"
+
+[[sheet]]
+name = "挖、填土石方區位圖"
+source = "swc-plan"
+
+[[sheet]]
+name = "賸餘土石方之處理位置圖"
+source = "swc-plan"
+
+[[sheet]]
+name = "預定施工作業流程圖"
+source = "swc-plan"
+
+[[sheet]]
+name = "分期施工之預定施工作業流程圖"
+source = "swc-plan"
+
+

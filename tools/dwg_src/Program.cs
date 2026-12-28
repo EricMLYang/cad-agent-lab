@@ -4,6 +4,7 @@ using ACadSharp; using ACadSharp.Entities; using ACadSharp.IO;
 var log = new Dictionary<string, int>();
 void Note(object s, NotificationEventArgs e) { if (e.NotificationType == NotificationType.None) return; var m = System.Text.RegularExpressions.Regex.Replace(e.Message, @"\b[0-9A-F]+\b", "#"); log[m] = log.GetValueOrDefault(m) + 1; }
 static Color Raw(string s) { var v = (uint)int.Parse(s); return (v >> 24) switch { 0xC0 => Color.ByLayer, 0xC1 => Color.ByBlock, 0xC3 => new Color((short)(v & 0xFFFF)), _ => new Color((byte)(v >> 16), (byte)(v >> 8), (byte)v) }; }
+static string Back(Color c) => ((int)(c.IsByLayer ? 0xC0000000 : c.IsByBlock ? 0xC1000000 : c.IsTrueColor ? 0xC2000000 | (uint)(c.R << 16 | c.G << 8 | c.B) : 0xC3000000 | (uint)c.Index)).ToString();
 bool Dwg(string p) => p.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase);
 CadDocument d;
 if (Dwg(args[0])) { using var r = new DwgReader(args[0]); r.OnNotification += Note; r.Configuration.KeepUnknownEntities = r.Configuration.KeepUnknownNonGraphicalObjects = true; d = r.Read(); }
@@ -23,5 +24,25 @@ if (args.Length > 2)
         else if (f[0] == "引" && d.TryGetCadObject(h, out MultiLeader l)) { l.ContextData.TextColor = Raw(f[2]); l.ContextData.BackgroundFillColor = Raw(f[3]); }
     }
 if (Dwg(args[1])) { d.Header.Version = ACadVersion.AC1032; using var w = new DwgWriter(args[1], d); w.OnNotification += Note; w.Write(); }
-else { using var w = new DxfWriter(args[1], d, false); w.OnNotification += Note; w.Write(); }
+else {
+    if (d.Header.Version < ACadVersion.AC1015) d.Header.Version = ACadVersion.AC1015;   // R13、R14 的 DXF，讀寫程式存的時候一律升成 2000；一開始就升，後面改圖才留得住原文
+    using (var w = new DxfWriter(args[1], d, false)) { w.OnNotification += Note; w.Write(); }
+    // ACadSharp 3.8.67 寫 DXF 時，多重引線的線一律寫成「隨圖塊」。照讀進來的顏色改回去
+    var line = d.BlockRecords.SelectMany(b => b.Entities.OfType<MultiLeader>()).Where(l => !l.LineColor.IsByBlock).ToDictionary(l => l.Handle.ToString("X"), l => Back(l.LineColor));
+    if (line.Count > 0) {
+        var one = System.Text.Encoding.Latin1; var tmp = args[1] + ".tmp";   // 一個位元組對一個字，別的內容不會動到
+        using (var i = new StreamReader(args[1], one)) using (var o = new StreamWriter(tmp, false, one)) {
+            string? c, v; string h = ""; bool on = false, body = false;
+            while ((c = i.ReadLine()) != null && (v = i.ReadLine()) != null) {
+                var k = c.Trim();
+                if (k == "0") { on = v == "MULTILEADER"; body = false; h = ""; }
+                else if (on && k == "5" && h == "") h = v.Trim();
+                else if (on && k == "301") body = true;   // 內容那一段結束，後面才是整條引線的設定
+                else if (body && k == "91" && line.TryGetValue(h, out var raw)) { v = raw; body = false; }
+                o.Write(c); o.Write("\r\n"); o.Write(v); o.Write("\r\n");
+            }
+        }
+        File.Move(tmp, args[1], true);
+    }
+}
 foreach (var k in log.OrderByDescending(x => x.Value)) Console.WriteLine($"{k.Value}\t{k.Key}");

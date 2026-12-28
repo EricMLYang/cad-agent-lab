@@ -1,0 +1,55 @@
+"""水土保持計畫的格式：圖層和色號、坐標、統一圖名、比例。規定寫在 pack.toml，這裡只負責查。
+圖名和圖上都沒有「水土保持設施配置」，就不是水保案，不查。"""
+
+import re, statistics
+from collections import Counter
+from handoff_check import layer_of, vports
+import domain
+
+ID = "tw-soil-water"
+
+
+def ours(S):
+    return any("水土保持設施配置" in t.replace("\n", "") for t in (*S.doc.layout_names(), *(q[3] for q in S.txt)))
+
+
+def layers(S, T, count):
+    """配置圖要照水保署的格式分圖層、用色，坐標要是 TWD97。"""
+    if not ours(S):
+        return []
+    texts = [q[3] for q in S.txt] + S.doc.layout_names()
+    n = Counter(layer_of(e) for l in S.doc.layouts for e in l)
+    must = ["計畫範圍", "排水設施"] + ["滯洪沉砂池"] * any(re.search("滯洪.{0,3}池|沉砂池", t) for t in texts)
+    out = []
+    for x in (x for x in S.D.draws if x["pack"] == ID):
+        name, aci = x["layer"], x["color"]
+        if name not in S.doc.layers or not n[name]:
+            out += [f"水保配置圖：沒有「{name}」圖層，或上面沒有東西"] * (name in must)
+            continue
+        l = S.doc.layers.get(name)
+        if l.color != aci and l.dxf.get("true_color") != int(x["rgb"], 16):
+            out.append(f"水保配置圖：「{name}」要用色號 {aci}，現在是 {l.color}")
+    P = [e.dxf.insert if e.dxf.hasattr("insert") else e.dxf.start for e in S.msp.query("LINE TEXT MTEXT INSERT")]
+    if P and not any("TWD97" in t for t in texts):
+        if not domain.grid(S.D, *(statistics.median(p[i] for p in P) / S.k for i in (0, 1))):
+            out.append("水保配置圖：坐標不是 TWD97，圖上也沒寫。核定時要交 TWD97 坐標的檔")
+    return out
+
+
+def names(S, T, count):
+    """圖名要用統一圖名，比例不能比規定的小。圖名只提醒：是不是要送水保計畫，程式不知道。"""
+    if not any("水土保持設施配置" in n for n in S.doc.layout_names()):
+        return []
+    want = {x["name"]: x.get("scale", 0) for x in S.D.sheets if x["pack"] == ID}
+    odd, out = [], []
+    for n in S.doc.layout_names_in_taborder()[1:]:
+        hit = [k for k in want if k in n.replace(" ", "")]
+        top = max([want[k] for k in hit], default=0)
+        sc = sorted({round(1000 / s) for _, s, _ in vports(S.doc.paperspace(n))})
+        if not hit:
+            odd.append(n)
+        elif top and sc and sc[-1] > top * 1.001:
+            out.append(f"{n}：有 1:{sc[-1]} 的圖，水保計畫規定不能小於 1/{top}")
+    if odd:
+        count.odd.append(f"送水土保持計畫的話，圖名要改成格式裡的統一圖名：{'、'.join(odd)}")
+    return out

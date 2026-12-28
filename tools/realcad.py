@@ -1,0 +1,585 @@
+"""用真的 CAD 開圖：打不打得開、有沒有錯、存一次掉了什麼、參照找不找得到、印出來字有沒有疊在一起。自己算得再準，也代替不了真的開一次。
+用法：python cad.py real 圖.dxf [--out 資料夾] [--json]      --which 看這台電腦有哪些 CAD；--get 資料夾 下載免費的 OpenCAD Studio（只有 Apple 晶片的 Mac 核對過）
+有 --out 就留下真的印出來的 PDF（AutoCAD 還會留下整串訊息）。CAD 自己找，要指定就設環境變數 CAD_ENGINE。圖和參照先複製到暫存資料夾再開，原檔不動；macOS 上還會斷網，也讀不到你的個人資料夾。
+試過的只有 OpenCAD Studio 2026.53（GPL-3.0，另外執行，不跟這個 repo 綁在一起）。Windows 的 AutoCAD 照官方說明寫好了，還沒有人試過，第一次跑請加 --out，看那份 txt 停在哪一步。OpenCAD 沒問題，不等於 AutoCAD 沒問題，報告裡會寫是哪一套開的。"""
+
+import argparse, glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tempfile, time
+from datetime import date
+from html import unescape
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+GET = (
+    "https://github.com/HakanSeven12/OpenCADStudio/releases/download/v2026.53/OpenCADStudio-v2026.53-macos-arm64.dmg",
+    "38f8b8d6c116677f7a05f3d1c7284e5d281e34856a4c87078e768de59c6f7dbd",
+)
+MM = 25.4 / 72  # PDF 的 1 點是多少公釐
+
+
+class NoCad(Exception):
+    pass
+
+
+# ── 有哪些 CAD ──
+def engines():
+    """[(種類, 執行檔)]，第一個優先用。"""
+    e = os.environ.get("CAD_ENGINE")
+    app = "Contents/MacOS/OpenCADStudio"
+    found = []
+    if e:
+        p = Path(e).expanduser()
+        p = p / app if p.suffix == ".app" else p
+        return [("autocad" if "accoreconsole" in p.name.lower() else "opencad", p)] if p.is_file() else []
+    found += [
+        ("autocad", Path(p))
+        for p in sorted(glob.glob(r"C:\Program Files\Autodesk\AutoCAD *\accoreconsole.exe"), reverse=True)
+    ]
+    found += [
+        ("opencad", p)
+        for p in (Path("/Applications/OpenCADStudio.app") / app, Path.home() / "Applications/OpenCADStudio.app" / app)
+        if p.is_file()
+    ]
+    w = shutil.which("OpenCADStudio")
+    return found + ([("opencad", Path(w))] if w else [])
+
+
+def fetch(folder):
+    """下載 OpenCAD Studio，雜湊對了才解開。"""
+    if platform.system() != "Darwin" or platform.machine() != "arm64":
+        raise NoCad(
+            "自動下載只核對過 Apple 晶片的 Mac。別的系統到 https://github.com/HakanSeven12/OpenCADStudio/releases 下載，再用 CAD_ENGINE 指到執行檔"
+        )
+    d = Path(folder)
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "get.dmg"
+    subprocess.run(["curl", "-sSfL", "--max-time", "900", "-o", f, GET[0]], check=True)
+    h = hashlib.sha256(f.read_bytes()).hexdigest()
+    if h != GET[1]:
+        f.unlink()
+        raise NoCad(f"下載的檔跟核對過的不一樣（{h[:12]}…），已經刪掉")
+    m = d / "mnt"
+    subprocess.run(
+        ["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", m, f], check=True, capture_output=True
+    )
+    try:
+        subprocess.run(["cp", "-R", m / "OpenCADStudio.app", d], check=True)
+    finally:
+        subprocess.run(["hdiutil", "detach", m], capture_output=True)
+        f.unlink()
+        m.exists() and m.rmdir()
+    return d / "OpenCADStudio.app"
+
+
+def fence(work, exe):
+    """macOS：斷網、只能寫暫存資料夾、讀不到個人資料夾。別的系統沒有這道，回傳空的。"""
+    if platform.system() != "Darwin":
+        return []
+    home = Path.home()
+    q = lambda s: json.dumps(s, ensure_ascii=False)  # 中文路徑寫成 \\u5370 的話，沙盒認不得，會變成什麼都不能寫
+    keep = [p for p in (exe.parents[2] if len(exe.parents) > 2 else exe.parent, work) if home in p.parents]
+    box = (
+        f'(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath {q(str(work))}) (literal "/dev/null") (literal "/dev/dtracehelper") (literal "/dev/tty"))(deny file-read* (subpath {q(str(home))}))'
+        + "".join(f"(allow file-read* (subpath {q(str(p))}))" for p in keep)
+    )
+    (work / "box.sb").write_text(box, encoding="utf-8")
+    return ["sandbox-exec", "-f", str(work / "box.sb")]
+
+
+# ── OpenCAD Studio ──
+class OpenCad:
+    """用它的指令介面（一行一個 JSON）開圖。"""
+
+    def __init__(s, exe, work):
+        env = {
+            "HOME": str(work),
+            "XDG_CONFIG_HOME": str(work),
+            "TMPDIR": str(work),
+            "PATH": "/usr/bin:/bin",
+            "LANG": "zh_TW.UTF-8",
+            "OPENAEC_BEHEERD": "1",
+            "OPENAEC_MAP": str(work),
+        }
+        s.n = 0
+        s.wall = fence(work, exe)
+        s.p = subprocess.Popen(
+            [*s.wall, str(exe), "--serve"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            env=env,
+            cwd=work,
+        )
+        line = s.p.stdout.readline()
+        if not line:
+            raise NoCad(f"{exe} 啟動不了")
+        s.version = json.loads(line).get("version", "?")
+
+    def __call__(s, op, **k):
+        s.n += 1
+        s.p.stdin.write(json.dumps({"protocol": 1, "request_id": f"r{s.n}", "op": op, **k}) + "\n")
+        s.p.stdin.flush()
+        line = s.p.stdout.readline()
+        if not line:
+            raise NoCad(f"CAD 在做「{op}」的時候自己關掉了")
+        return json.loads(line)
+
+    def close(s):
+        try:
+            s.p.stdin.close()
+            s.p.wait(10)
+        except Exception:
+            s.p.kill()
+
+
+def opencad(exe, f, work):
+    """開檔、檢查、原樣另存、印成 PDF。"""
+    o = OpenCad(exe, work)
+    r = {"engine": f"OpenCAD Studio {o.version}", "fence": bool(o.wall)}
+    try:
+        t = time.time()
+        q = o("open", path=str(f))
+        r |= {"opened": bool(q.get("ok")), "open_sec": round(time.time() - t, 2)}
+        if not q.get("ok"):
+            return r | {"errors": [str(q.get("error"))]}
+        st = q["state"]
+        doc = st["document_id"]
+        r["fonts_missing"] = sorted(
+            {n if isinstance(n, str) else n.get("name") or str(n) for n in st.get("missing_fonts") or []}
+        )
+        q = o("audit", document_id=doc)
+        L = [
+            (i.get("severity", "error"), " ".join(str(i[k]) for k in ("code", "handle", "message") if i.get(k)))
+            if isinstance(i, dict)
+            else ("error", str(i))
+            for i in q.get("issues") or []
+        ]
+        r["errors"], r["warnings"] = [t for s, t in L if s == "error"], [t for s, t in L if s != "error"]
+        r["xrefs"] = [
+            {
+                "name": x["name"],
+                "path": x["saved_path"],
+                "ok": x["status"] == "loaded",
+                **({"why": x["diagnostic"]} if x.get("diagnostic") else {}),
+            }
+            for x in o("xrefs", document_id=doc).get("xrefs") or []
+        ]
+        q = o(
+            "save_verified", document_id=doc, path=str(work / "again.dxf"), target_format="dxf", target_version="2018"
+        )
+        r["again"] = work / "again.dxf" if q.get("ok") else None
+        r["save_error"] = q.get("error")
+        q = o("plot", document_id=doc, path=str(work / "print.pdf"), layout="all", apply_plot_styles=False)
+        r["plot_error"] = q.get("error")
+        if q.get("ok"):
+            r["pdf"] = work / "print.pdf"
+            r["pages"] = q["result"]["layouts"]
+        return r
+    finally:
+        o.close()
+
+
+# ── AutoCAD（沒有人試過） ──
+STEPS = ("open", "audit", "again", "print", "end")
+
+
+def script(work):
+    """給 accoreconsole 的指令檔。每一步前面印一個記號，跑到哪裡斷掉看得出來。
+    照 Autodesk 的說明：這裡不能用 ActiveX（vla-…），會跳對話框的指令要用「-」開頭的那種；-EXPORT 可以一次把全部圖紙印成一個 PDF。"""
+    at = lambda k: f'(princ "\\n<<{k}>> ") (princ (getvar "DWGNAME")) (princ)'
+    path = lambda n: (work / n).as_posix()
+    return "\n".join(
+        [
+            '(setvar "FILEDIA" 0)',
+            '(setvar "BACKGROUNDPLOT" 0)',
+            at("open"),
+            at("audit"),
+            '(command "_.AUDIT" "_N")',
+            at("again"),
+            f'(command "_.DXFOUT" "{path("again.dxf")}" "16")',
+            at("print"),
+            '(setvar "TILEMODE" 0)',
+            f'(command "_.-EXPORT" "_P" "_A" "{path("print.pdf")}")',
+            '(while (> (getvar "CMDACTIVE") 0) (command ""))',
+            at("end"),
+            "_.QUIT",
+            "_Y",
+            "",
+        ]
+    )
+
+
+def heard(text, name):
+    """讀 accoreconsole 印出來的字：走到哪一步、檢查結果、少哪些字型。"""
+    done = [k for k in STEPS if f"<<{k}>>" in text]
+    m = re.search(r"Total errors found (\d+)", text)
+    shut = [l.strip() for l in text.splitlines() if re.search(r"error:|Unknown command|Invalid|cannot|Unable", l, re.I)]
+    right = bool(re.search(rf"<<open>>\s*{re.escape(name)}", text, re.I))
+    r = {
+        "opened": right,
+        "errors": [],
+        "warnings": [],
+        "fonts_missing": sorted(set(re.findall(r"Substituting \[.*?\] for \[(.*?)\]", text))),
+    }
+    if not right:
+        r["errors"].append(
+            f"{name} 沒有打開"
+            + ("。說明書只寫 /i 收 DWG，先用 python cad.py dwg 轉成 DWG 再試" if name.lower().endswith(".dxf") else "")
+        )
+    elif not m:
+        r["errors"].append("看不到 AUDIT 的結果")
+    elif m[1] != "0":
+        r["errors"].append(m[0])
+    if done != list(STEPS):
+        r["errors"].append(f"只做到「{done[-1] if done else '沒有開始'}」就停了")
+    r["warnings"] = shut[:8]
+    return r
+
+
+def autocad(exe, f, work):
+    """Windows 的 accoreconsole：跑一個指令檔，檢查、另存、全部圖紙印成一個 PDF。整串輸出留在 accoreconsole.txt。"""
+    s = work / "go.scr"
+    s.write_text(script(work), encoding="mbcs" if os.name == "nt" else "utf-8")
+    t = time.time()
+    q = subprocess.run(
+        [str(exe), "/i", str(f), "/s", str(s), "/l", "en-US"], capture_output=True, timeout=600, cwd=work
+    )
+    b = q.stdout
+    text = b.decode("utf-16-le", "ignore") if b.count(0) > len(b) // 4 else b.decode(errors="ignore")
+    (work / "accoreconsole.txt").write_text(text, encoding="utf-8")
+    r = {
+        "engine": f"{exe.parent.name}（accoreconsole，這條路還沒有人試過）",
+        "fence": False,
+        "open_sec": round(time.time() - t, 2),
+        "xrefs": [],
+        **heard(text, f.name),
+        "log": work / "accoreconsole.txt",
+        "again": work / "again.dxf" if (work / "again.dxf").exists() else None,
+    }
+    if (work / "print.pdf").exists():
+        import ezdxf
+
+        r["pdf"] = work / "print.pdf"
+        r["pages"] = (
+            [n for n in ezdxf.readfile(f).layout_names_in_taborder() if n != "Model"]
+            if f.suffix.lower() == ".dxf"
+            else []
+        )
+    else:
+        r["plot_error"] = "沒有印出 PDF"
+    return r
+
+
+# ── 看印出來的樣子 ──
+def words(pdf, page):
+    """PDF 這一頁的字：[(字, 實際有墨的框 mm，原點在左下)] 和紙張大小。"""
+    h = subprocess.run(
+        ["pdftotext", "-f", str(page), "-l", str(page), "-bbox-layout", str(pdf), "-"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    m = re.search(r'<page width="([\d.]+)" height="([\d.]+)"', h)
+    W, H = float(m[1]) * MM, float(m[2]) * MM
+    out = []
+    for a in re.finditer(r'<word xMin="([-\d.]+)" yMin="([-\d.]+)" xMax="([-\d.]+)" yMax="([-\d.]+)">(.*?)</word>', h):
+        x0, y0, x1, y1 = (float(a[i]) * MM for i in range(1, 5))
+        t = unescape(a[5])
+        n = len(t)
+        up = y1 - y0 > (x1 - x0) * 1.3 and n > 1
+        cjk = sum(ord(c) > 0x2E7F for c in t)
+        L, T = (y1 - y0, x1 - x0) if up else (x1 - x0, y1 - y0)
+        em = min(T / 1.1, L / n if cjk == n else T / 1.4 if cjk else T / 1.12)
+        top, low = (
+            max(0, 0.78 * T - (0.86 if cjk else 0.73) * em),
+            max(0, 0.22 * T - (0.1 if cjk else 0.02) * em),
+        )  # 字型的框上下都有留白，去掉才是看得到的字
+        out.append((t, (x0 + top, H - y1, x1 - low, H - y0) if up else (x0, H - y1 + low, x1, H - y0 - top)))
+    return out, (W, H)
+
+
+def piled(L):
+    """哪幾個字疊在一起：[(a, b, 疊到的框, 佔小的那個幾成)]"""
+    out = []
+    for i, (t, a) in enumerate(L):
+        for u, b in L[i + 1 :]:
+            x0, y0, x1, y1 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+            if x1 - x0 < 0.3 or y1 - y0 < 0.25:
+                continue
+            k = (x1 - x0) * (y1 - y0) / max(1e-9, min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])))
+            if k > 0.12:
+                out.append((t, u, (x0, y0, x1, y1), round(k, 2)))
+    return out
+
+
+def owners(f):
+    """每張圖紙上，每個字印在哪裡、是哪個物件：{圖名: [(x0, y0, x1, y1, 編號, 內容, 底圖的還是有遮罩的)]}"""
+    import read
+
+    R = read.Reader(f)
+    out = {}
+    for q in R.rows("text is not null and x0 is not null"):
+        kind = "底圖" if "|" in q["layer"] else "遮罩" if "遮罩" in (q["extra"] or "") else ""
+        if q["space"] != "Model":
+            out.setdefault(q["space"], []).append((q["x0"], q["y0"], q["x1"], q["y1"], q["handle"], q["text"], kind))
+            continue
+        for n, v in R.views:
+            if q["layer"].lower() in (l.lower() for l in v["frozen"]) or not q["vis"]:
+                continue
+            P = [R.to_paper(v, a, b) for a in (q["x0"], q["x1"]) for b in (q["y0"], q["y1"])]
+            X, Y = [p[0] for p in P], [p[1] for p in P]
+            b = v["box"]
+            if min(X) < b[2] and max(X) > b[0] and min(Y) < b[3] and max(Y) > b[1]:
+                out.setdefault(n, []).append((min(X), min(Y), max(X), max(Y), q["handle"], q["text"], kind))
+    return out
+
+
+def printed(pages, f, ours):
+    """每張圖：字疊在一起的、跟預覽圖差多少、是不是空的。pages 是 [(圖名, pdf, 第幾頁)]。"""
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage
+
+    own = owners(f)
+    clean = lambda t: re.sub(r"\s", "", t)
+    out = []
+
+    def whose(name, t, b):  # 印出來的字是圖上哪個物件：內容對得上、位置最近的
+        x, y = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        C = [
+            (max(q[0] - x, x - q[2], 0) + max(q[1] - y, y - q[3], 0), q)
+            for q in own.get(name, ())
+            if clean(t) in clean(q[5] or "")
+        ]
+        C = min(C, default=None, key=lambda c: c[0])
+        return C[1] if C and C[0] < 25 else None
+
+    for name, pdf, page in pages:
+        L, (W, H) = words(pdf, page)
+        hit = {}
+        for t, u, b, k in piled(L):
+            a, c = whose(name, t, b), whose(name, u, b)
+            key = tuple(sorted((a[4] if a else t, c[4] if c else u)))
+            if a and c and (a[4] == c[4] or {a[6], c[6]} == {"底圖", "遮罩"}):
+                continue  # 同一個物件自己的上下行；我們有遮罩的字蓋住底圖的字，都看得清楚
+            say = lambda q, t: re.sub(r"\s+", " ", q[5]).strip()[:24] if q else t
+            if key not in hit or hit[key]["share"] < k:
+                hit[key] = {
+                    "a": say(a, t),
+                    "a_handle": a and a[4],
+                    "b": say(c, u),
+                    "b_handle": c and c[4],
+                    "mm": [round(v, 1) for v in b],
+                    "share": k,
+                }
+        d = {
+            "sheet": name,
+            "paper_mm": [round(W), round(H)],
+            "words": len(L),
+            "piled": sorted(hit.values(), key=lambda q: -q["share"]),
+        }
+        if ours.get(name):
+            q = subprocess.run(
+                ["pdftoppm", "-f", str(page), "-l", str(page), "-r", "110", "-gray", str(pdf)],
+                capture_output=True,
+                check=True,
+            ).stdout
+            import io
+
+            A = np.asarray(Image.open(io.BytesIO(q)))
+            im = Image.open(ours[name]).convert("L")
+            B = np.asarray(im.resize(A.shape[::-1]))
+            a, b = A < 150, B < 150
+            fat = lambda m: ndimage.binary_dilation(
+                m < 235, np.ones((11, 11))
+            )  # 淺灰的細線也算有畫；差 1 mm 以內算同一個位置
+            d |= {
+                "blank": bool((A < 235).mean() < 0.002),
+                "only_here": round(float((a & ~fat(B)).sum() / max(1, a.sum())), 3),
+                "only_preview": round(float((b & ~fat(A)).sum() / max(1, b.sum())), 3),
+            }
+        out.append(d)
+    return out
+
+
+def run(path, out=None, engine=None):
+    """開一次，回傳整理好的結果（寫成 JSON 也讀得回來）。"""
+    f = Path(path).resolve()
+    E = [engine] if engine else engines()
+    if not E:
+        raise NoCad(
+            "這台電腦沒有找到能用指令操作的 CAD。裝了 AutoCAD 的 Windows 會自己找到；Mac 可以先跑 python cad.py real --get 資料夾，再把 CAD_ENGINE 設成下載的 App"
+        )
+    import dxf_diff, handoff_check, pages, preview
+    from records import Dxf
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+        W = Path(t).resolve()
+        g = W / f"drawing{f.suffix.lower()}"
+        shutil.copy(f, g)
+        refs = Dxf.open(f).xref_paths().values() if f.suffix.lower() == ".dxf" else []
+        for p in {
+            q
+            for n in refs
+            for q in (
+                f.parent / str(n).replace("\\", "/"),
+                (f.parent / str(n).replace("\\", "/")).with_suffix(".dxf"),
+                (f.parent / str(n).replace("\\", "/")).with_suffix(".dwg"),
+            )
+        }:
+            if p.is_file():
+                k = W / p.relative_to(f.parent) if f.parent in p.parents else W / p.name
+                k.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(p, k)
+        kind, exe = E[0]
+        r = {
+            "file": f.name,
+            "sha256": hashlib.sha256(f.read_bytes()).hexdigest(),
+            "date": date.today().isoformat(),
+            "autocad": kind == "autocad",
+            **(autocad if kind == "autocad" else opencad)(exe, g, W),
+        }
+        again = r.pop("again", None)
+        pdf = r.pop("pdf", None)
+        log = r.pop("log", None)
+        names = r.pop("pages", [])
+        if again and g.suffix == ".dxf":
+            c = dxf_diff.compare(g, again)
+            r["lost"] = [
+                f"{c['where'].get(k, '')} {c['card'].get(k, k) if isinstance(c.get('card'), dict) else k}".strip()
+                for k in c["deleted"]
+            ]
+            r["altered"] = len(c["changed"])
+            r["alter_examples"] = (
+                [f"{k}：{v}"[:160] for k, v in list(c["changed"].items())[:5]]
+                if isinstance(c["changed"], dict)
+                else [str(v)[:160] for v in list(c["changed"])[:5]]
+            )
+        if g.suffix == ".dxf" and (P := pages.find(g)):  # 圖框在模型空間的，另外做一份排好圖紙的來印
+            doc = handoff_check.read(g)
+            pages.lay_out(doc, got=P)
+            r["in_model"] = len(P)
+            to = W / "印"  # CAD 只准讀寫這個資料夾，檔案和底圖都要放進去
+            to.mkdir()
+            [shutil.copy(p, to) for p in g.parent.iterdir() if p.is_file() and p != g and p.suffix in (".dwg", ".dxf")]
+            g = to / "排成圖紙.dxf"
+            doc.saveas(g)
+            q = (autocad if kind == "autocad" else opencad)(exe, g, to)
+            pdf, names = q.get("pdf"), q.get("pages", [])
+            r["plot_error"] = q.get("plot_error") or "；".join(q["errors"][:2]) or None
+        L = [(n, pdf, i) for i, n in enumerate(names, 1) if n != "Model"] if pdf else []
+        if L and g.suffix == ".dxf":
+            P = preview.render(g, W / "ours", 110)
+            r["sheets"] = printed(L, g, dict(zip(pages.names(g), P)))
+        if out:
+            Path(out).mkdir(parents=True, exist_ok=True)
+            [
+                shutil.copy(p, Path(out) / n)
+                for p, n in ((pdf, f"{f.stem}_真CAD.pdf"), (log, f"{f.stem}_真CAD.txt"))
+                if p
+            ]
+    r["ok"] = bool(r.get("opened")) and not (
+        r["errors"]
+        or r.get("lost")
+        or r.get("altered")
+        or r.get("save_error")
+        or r.get("plot_error")
+        or any(not x["ok"] for x in r["xrefs"])
+        or any(s["piled"] or s.get("blank") for s in r.get("sheets", ()))
+    )
+    return r
+
+
+def keep(r):
+    from index import CACHE
+
+    f = CACHE / "real" / f"{r['sha256'][:20]}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
+    return r
+
+
+def last(sha):
+    """這份檔（看雜湊，改過就不算）上一次用真的 CAD 開的結果；沒開過是 None。"""
+    from index import CACHE
+
+    f = CACHE / "real" / f"{sha[:20]}.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+
+
+def say(r):
+    """給人看的幾行。"""
+    L = [
+        f"{r['file']}：用 {r['engine']} 開，{'打得開' if r.get('opened') else '打不開'}（{r.get('open_sec', 0)} 秒）"
+        + ("" if r["autocad"] else "。這不是 AutoCAD")
+    ]
+    L += [f"  錯誤：{e}" for e in r["errors"][:8]] or ["  檢查沒有錯誤"]
+    L += [f"  警告：{e}" for e in r.get("warnings", [])[:5]]
+    if r.get("xrefs"):
+        bad = [x for x in r["xrefs"] if not x["ok"]]
+        L.append(
+            f"  外部參照 {len(r['xrefs'])} 個"
+            + ("都找得到" if not bad else "，找不到：" + "、".join(x["path"] for x in bad))
+        )
+    if "lost" in r:
+        L.append(
+            "  原樣另存再比："
+            + (
+                "一個物件都沒掉、沒變"
+                if not r["lost"] and not r["altered"]
+                else f"掉了 {len(r['lost'])} 個，變了 {r['altered']} 個："
+                + "；".join([*r["lost"][:3], *r["alter_examples"][:3]])
+            )
+        )
+    if r.get("fonts_missing"):
+        L.append("  這台電腦沒有的字型：" + "、".join(r["fonts_missing"]) + "，印出來是別的字型代替的")
+    for s in r.get("sheets", ()):
+        L.append(
+            f"  {s['sheet']}："
+            + ("**整張是空的**" if s.get("blank") else "印得出來")
+            + (f"，跟預覽圖對不上的 {max(s['only_here'], s['only_preview']):.1%}" if "only_here" in s else "")
+            + (f"，**{len(s['piled'])} 處字疊在一起**" if s["piled"] else "")
+        )
+        L += [
+            f"    「{q['a']}」{q['a_handle'] or ''} 和「{q['b']}」{q['b_handle'] or ''}，在圖紙 ({q['mm'][0]:.0f}, {q['mm'][1]:.0f}) mm"
+            for q in s["piled"][:8]
+        ]
+    if r.get("in_model"):
+        L.append(f"  圖框在模型空間：另外排成 {r['in_model']} 張圖紙來印，原檔沒有動")
+    L += [f"  {n}：{r[k]}" for k, n in (("save_error", "不能另存"), ("plot_error", "不能印")) if r.get(k)]
+    return "\n".join(L)
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser(
+        prog="cad.py real", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    a.add_argument("dxf", nargs="*", metavar="圖.dxf", help="可以一次給好幾個")
+    a.add_argument("--out", metavar="資料夾", help="留下真的 CAD 印出來的 PDF 和訊息")
+    a.add_argument("--json", action="store_true", help="給程式讀的")
+    a.add_argument("--which", action="store_true", help="只看這台電腦找得到哪些 CAD")
+    a.add_argument("--get", metavar="資料夾", help="下載免費的 OpenCAD Studio 到這裡，約 300 MB")
+    a = a.parse_args(argv)
+    try:
+        if a.get:
+            print(
+                f"下載好了：{fetch(a.get)}\n用之前：export CAD_ENGINE={Path(a.get).resolve() / 'OpenCADStudio.app'}\n裝起來約 700 MB，用完可以整個刪掉。它沒有經過 Apple 驗證，所以只用指令開，而且斷網。"
+            )
+            return 0
+        if a.which or not a.dxf:
+            E = engines()
+            print(
+                "\n".join(f"{ {'opencad': 'OpenCAD Studio', 'autocad': 'AutoCAD'}[k] }　{p}" for k, p in E)
+                or "沒有找到"
+            )
+            return 0 if E else 1
+        R = [keep(run(p, a.out)) for p in a.dxf]
+    except (NoCad, subprocess.CalledProcessError) as e:
+        print(f"{e}", file=sys.stderr)
+        return 2
+    print(json.dumps(R if len(R) > 1 else R[0], ensure_ascii=False, indent=1) if a.json else "\n".join(map(say, R)))
+    return 0 if all(r["ok"] for r in R) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
