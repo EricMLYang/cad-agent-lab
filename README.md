@@ -35,7 +35,7 @@
 
 ```bash
 git clone https://github.com/EricMLYang/cad-agent-lab && cd cad-agent-lab
-uv run cad.py doctor             # 第一次會自動裝套件，整個資料夾約 240 MB。缺什麼、哪一項不能做，它會說
+uv run cad.py doctor             # 第一次會自動裝套件，整個資料夾約 250 MB。缺什麼、哪一項不能做，它會說
 uv run cad.py review 你的圖.dxf    # 圖的旁邊會多一頁「你的圖_審圖.html」，用瀏覽器打開
 ```
 
