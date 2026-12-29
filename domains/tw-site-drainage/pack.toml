@@ -4,7 +4,7 @@ version = "2026.12"
 checked = 2026-12-29
 scope = "未滿 2 公頃、重力排水的建築基地，和小型排水溝。不含抽水、結構計算和邊坡穩定"
 detect = '出流管制|基地排水'   # 圖名或圖上有這幾個字，就知道是這一種
-maybe = '排水|溝|管底|滯洪|沉砂|放流|陰井|集水井|人孔|HWL|滿水位|調蓄|檢查井|雨水[口井管]|DETENTION|STORM ?(?:DRAIN|SEWER|WATER)|\bDRAIN|CULVERT|CATCH BASIN|MANHOLE|OUTFALL|SWALE|DRAN|STRM'   # 圖上有這些字，先當成這一種來查，會說是猜的；一個都沒有，就只做共通的檢查
+maybe = '(?<![給內])排水(?:平面|系統|設施|配置|縱|溝|暗|明)|[截側邊明暗洩草集]水?溝|溝[底頂深寬]|U ?\d{2,3} ?溝|\d ?cms\b|管底|滯洪|沉砂|放流|陰井|集水井|(?:雨水|[污汙]水|排水).{0,4}人孔|HWL|滿水位|調蓄|檢查井|雨水[口井管]|DETENTION|STORM ?(?:DRAIN|SEWER|WATER)|DRAINAGE (?:PLAN|AREA|DITCH|SYSTEM|EASEMENT)|CULVERT|CATCH BASIN|OUTFALL|SWALE|DRAN|STRM'   # 圖上有這些字，先當成這一種來查，會說是猜的；一個都沒有，就只做共通的檢查。只有「排水」「DRAIN」「人孔」不算：壓力槽、廚房、給水圖也有
 needs = ["tw-base"]
 read = ["交圖.md", "../../checks/審圖標準.md"]   # 動手畫之前、審圖之前要讀的
 

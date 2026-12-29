@@ -68,6 +68,36 @@ METER = re.compile(
 )
 
 
+SIZED = re.compile(  # 寫了單位的長度：1590mm、1540×600×2750mm、12.5 m
+    r"(?i)(?<![\d.,A-Za-z])(\d[\d,]*(?:\.\d+)?(?:\s*[x×*]\s*\d[\d,]*(?:\.\d+)?)*)\s*(mm|cm|m|公釐|毫米|公分|厘米|公尺|米)(?![a-z²³23/])"
+)
+SCALE = re.compile(r"(?<![A-Za-z\d.:：/])1\s*[:：/]\s*(\d+)(?![\d.:/])")
+SLOPE = re.compile(r"(?i)坡|勾配|洩水|slope|grade|fall|(?<![a-z])[si]\s*[=＝]")  # 1/100 是坡度，不是比例
+
+
+def matched(texts, D):
+    """圖上寫了單位的長度，跟標註量到的對不對得起來：寫 1590mm、標註量到 1590，一個單位就是一公釐。
+    回傳 (單位, 對到的例子)。5、20、100 這種整數不管換成哪一種都碰得到，所以要兩個以上不同的長度，
+    裡面至少一個有三位以上的有效數字，而且比別的單位多一倍。"""
+    got = defaultdict(dict)
+    V = np.unique(np.round(D[D > 0], 4))
+    for t in texts:
+        for m in SIZED.finditer(t) if len(V) else ():
+            u = m[2].lower()
+            k = UNIT[SAID.get(u, SAID.get(u[:2]))][1]
+            for n in re.findall(r"\d[\d,]*(?:\.\d+)?", m[1]):
+                x = float(n.replace(",", "")) * k
+                for c in (4, 5, 6) if x > 0 else ():
+                    if np.any(np.abs(V * UNIT[c][1] - x) < 0.001 * x):
+                        got[c].setdefault(round(x, 6), f"{n}{m[2]}")
+    L = sorted(((len(g), c) for c, g in got.items()), reverse=True)
+    if not L or L[0][0] < 2 or len(L) > 1 and L[0][0] < 2 * L[1][0]:
+        return 0, []
+    if not any(len(re.sub(r"\D", "", re.match(r"[\d,.]+", x)[0]).strip("0")) > 2 for x in got[L[0][1]].values()):
+        return 0, []
+    return L[0][1], list(got[L[0][1]].values())[:3]
+
+
 def imperial(doc, texts):
     """圖上的字用的是不是英制：回傳寫英制的例子，不是就空的。檔頭寫英呎的，圖上沒有公制的字就算；別的要字講得清楚。"""
     head = doc.header.get("$INSUNITS", 0)
@@ -103,6 +133,20 @@ def shown_at(doc):
     return P.most_common(1)[0][0] if P else 0
 
 
+def sheet_drawn(E):
+    """圖上有沒有畫出一張紙的邊：剛好 594×420 這種長方形，而且線多半在裡面。回傳紙的名稱，沒有是空的。"""
+    dx, dy = np.abs(E[:, 2] - E[:, 0]), np.abs(E[:, 3] - E[:, 1])
+    mid = (E[:, :2] + E[:, 2:]) / 2
+    for name, ab in pages.PAPER.items():
+        for w, h in (ab, ab[::-1]):
+            A, V = E[(dy < 0.01) & (abs(dx - w) < 0.001 * w)], E[(dx < 0.01) & (abs(dy - h) < 0.001 * h)]
+            for x, y in {(round(min(a[0], a[2]), 2), round(a[1], 2)) for a in A[:50]}:
+                left = (abs(V[:, 0] - x) < 0.05) & (abs(np.minimum(V[:, 1], V[:, 3]) - y) < 0.05)
+                if left.any() and ((mid >= (x - 1, y - 1)) & (mid <= (x + w + 1, y + h + 1))).all(1).mean() > 0.9:
+                    return name
+    return ""
+
+
 def plotted(head, E, H=(), texts=()):
     """整張照紙的大小畫的嗎：全部的線用公釐（檔案寫英吋的用英吋）看，剛好是一張紙或它的圖框，又擺在原點旁邊，字也是印出來看得到的大小。
     鑽孔柱狀圖、零件圖、程式出的剖面常這樣畫，量到的是紙上的長度。檔案寫公尺的也有寫錯的；圖上有寫 1:1000 的不算，那真的是公尺。回傳紙的名稱，不是就空的。"""
@@ -114,7 +158,11 @@ def plotted(head, E, H=(), texts=()):
     (x0, y0), (x1, y1) = P.min(0), P.max(0)
     w, h = max(x1 - x0, y1 - y0), min(x1 - x0, y1 - y0)
     h_ = float(np.median(H)) * (25.4 if head == 1 else 1) if len(H) else 2.5
-    if max(abs(x0), abs(y0)) > 40 or not 1.2 <= h_ <= 9:
+    if not 1.2 <= h_ <= 9:
+        return ""
+    if head != 1 and (name := sheet_drawn(E)):  # 圖框外面還有幾樣東西的，看紙的邊線
+        return name
+    if max(abs(x0), abs(y0)) > 40:
         return ""
     for name, (a, b) in (pages.INCH if head == 1 else pages.PAPER).items():
         if abs(a - w) < 0.01 * a and abs(b - h) < 0.01 * b or 4 <= a - w <= 45 and 4 <= b - h <= 30:
@@ -130,12 +178,18 @@ def units(doc, B, E, shown=0):
     said = imperial(doc, [t[4] for t in B.txt])
     size = {u: s for u, (_, s) in UNIT.items()}
     scale = {u: s for u, s in size.items() if (u <= 2) == bool(said)}  # 圖上寫的是哪一種，就只從那一種裡面挑
-    if head in UNIT:
+    han = [t[4] for t in B.txt if re.search(r"[A-Za-z\u3040-\u30ff\u4e00-\u9fff]{2}", t[4])]
+    east = sum(bool(re.search(r"[\u3040-\u30ff\u4e00-\u9fff]{2}", t)) for t in han)
+    told, wrong = head, head in (1, 2) and not said and east > 4 and east * 2 > len(han)
+    if wrong:  # 中日文的圖不用英吋畫，是拿英制範本開的
+        head = 4
+        clue.append(f"檔案寫的單位是{UNIT[told][0]}，但是圖上多半是中日文，沒有一個尺寸用英制，像是範本帶來的，不算數")
+    elif head in UNIT:
         vote[head] += 1
         clue.append(f"檔案寫的單位是{UNIT[head][0]}")
     else:
         clue.append("檔案沒寫單位" if not head else f"檔案寫的單位代號是 {head}，不常見")
-    if head in (1, 2) and (
+    if head in (1, 2) and (  # 英制範本開的，上面已經換掉了
         doc.header.get("$LUNITS", 2) in (3, 4) or shown and nice(25.4 / shown) and not nice(1 / shown)
     ):
         vote[head] += 9
@@ -172,6 +226,19 @@ def units(doc, B, E, shown=0):
             if e.dimtype in (0, 1) and isinstance(v := measure(e), float) and v
         ]
     )
+    u, eg = matched([t[4] for t in B.txt], D)
+    if u in scale:
+        vote[u] += 8
+        clue.append(f"圖上寫「{'」「'.join(eg)}」，標註量到的剛好是這個數字，一個單位就是一{UNIT[u][0]}")
+    N = {int(x) for t in B.txt if not SLOPE.search(t[4]) for x in SCALE.findall(t[4])}
+    N = {n for n in N if 2 <= n <= 5000 and nice(n / 1000)}
+    if N and len(H) >= 5:  # 圖名寫 1:20，字高 60 是公釐才會印成 3 mm
+        h = float(np.median(H))
+        fit = {u: n for u, s in scale.items() for n in N if 1.5 <= h * s * 1000 / n <= 7}
+        if len(fit) == 1:
+            u, n = next(iter(fit.items()))
+            vote[u] += 3
+            clue.append(f"圖上寫 1:{n}，字高 {h:g} 是{UNIT[u][0]}才會印成 {h * scale[u] * 1000 / n:.1f} mm")
     if len(D) >= 10:
         q, h = np.percentile(D, 25), np.median(D)
         u = [u for u, s in scale.items() if 0.07 <= q * s <= 1.5 and 0.1 <= h * s <= 8]
@@ -200,7 +267,8 @@ def units(doc, B, E, shown=0):
         if not grid and (grid := domain.grid(_D, e, n)):
             vote[u] += 3
             clue.append(f"坐標換成{UNIT[u][0]}剛好落在{grid}的範圍（E {e:,.0f}、N {n:,.0f}）")
-    return (vote.most_common(1)[0][0] if vote else 0), head, clue, grid
+    best = vote.most_common(1)
+    return (best[0][0] if best and best[0][1] >= 1 else 0), told, clue, grid  # 只有一條不太能信的，就說不知道
 
 
 def frames(E, lo, hi):

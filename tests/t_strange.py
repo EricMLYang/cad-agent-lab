@@ -88,6 +88,56 @@ def part(d, m):
 say(unit(new(1, "英吋零件", part)) == "英吋", "英吋的小零件", unit(T / "英吋零件/圖.dxf"))
 
 
+def shelf(d, m, sizes=("總寬 1590mm（含收邊 50mm）", "總高 2750mm"), size=(1590, 2750), t=22):
+    """櫃子、設備：字很小，像公分畫的房子；圖上寫的尺寸跟標註量到的對得起來。"""
+    box(m, 0, 0, *size)
+    for i, s in enumerate((*sizes, "正立面圖", "層板區", "抽屜", "板材厚度")):
+        m.add_text(s, height=t).set_placement((size[0] * 1.2, i * 3 * t))
+    m.add_linear_dim(base=(0, -100), p1=(0, 0), p2=(size[0], 0)).render()
+    m.add_linear_dim(base=(-100, 0), p1=(0, 0), p2=(0, size[1]), angle=90).render()
+
+
+say(
+    unit(new(4, "櫃子", shelf)) == "公釐",
+    "字很小的櫃子圖：圖上寫 1590mm、標註量到 1590，就是公釐",
+    unit(T / "櫃子/圖.dxf"),
+)
+
+
+def tank(d, m):
+    """壓力槽：字高 60，圖名寫 1:20。"""
+    box(m, 0, 0, 3600, 1200)
+    for i, s in enumerate(("GENERAL ARRANGEMENT 1:20", "NOZZLE N1", "MANHOLE", "DRAIN", "SLOPE 1/100", "XT1:7")):
+        m.add_text(s, height=60).set_placement((100, 200 + 100 * i))
+    for x in range(1, 12):
+        m.add_linear_dim(base=(0, -100), p1=(0, 0), p2=(x * 50, 0)).render()
+
+
+p = new(4, "槽", tank)
+say(unit(p) == "公釐", "圖名寫 1:20、字高 60：是公釐才印得出 3 mm", unit(p))
+say("基地排水" not in cad("map", p)[1], "圖上只有 DRAIN、MANHOLE 的，不會當成基地排水")
+
+
+def flow(d, m, dx=8, w=594):
+    """拿英制範本開的流程圖：照 A2 的大小畫，沒有擺在原點，框外面還有東西。"""
+    d.header["$LUNITS"] = 4
+    box(m, dx, 5, w, 420)
+    for i in range(12):
+        box(m, 40 + 40 * i, 100, 20, 30)
+        m.add_text(f"第{i}號儲存槽", height=4).set_placement((40 + 40 * i, 140))
+    m.add_line((-20, 5), (-10, 5))
+
+
+p = new(1, "範本", flow)
+say(unit(p) == "公釐", "中文的圖拿英制範本開，不會當成英吋", unit(p))
+say("範本帶來的" in cad("map", p)[1], "　會說檔頭寫的英吋不算數")
+say(
+    unit(new(0, "不知道", lambda d, m: flow(d, m, w=700))) == "不知道",
+    "只有一條不太能信的線索，就說不知道",
+    unit(T / "不知道/圖.dxf"),
+)
+
+
 # ---- 簡體 ----
 say(
     han.trad("进水井、检查井，设计说明") == "進水井、檢查井，設計說明",
