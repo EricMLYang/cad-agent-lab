@@ -263,6 +263,10 @@ def faults(p):
     for f in p.get("form", []):
         n = f.get("name", "？")
         out += [f"檢查表「{n[:20]}」少了 {k}" for k in ("name", "source", "part") if not f.get(k)]
+        try:
+            re.compile(f.get("when", ""))
+        except re.error as e:
+            out.append(f"檢查表「{n[:20]}」的 when 寫得不對：{e}")
         for q in f.get("part", []):
             w = f"檢查表「{n[:12]}」第{q.get('n', '？')}項"
             out += [f"{w}少了 {k}" for k in ("n", "name", "box") if not q.get(k)]
@@ -276,7 +280,6 @@ def faults(p):
                 for rx in filter(
                     None,
                     (
-                        f.get("when"),
                         q.get("sheet"),
                         b.get("when"),
                         b.get("see"),

@@ -37,7 +37,8 @@
   real 圖           只用真的 CAD 開
   doctor            這台電腦缺什麼
 
-每個指令加 --help 看全部用法，多半可以加 --json。"""
+每個指令加 --help 看全部用法，多半可以加 --json。
+程式看錯單位，任何指令都可以加 --unit 公釐；讀錯、沒想到的怎麼自己補，看 AGENTS.md「哪些不能變，哪些可以換」。"""
 
 import importlib.util, os, subprocess, sys
 from pathlib import Path
@@ -134,6 +135,10 @@ def go(argv):
         i = argv.index("--domain")
         os.environ["CAD_DOMAIN"] = argv[i + 1]
         argv = argv[:i] + argv[i + 2 :]
+    if "--unit" in argv and argv[0] not in ("clean", "new"):  # clean 自己有這個選項
+        i = argv.index("--unit")
+        name, argv = argv[i + 1], argv[:i] + argv[i + 2 :]
+        os.environ["CAD_UNIT"] = "|".join([name, *(str(Path(a).resolve()) for a in argv[1:] if Path(a).exists())])
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__)
         return 0

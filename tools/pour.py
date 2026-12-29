@@ -8,6 +8,7 @@
 算法：溝和管是穩定流，曼寧公式加能量方程一段一段推，急流變緩流的地方用動量找水躍；孔口 C·A·√(2gh)，堰 C·L·H^1.5。沒有算的：結構、抗浮、地表漫流、沖刷。"""
 
 import argparse, json, math, re, sys
+from bisect import bisect_left, bisect_right
 from collections import Counter, OrderedDict
 from pathlib import Path
 import numpy as np
@@ -416,12 +417,10 @@ class Water:
     # ---- 縱斷面下面的資料列 ----
     def read_tables(s):
         lab = {norm(w): k for k, W in s.how["table"].items() for w in W}
-        for space in dict.fromkeys(r["space"] for r in s.T):
-            T = [
-                (r, norm(r["text"]), (r["x0"] + r["x1"]) / 2, (r["y0"] + r["y1"]) / 2)
-                for r in s.T
-                if r["space"] == space
-            ]
+        by = {}
+        for r in s.T:
+            by.setdefault(r["space"], []).append((r, norm(r["text"]), (r["x0"] + r["x1"]) / 2, (r["y0"] + r["y1"]) / 2))
+        for space, T in by.items():
             L = []
             for r, t, x, y in T:
                 k = lab.get(re.sub(r"(\(?m\)?|\(el\.?\)|el\.?|:)$", "", t)) or lab.get(t)
@@ -441,17 +440,23 @@ class Water:
                 g.append(q) if g else groups.append([q])
             groups = [g for g in groups if any(q[0] == "溝底" for q in g) and len(g) > 1]
             own = [[] for _ in groups]
-            for q in T:  # 每個字歸左邊最近的那一張表；左邊沒有表的（標題寫在中間），歸右邊那一張
-                L = []
-                for i, g in enumerate(groups):
-                    p = min(a[3] - b[3] for a, b in zip(g, g[1:]))
-                    if g[-1][3] - p < q[3] < g[0][3] + p:
-                        L.append((q[2] < g[0][1]["x1"], abs(q[2] - g[0][2]), i))
+            at = []
+            for i, g in enumerate(groups):
+                p = min(a[3] - b[3] for a, b in zip(g, g[1:]))
+                at.append((g[-1][3] - p, g[0][3] + p, g[0][1]["x1"], g[0][2], i))
+            for q in T if at else []:  # 每個字歸左邊最近的那一張表；左邊沒有表的（標題寫在中間），歸右邊那一張
+                L = [(q[2] < x1, abs(q[2] - x), i) for lo, hi, x1, x, i in at if lo < q[3] < hi]
                 if L:
                     own[min(L)[2]].append(q)
+            names = sorted(  # 像節點名稱的字，照左右排好
+                (x, y, i, r)
+                for i, (r, t, x, y) in enumerate(T if groups else [])
+                if 0 < len(t) <= 8
+                and re.fullmatch(r"[a-z]{1,3}-?\d{0,3}[a-z]?|[\u4e00-\u9fff]{1,5}[點口井溪坑池管]", t)
+            )
             N = []
             for g, Q in zip(groups, own):
-                if line := s.table(g, groups, T, Q):
+                if line := s.table(g, groups, names, Q):
                     N.append(line)
             for l in sorted(N, key=lambda l: l["nodes"][0]["s"]):  # 一條溝拆成兩段畫的，接起來
                 a = l["nodes"][0]
@@ -469,7 +474,7 @@ class Water:
                 else:
                     s.lines.append(l)
 
-    def table(s, g, groups, T, Q):
+    def table(s, g, groups, names, Q):
         pitch = min(a[3] - b[3] for a, b in zip(g, g[1:]))
         top, low = g[0][3], g[-1][3]
         cell = {}
@@ -519,13 +524,11 @@ class Water:
         )
         for n in N:
             if "節點" not in n:
+                w = max(near, 0.6 * pitch)
                 C = [
                     (y, r["text"].strip())
-                    for r, t, x, y in T
-                    if abs(x - n["x"]) <= max(near, 0.6 * pitch)
-                    and top + pitch / 2 < y < above
-                    and 0 < len(t) <= 8
-                    and re.fullmatch(r"[a-z]{1,3}-?\d{0,3}[a-z]?|[\u4e00-\u9fff]{1,5}[點口井溪坑池管]", t)
+                    for x, y, _, r in names[bisect_left(names, (n["x"] - w,)) : bisect_right(names, (n["x"] + w, 1e18))]
+                    if top + pitch / 2 < y < above
                 ]
                 n["節點"] = min(C)[1] if C else None
         named_ = sum(bool(n.get("節點")) for n in N) > len(N) / 2
@@ -2084,6 +2087,7 @@ def view(t):
         "scenes": t.scenes,
         "read": [[CALL.get(k, k), wrote(W.get(k), u), W.at(k)[:4]] for k, u in SHOW.items() if k in W.parts],
         "lack": W.lack,
+        "given": given(W),
         "unrun": UNRUN,
         "severe": W.how["severe"],
         "lines": [],
@@ -2159,11 +2163,25 @@ LAND = {"plan": "設計地面", "now": "現況地面", "left": "左岸", "right"
 MARK = {True: "✓", False: "✗", None: "？"}
 
 
+def given(W):
+    """人或模型指定、不是從圖上讀到的數字，要講出來：「孔口直徑 φ10 cm（圖上寫 φ12 cm）」。"""
+    out = []
+    for k, v in W.how["set"].items():
+        L, u = W.parts.get(k), SHOW.get(k, "")
+        on = Counter(round(q.v, 5) for q in L).most_common(1)[0][0] if L else None
+        if on is None or abs(on - float(v)) > 1e-9:
+            out.append(f"{k} {wrote(float(v), u)}（{'圖上沒有讀到' if on is None else '圖上寫 ' + wrote(on, u)}）")
+    return out
+
+
 def say(t):
     W = t.W
     if not t.scenes:
         return lost(W).replace("**", "")
-    out = [f"放水：{way(W)}。只用圖上寫的數字，穩定流", ""]
+    own = given(W)
+    out = [f"放水：{way(W)}。{'' if own else '只用圖上寫的數字，'}穩定流", ""]
+    if own:
+        out[1:1] = [f"**這些數字是指定的，不是圖上讀到的**：{'、'.join(own)}"]
     for i, c in enumerate(t.scenes, 1):
         out.append(f"{i}. {c['name']}：{c['ask']}")
         for f in c["facts"]:

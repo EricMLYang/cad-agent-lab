@@ -367,14 +367,17 @@ def extent(boxes, base=None):
     return [round(v) for v in r], len(boxes) - len(near)
 
 
+BIG = 100_000  # 不在圖紙上的東西超過這麼多，就不另外放一頁模型空間
+
+
 def drawn_from(path):
     """把一個檔畫成網頁用的線條。回傳一包：doc、sheets（每張圖的線）、ents（物件）、views（每張圖上每個物件的框）…"""
     raw = Path(path).read_bytes()
     random.seed(0)  # ezdxf 會把填充的起點隨機挪一點點，固定住，同一份圖才會產生一樣的檔
     import xrefs
-    from handoff_check import read, substitute
+    from handoff_check import sized, substitute
 
-    doc = read(path)
+    doc = sized(path)
     refs = xrefs.marks(path, doc)
     pages.lay_out(doc, path)  # 圖框在模型空間的，一個圖框當一張
     xrefs.load(doc, path)  # 底圖一起放進來看
@@ -528,7 +531,8 @@ def drawn_from(path):
     out = [e for e in msp if e.dxf.handle in seen] if papers else []
     out += [e for e, y in miss if y == "外"]
     off = [e for e, y in miss if y == "關"]
-    if not seen and (not sheets or len(out) > 0.3 * len(msp)):  # 很多東西不在圖紙上，把模型空間也放一頁
+    heavy = len(out) if sheets and not seen and len(out) > BIG else 0  # 太多了，放進來網頁會大到不好傳，只說有多少
+    if not seen and not heavy and (not sheets or len(out) > 0.3 * len(msp)):  # 很多東西不在圖紙上，把模型空間也放一頁
         model()
         miss = [(e, why(e, [])) for e in msp if e.dxf.handle not in drawn]
         off = [e for e, y in miss if y == "關"]
@@ -556,6 +560,7 @@ def drawn_from(path):
         blind=blind,
         far=far,
         cut=cut,
+        heavy=heavy,
     )
 
 
@@ -780,6 +785,7 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
     by = lambda es: names(Counter(layer_of(e) for e in es))
 
     unit = UNITS.get(doc.header.get("$INSUNITS", 0), "")
+    wrote = UNITS.get(doc.said, "沒寫") if doc.said != doc.header["$INSUNITS"] else ""  # 檔案寫的跟看起來的不一樣
     gone = "、".join(
         f"「{re.sub(chr(10), ' ', words(e)).strip()[:20]}」" for e in lost if e.dxftype() in ("TEXT", "MTEXT")
     )[:120]
@@ -810,9 +816,13 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
     if off:
         checks.append([False, f"有 {len(off)} 個物件所在圖層關掉了，圖上看不到（{by(off)}）"])
     if out:
-        checks.append([False, f"模型裡有 {len(out)} 個物件在圖紙視窗外，印不出來（{by(out)}）"])
+        more = "。太多了，這一頁沒有放，要看的話用 python cad.py look" if g.heavy else ""
+        checks.append([False, f"模型裡有 {len(out):,} 個物件在圖紙視窗外，印不出來（{by(out)}）{more}"])
     checks += [
-        [bool(unit), f"單位：{unit or '沒設定'}"],
+        [
+            bool(unit) and not wrote,
+            f"單位：{unit or '沒設定'}" + (f"。檔案寫的是{wrote}，照圖上看起來的算" if wrote else ""),
+        ],
         [
             not typed,
             f"尺寸 {len(dims)} 個，手打的數字 {len(typed)} 個"
@@ -1046,6 +1056,8 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         warn.append(
             f"底圖 {names} 跟上次有人看的時候不同。先跑 python cad.py rebase 舊底圖 新底圖 --ours {Path(path).name}，把改了哪裡寫進 review.json"
         )
+    if own := V["water"].get("given"):
+        checks.insert(0, [False, f"放水用了指定的數字，不是圖上讀到的：{'、'.join(own)}"])
     water = flood(V["water"], ask, g, warn, done) if V["water"].get("scenes") else None
     forms = [
         [
@@ -1228,6 +1240,7 @@ def flood(W, ask, g, warn, done):
         return max(C)[1] if C else None
 
     W["read"] = [[k, t, next(filter(None, map(spot, H)), None)] for k, t, H in W["read"]]
+    W.pop("given", None)
     for c in W["scenes"]:
         for f in c["facts"]:
             nums = sorted(set(re.findall(r"\d+(?:\.\d+)?", f["calc"] + f["say"])), key=len, reverse=True)

@@ -1911,8 +1911,11 @@ class Reader:
             out["odd"].append(
                 f"外部參照 {name}（{x['path']}）讀進來了" if x["file"] else xrefs.missing(s.I.path, name, x["path"])
             )
-        if s.m["unit"] == "不知道":
-            out["odd"].append("**單位判斷不出來，下面的公尺都不能信**")
+        if saw := s.m.get("unit_saw"):
+            wrote = f"檔案寫的是{s.m['unit_said']}，" if s.m["unit_said"] else ""
+            out["odd"].append(f"單位照指定的：{s.m['unit']}（{wrote}程式自己看是{saw}）")
+        elif s.m["unit"] == "不知道":
+            out["odd"].append("**單位判斷不出來，下面的公尺都不能信**。看圖知道是什麼的話，加 --unit 公釐")
         elif (said := s.m["unit_said"]) and said != s.m["unit"]:
             out["odd"].append(
                 f"**檔案寫的單位是{said}，看起來是{s.m['unit']}**，下面照{s.m['unit']}算。開始畫之前要問清楚"

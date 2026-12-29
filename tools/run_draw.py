@@ -1,7 +1,7 @@
 """python tools/run_draw.py <工作區> <題號,題號> <模型> ：每題一個隔離資料夾、一個新會話，從零畫圖。
 隔離資料夾裡會放一份 AGENTS.md、交圖標準、審圖標準、零件庫和檢查工具，所以改了 repo 的規則，跑出來的成績就會反映。"""
 
-import json, os, shutil, subprocess, sys, time
+import json, os, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -16,7 +16,16 @@ EXAM = {
     "tech_check",
 }  # 出題和跑題用的，不給考生
 TOOLS = tuple(sorted(p.stem for p in (R / "tools").glob("*.py") if p.stem not in EXAM))
-SHORT = {"claude-opus-5-6": "opus56", "gpt-6.3-astra": "gpt63"}
+MODELS = os.environ.get("CAD_MODELS", "claude-opus-5-6,gpt-6.3-astra").split(",")  # 出了新的就改這一行，別的地方不用動
+
+
+def nick(m):
+    """模型的簡稱，拿來取檔名：claude-opus-5-6 → opus56，gpt-6.3-astra → gpt63。沒看過的照樣縮，不用先登記。"""
+    if q := re.match(r"claude-([a-z]+)-([\d-]+?)(?:-\d{8})?$", m) or re.match(r"(gpt)-([\d.]+)", m):
+        return q[1] + re.sub(r"\D", "", q[2])
+    return re.sub(r"\W+", "", m)
+
+
 PROMPT = f"""照這個資料夾的 AGENTS.md「新畫一套圖」做。需求在 brief.md，可能還有測量資料 csv 或底圖 dwg；交圖標準在 common/cad-standard.md。請讀完，照需求畫出全部的圖。
 
 交付：
@@ -50,7 +59,7 @@ def kit(ws):
     )  # 編好的一起帶，那裡不能上網
 
 
-def claude(ws, model, usd=12, turns=150):
+def claude(ws, model, usd=12, turns=150, effort="medium"):
     allow = ["Read", "Write", "Edit", "Glob", "Grep"] + [
         f"Bash({b}:*)" for b in (str(PY), "ls", "cat", "head", "tail", "mkdir", "cd", "echo", "wc", "cp", "sed", "grep")
     ]
@@ -82,7 +91,7 @@ def claude(ws, model, usd=12, turns=150):
         "--model",
         model,
         "--effort",
-        "medium",
+        effort,
         "--max-budget-usd",
         str(usd),
         "--allowedTools",
@@ -92,7 +101,7 @@ def claude(ws, model, usd=12, turns=150):
     ], env
 
 
-def codex(ws, model, **_):
+def codex(ws, model, effort="medium", **_):
     return [
         "codex",
         "exec",
@@ -105,13 +114,13 @@ def codex(ws, model, **_):
         "-m",
         model,
         "-c",
-        'model_reasoning_effort="medium"',
+        f'model_reasoning_effort="{effort}"',
         "-",
     ], dict(os.environ)
 
 
 def run(ws, model, prompt, tag, W, **limit):
-    cmd, env = (codex if model.startswith("gpt") else claude)(ws, model, **limit)
+    cmd, env = (claude if re.match("claude|opus|sonnet|haiku|fable", model) else codex)(ws, model, **limit)
     t0 = time.time()
     log = W / f"{tag}.jsonl"
     with open(log, "w") as o, open(W / f"{tag}.err", "w") as e:
@@ -141,7 +150,7 @@ def run(ws, model, prompt, tag, W, **limit):
 
 def one(job):
     W, case, model = job
-    tag = f"{case}_{SHORT[model]}"
+    tag = f"{case}_{nick(model)}"
     ws = W / tag
     if ws.exists():
         raise SystemExit(f"{ws} 已存在")

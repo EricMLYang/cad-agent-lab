@@ -526,13 +526,18 @@ def modern(p):
         return f"這個檔的物件沒有編號，說不清楚改了哪一個，已經換成 R2000 的格式、每個都加上編號，存成 v{n}。" + (
             f"**加完數量不一樣**：{miss}" if miss else "每一種物件的數量都跟原來一樣"
         )
-    bad = "、".join(
-        f"{t} {len(c[k])} 個" for k, t in (("changed", "變了"), ("deleted", "少了"), ("added", "多了")) if c[k]
+    from ezdxf.render.arrows import ARROWS
+
+    arrow = lambda h: (
+        (m := re.fullmatch("圖塊「_(.+)」裡", c["where"].get(h, ""))) and m[1] in {*ARROWS.__acad__, "CLOSEDFILLED"}
     )
+    tips = sum(bool(arrow(h)) for h in c["added"])  # 新格式每個檔都有一套標註箭頭的圖塊，不是圖上多了東西
+    N = {**{k: len(c[k]) for k in ("changed", "deleted")}, "added": len(c["added"]) - tips}
+    bad = "、".join(f"{t} {N[k]} 個" for k, t in (("changed", "變了"), ("deleted", "少了"), ("added", "多了")) if N[k])
     return f"原本是 {'R13' if v[1] == b'AC1012' else 'R14'} 的格式，改圖一定要換成 R2000，換好存成 v{n}。" + (
         f"**換格式之後物件不一樣**：{bad}，用 python cad.py diff 看"
         if bad
-        else f"{c['before']:,} 個物件看起來都跟原來一樣"
+        else f"{c['before']:,} 個物件看起來都跟原來一樣" + "（檔裡多了標註箭頭用的圖塊，圖上看不出差別）" * bool(tips)
     )
 
 

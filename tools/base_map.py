@@ -529,6 +529,10 @@ def main(src, out, pick=0):
     for e in m.query("INSERT"):
         names[e.dxf.layer][e.dxf.name] += not e.dxf.name.startswith("*")
     unit, head, clue, grid = units(doc, B, every)
+    from index import forced
+
+    if by := forced(src):
+        unit, clue = by, [f"單位是指定的，程式自己看是{UNIT.get(unit, ('不知道',))[0]}"]
     uname, k = UNIT.get(unit, ("不知道", 1))
     parts, far, lost = sheets(every, B.txt)
     parts = parts or [(len(every), every.reshape(-1, 2).min(0), every.reshape(-1, 2).max(0), [], False)]

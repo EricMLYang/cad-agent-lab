@@ -20,13 +20,13 @@ from shapely import (
 )
 from base_map import KIND, by_name, switch
 from flat import flat
-from handoff_check import read
+from handoff_check import sized
 
 
 def load(path, table, mine=None):
     """回傳新設排水 [(圖層, 線段, 物件)]、要比的東西 {類別: [(名稱, 線段)]}（都換成我們這張圖的坐標），和用到的領域包。
     哪些圖層是我們畫的（mine）、什麼要避開，都寫在領域包裡。"""
-    doc = read(path)
+    doc = sized(path)
     D = domain.of(path, doc)
     switch(D)
     HIT = [k for k, v in KIND.items() if v[0] == "要避開"]

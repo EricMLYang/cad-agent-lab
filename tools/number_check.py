@@ -15,7 +15,7 @@ from ezdxf.tools.text import fast_plain_mtext
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
 import domain, pages
-from handoff_check import beside, hidden, layer_of, read, seen_by, vports, words
+from handoff_check import beside, hidden, layer_of, seen_by, sized, vports, words
 
 N = r"\d+(?:,\d{3})*(?:\.\d+)?"
 val = lambda s: float(s.replace(",", ""))
@@ -46,7 +46,7 @@ class Sheet:
 
     def __init__(self, path):
         self.path = path
-        self.doc = d = read(path)
+        self.doc = d = sized(path)
         pages.lay_out(d, path)
         self.msp = d.modelspace()
         self.k = SIZE.get(d.header.get("$INSUNITS"), 1)

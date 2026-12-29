@@ -4,7 +4,7 @@
 import shutil, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from run_draw import PY, R, SHORT, kit, run
+from run_draw import PY, R, kit, nick, run
 
 PROMPT = """照這個資料夾的 AGENTS.md「口說微調」做。drawing.dxf 是別人交過來、已經有人在 AutoCAD 改過的圖。主管看著圖跟你說：
 
@@ -19,7 +19,7 @@ PROMPT = """照這個資料夾的 AGENTS.md「口說微調」做。drawing.dxf �
 def one(j):
     W, c, m = j
     src = R / "edits" / c if (R / "edits" / c).is_dir() else Path(c).resolve()
-    tag = f"edit_{src.name}_{SHORT[m]}"
+    tag = f"edit_{src.name}_{nick(m)}"
     ws = W / tag
     ws.mkdir(parents=True)
     shutil.copy(src / "before.dxf", ws / "drawing.dxf")

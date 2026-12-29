@@ -69,6 +69,7 @@ KEYS = {
     "pour",
     "limit",
     "form",
+    "units",
 }
 
 
@@ -208,6 +209,12 @@ class Domain:
             [{**x, "pack": p["id"]} for p, _ in s.packs for x in p.get(k, [])]
             for k in ("sheet", "draw", "rule", "ask", "limit", "form")
         )
+        last = lambda L: [
+            x
+            for x in L
+            if x["pack"] == {q["name"]: q["pack"] for q in L if q.get("name")}.get(x.get("name"), x["pack"])
+        ]  # 同一個名字，後面的包說了算：縣市蓋過中央，案子蓋過縣市
+        s.sheets, s.limits, s.forms = last(s.sheets), last(s.limits), last(s.forms)
         s.severe = list(dict.fromkeys(every("severe")))
         s.sources = {(p["id"], x["id"]): x for p, _ in s.packs for x in p.get("source", [])}
         s.landmarks = every("landmarks")
@@ -279,7 +286,7 @@ class Domain:
         return (
             f"{q['name']}{'（' + q['by'] + '，' + str(q['date']) + '）' if q.get('by') else ''}{' ' + at if at else ''}，{q.get('read', '')} 讀的"
             if q
-            else f"本 repo 的做法{'，' + at if at else ''}"
+            else f"{'這個案子自己定的' if str(x.get('pack', '')).startswith('case:') else '本 repo 的做法'}{'，' + at if at else ''}"
             if x.get("source") == "self"
             else "**沒有出處**"
         )

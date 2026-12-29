@@ -16,7 +16,7 @@ from handoff_check import vports
 from preview import render
 from records import Dxf
 from review_page import TYPES, beside, layer_of, words
-from run_draw import PY, R, SHORT, kit, run
+from run_draw import PY, MODELS, R, kit, nick, run
 import domain, verify
 
 PROMPT = f"""你是審圖的人。這份圖不是你畫的，交出去之前由你把關。
@@ -126,14 +126,14 @@ def report(tag, W, models):
     """兩份意見排在一起。編號相同的放在一起看，是不是同一個錯由看的人決定。"""
     out = [f"# 審查意見：{tag}\n"]
     for m in models:
-        f = W / f"{tag}_{SHORT[m]}" / "review.json"
+        f = W / f"{tag}_{nick(m)}" / "review.json"
         try:
             fs = json.loads(f.read_text(encoding="utf-8"))["findings"]
         except Exception as x:
-            out.append(f"## {SHORT[m]}\n\n沒有交出可以讀的 review.json：{x}\n")
+            out.append(f"## {nick(m)}\n\n沒有交出可以讀的 review.json：{x}\n")
             continue
         out.append(
-            f"## {SHORT[m]}：{len(fs)} 條，嚴重 {sum(x.get('severity') == '嚴重' for x in fs)} 條\n\n| # | 種類 | 輕重 | 圖 | 物件 | 圖上現在 | 為什麼錯 | 應該是 |\n|---|---|---|---|---|---|---|---|"
+            f"## {nick(m)}：{len(fs)} 條，嚴重 {sum(x.get('severity') == '嚴重' for x in fs)} 條\n\n| # | 種類 | 輕重 | 圖 | 物件 | 圖上現在 | 為什麼錯 | 應該是 |\n|---|---|---|---|---|---|---|---|"
         )
         cell = lambda v: str(v).replace("|", "／").replace("\n", " ")
         out += [
@@ -158,7 +158,10 @@ def cli(argv=None):
         metavar="審圖標準.md",
         help="照哪一份審，不寫就用 checks/ 那一份",
     )
-    a.add_argument("--models", default=",".join(SHORT), help="用哪幾個模型，逗號分開")
+    a.add_argument("--models", default=",".join(MODELS), help="用哪幾個模型，逗號分開")
+    a.add_argument("--effort", default="medium", help="想多深：low、medium、high…")
+    a.add_argument("--usd", type=float, default=5, help="Claude 那一個最多花多少美元")
+    a.add_argument("--turns", type=int, default=90, help="Claude 那一個最多做幾步")
     a.add_argument("--dry", action="store_true", help="只準備資料夾，不開會話，不花錢")
     a = a.parse_args(argv)
     need = a.need or beside(a.dxf)["need"]
@@ -169,18 +172,21 @@ def cli(argv=None):
     W.mkdir(parents=True, exist_ok=True)
     tag = a.tag or domain.home(a.dxf).name
     models = a.models.split(",")
-    if had := [p.name for m in models if (p := W / f"{tag}_{SHORT[m]}").exists()]:
+    if had := [p.name for m in models if (p := W / f"{tag}_{nick(m)}").exists()]:
         print(f"{W} 裡已經有 {'、'.join(had)}，用 --tag 換一個名稱", file=sys.stderr)
         return 2
     with mock.patch("shutil.which", return_value=None):
-        pack(W / f"{tag}_{SHORT[models[0]]}", a.dxf, need, a.standard)
+        pack(W / f"{tag}_{nick(models[0])}", a.dxf, need, a.standard)
     for m in models[1:]:
-        shutil.copytree(W / f"{tag}_{SHORT[models[0]]}", W / f"{tag}_{SHORT[m]}")
+        shutil.copytree(W / f"{tag}_{nick(models[0])}", W / f"{tag}_{nick(m)}")
     if a.dry:
         print(f"準備好了，沒有開會話：{W}/{tag}_*")
         return 0
     with ThreadPoolExecutor(len(models)) as ex:
-        list(ex.map(lambda m: run(W / f"{tag}_{SHORT[m]}", m, PROMPT, f"{tag}_{SHORT[m]}", W, usd=5, turns=90), models))
+        go = lambda m: run(
+            W / f"{tag}_{nick(m)}", m, PROMPT, f"{tag}_{nick(m)}", W, usd=a.usd, turns=a.turns, effort=a.effort
+        )
+        list(ex.map(go, models))
     print(report(tag, W, models))
     return 0
 

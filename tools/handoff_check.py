@@ -6,7 +6,7 @@ import argparse, json, math, re, sys
 from collections import Counter
 from pathlib import Path
 import ezdxf
-import numpy as np
+import numpy as np, shapely
 from ezdxf import recover
 from ezdxf.entities import DXFTagStorage
 from ezdxf.path import make_path
@@ -34,6 +34,19 @@ def read(p):
         return ezdxf.readfile(p)
     except (ezdxf.DXFStructureError, UnicodeDecodeError):
         return recover.readfile(p)[0]  # 別的軟體存壞的檔
+
+
+def sized(p):
+    """讀圖，單位照判斷過的（人指定的最先，見 index.forced）：檔案自己寫的常常是錯的，每一支檢查要用同一個。檔案寫的放在 doc.said。"""
+    from index import Index
+
+    doc = read(p)
+    doc.said = doc.header.get("$INSUNITS", 0)
+    try:
+        doc.header["$INSUNITS"] = Index.open(p).code or doc.said
+    except (ValueError, OSError):
+        pass  # 索引建不起來，照檔案寫的
+    return doc
 
 
 def prop(e, k, other=None):
@@ -142,6 +155,7 @@ def stale(e):
     return None if not N or any(abs(n - abs(v)) <= tol for n in N) else (flat_line(s), v)
 
 
+MM = {1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000}  # 圖的一個單位是幾公釐
 UNIT = re.compile(r"[\u2e80-\uffff]|[^\s\u2e80-\uffff]+\s*|\s+")  # 可以折行的最小單位：中文一個字，英文一個詞
 
 
@@ -281,16 +295,23 @@ def segments(e, tol):
         return []
 
 
-def through(S, b, h):
-    """哪幾條線段穿過這個字。框先往內縮一點，貼著字邊的底線不算；只碰到一角也不算。"""
-    x0, y0, x1, y1 = around(b)
-    near = np.flatnonzero(
-        (S[:, [0, 2]].min(1) < x1)
-        & (S[:, [0, 2]].max(1) > x0)
-        & (S[:, [1, 3]].min(1) < y1)
-        & (S[:, [1, 3]].max(1) > y0)
-    )
-    S = S[near]
+class Near:
+    """這個範圍碰得到哪幾條線段。線多的時候先把位置排好，不用每個字都把全部的線掃一遍。"""
+
+    def __init__(s, S):
+        s.S = S
+        s.lo, s.hi = np.minimum(S[:, :2], S[:, 2:]), np.maximum(S[:, :2], S[:, 2:])
+        s.tree = shapely.STRtree(shapely.box(*s.lo.T, *s.hi.T)) if len(S) > 3000 else None
+
+    def __call__(s, b):
+        i = np.arange(len(s.S)) if s.tree is None else np.sort(s.tree.query(shapely.box(*b)))
+        return i[(s.lo[i] < (b[2], b[3])).all(1) & (s.hi[i] > (b[0], b[1])).all(1)]
+
+
+def through(N, b, h):
+    """N（Near）裡哪幾條線段穿過這個字。框先往內縮一點，貼著字邊的底線不算；只碰到一角也不算。"""
+    near = N(around(b))
+    S = N.S[near]
     cx, cy, w, k, r = b
     w, k = w - 0.22 * h, k - 0.22 * h
     c, s = math.cos(r), math.sin(r)
@@ -375,14 +396,37 @@ def turned(m, v):
     )
 
 
-def near_miss(name, G, A, w, e, drawn, miss):
+class Ready:
+    """一個視窗要看的字和線，先算好各在哪裡。凍結的圖層一樣的視窗共用一份，大圖才不會每個視窗都重算整張。"""
+
+    def __init__(s, T, G):
+        s.T, s.G = T, [g for g in G if g[0] != "G-REVC"]  # 修訂雲形本來就會跨過別的東西，不算
+        s.A = np.array([g for *_, g in s.G], float).reshape(-1, 4)
+        s.B = np.array([around(t[5]) for t in T], float).reshape(-1, 4)
+        ids, s.sign = {}, {}
+        s.k = np.array([ids.setdefault(id(g[1]), len(ids)) for g in s.G], int)
+        s.own = [None] * len(ids)
+        for i, g in enumerate(s.G):
+            s.own[s.k[i]] = g[1]
+            if g[1].dxftype() == "INSERT" and g[1].attribs:
+                s.sign.setdefault(id(g[1]), []).append(i)  # 剖面記號、標高這類有字的符號
+
+    def within(s, w):
+        """只留這個視窗碰得到的：字、線、線的查詢。w 是 None 就全部。"""
+        t, i = range(len(s.T)), range(len(s.G))
+        if w:
+            t = np.flatnonzero((s.B[:, :2] < w[2:]).all(1) & (s.B[:, 2:] > w[:2]).all(1))
+            i = np.flatnonzero(
+                (np.minimum(s.A[:, :2], s.A[:, 2:]) < w[2:]).all(1)
+                & (np.maximum(s.A[:, :2], s.A[:, 2:]) > w[:2]).all(1)
+            )
+        return [s.T[j] for j in t], [s.G[j] for j in i], Near(s.A[list(i)])
+
+
+def near_miss(name, P, w, e, drawn, miss):
     """整個物件都在視窗外，但離邊不到 e，左右（或上下）又對得上的，多半是視窗開太小。剛好壓在視窗邊上的線也算，印不印得出來看運氣。看得到的記進 drawn。"""
-    ids = {}
-    k = np.array([ids.setdefault(id(g[1]), len(ids)) for g in G])
-    own = [None] * len(ids)
-    for g in G:
-        own[ids[id(g[1])]] = g[1]
-    B = np.full((4, len(ids)), np.inf)
+    k, own, A = P.k, P.own, P.A
+    B = np.full((4, len(own)), np.inf)
     [
         np.minimum.at(B[j], k, q)
         for j, q in enumerate((A[:, [0, 2]].min(1), -A[:, [0, 2]].max(1), A[:, [1, 3]].min(1), -A[:, [1, 3]].max(1)))
@@ -506,7 +550,7 @@ def beside(F):
 
 
 def check(path, mates=()):
-    doc = read(path)
+    doc = sized(path)
     msp = doc.modelspace()
     aud = doc.audit()
     P = pages.lay_out(doc, path)  # 圖框在模型空間的，一個圖框當一張
@@ -515,7 +559,7 @@ def check(path, mates=()):
     types = Counter(e.dxftype() for e in ents)
     r["audit_errors"] = len(aud.errors)
     r["audit_fixes"] = len(aud.fixes)
-    r["insunits"] = doc.header.get("$INSUNITS")
+    r["insunits"] = doc.said
     r["entities"] = dict(types.most_common())
     on = Counter(map(layer_of, ents))
     r["on_layer_0"] = on["0"]
@@ -600,7 +644,7 @@ def check(path, mates=()):
     miss = {}
     laid = {}
     TEXT = ("TEXT", "MTEXT", "ATTRIB")
-    model = None
+    model, ready = None, {}
     dark = {l.dxf.name for l in doc.layers if l.is_off() or l.is_frozen()}
     order = {}  # 誰先畫。遮罩只蓋得住比它先畫的線
     flex = {e.dxf.handle for l in doc.layouts for e in l if annotative(e)}
@@ -629,31 +673,47 @@ def check(path, mates=()):
         vs = list(vports(lay))
         items = []
         T, G = sort_out((e for e in lay.entities_in_redraw_order() if e.dxftype() != "VIEWPORT"), 0.1)
-        views = [(None, 1, None, T, G)]
+        views = [(None, 1, None, Ready(T, G))]
         for v, s, w in vs:
             if model is None:
                 model = sort_out(msp.entities_in_redraw_order(), 0.1 / max(s, 1e-9))  # 只展開一次，每個視窗都用同一份
-            fz = set(v.frozen_layers or ())
-            m = [[x for x in m if x[0] not in fz] for m in model]
-            views.append((v, s, *(turned(m, v) if v.dxf.get("view_twist_angle", 0) else (w, *m))))
-        for v, s, w, T, G in views:
-            G = [g for g in G if g[0] != "G-REVC"]
-            A = np.array([g for *_, g in G], float).reshape(-1, 4)
-            own = {}  # 修訂雲形本來就會跨過別的東西，不算
-            if w:
-                [
-                    own.setdefault(id(g[1]), []).append(i)
-                    for i, g in enumerate(G)
-                    if g[1].dxftype() == "INSERT" and g[1].attribs
-                ]
+                used = {x[0] for m in model for x in m}
+            fz = used & set(v.frozen_layers or ())
+            m = lambda: [[x for x in m if x[0] not in fz] for m in model]
+            if v.dxf.get("view_twist_angle", 0):
+                w, *q = turned(m(), v)
+                views.append((v, s, w, Ready(*q)))
+            else:
+                if (key := tuple(sorted(fz))) not in ready:
+                    ready[key] = Ready(*m())
+                views.append((v, s, w, ready[key]))
+        for v, s, w, one in views:
+            own, A = dict(one.sign) if w else {}, one.A
             if w and len(A) and name not in P:
-                near_miss(name, G, A, w, 2.5 / s, drawn, miss)
+                near_miss(name, one, w, 2.5 / s, drawn, miss)
+            T, G, N = one.within(w)
             for l, o, g in G:  # 引線的斜線（短的是箭頭和轉折）
                 if (
                     o.dxftype() in ("MULTILEADER", "LEADER")
                     and math.dist(g[:2], g[2:]) * s > 3
                     and (not w or w[0] < g[0] < w[2] and w[1] < g[1] < w[3])
-                    and on_line(A[[q[1] is not o for q in G]], g, 0.4 / s) > 0.5
+                    and on_line(
+                        N.S[
+                            [
+                                i
+                                for i in N(
+                                    (
+                                        *(min(g[k], g[k + 2]) - 0.4 / s for k in (0, 1)),
+                                        *(max(g[k], g[k + 2]) + 0.4 / s for k in (0, 1)),
+                                    )
+                                )
+                                if G[i][1] is not o
+                            ]
+                        ],
+                        g,
+                        0.4 / s,
+                    )
+                    > 0.5
                 ):
                     laid[id(o)] = (
                         name,
@@ -702,7 +762,7 @@ def check(path, mates=()):
                 if n := sorted(
                     {
                         g[0]
-                        for g in (G[i] for i in through(A, b, h))
+                        for g in (G[i] for i in through(N, b, h))
                         if (order[id(g[1])] > order[id(o)] if mask else g[1] is not o or o.dxftype() == "DIMENSION")
                     }
                 ):
@@ -714,7 +774,7 @@ def check(path, mates=()):
             {
                 "name": name,
                 "paper": [round(lay.dxf.paper_width), round(lay.dxf.paper_height)],
-                "viewport_scales": [f"1:{(1000 if r['insunits'] == 6 else 1) / s:.4g}" for _, s, _ in vs],
+                "viewport_scales": [f"1:{MM.get(doc.header['$INSUNITS'], 1) / s:.4g}" for _, s, _ in vs],
                 "locked": [bool(v.dxf.flags & 16384) for v, _, _ in vs],
                 "texts": len(items),
             }

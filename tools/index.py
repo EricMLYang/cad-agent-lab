@@ -7,7 +7,7 @@
 obj 一列一個物件（表的欄位看 SCHEMA）。圖塊本身是一列，拆開的內容是另外幾列，用 parent 指回去。用很多次的小符號（門、樹）不拆，只留一列和裡面的字。
 索引放在 .cache/，圖改過就換掉舊的；圖不在了、兩週沒用的會刪，全部超過 CAP（100 MB）就刪最久沒用的。刪光也沒關係，會重建。"""
 
-import hashlib, json, math, os, re, sqlite3, sys, threading, time, unicodedata
+import fnmatch, hashlib, json, math, os, re, sqlite3, sys, threading, time, unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np
@@ -660,6 +660,11 @@ class Index:
     def k(s):
         return s.meta["k"]  # 圖的一個單位是幾公尺
 
+    @property
+    def code(s):
+        """單位在 DXF 裡的代號，跟檔頭的 $INSUNITS 同一套；不知道是 0。"""
+        return NAMED.get(s.meta["unit"], 0)
+
     @classmethod
     def open(cls, path, fresh=False, log=None):
         p = Path(path).resolve()
@@ -672,8 +677,9 @@ class Index:
             known = json.loads(note.read_text()) if note.exists() and not fresh else {}
         except ValueError:
             known = {}
+        stamp = [st.st_mtime_ns, st.st_size, VERSION, *([u] if (u := forced(p)) else [])]
         if (
-            known.get("stamp") == [st.st_mtime_ns, st.st_size, VERSION]
+            known.get("stamp") == stamp
             and all(
                 Path(f).exists() and [Path(f).stat().st_mtime_ns, Path(f).stat().st_size] == v
                 for f, v in known.get("refs", {}).items()
@@ -691,9 +697,7 @@ class Index:
         old = CACHE / known.get("db", "-")
         if old.exists() and old != db:
             old.unlink()  # 同一張圖的舊索引用不到了
-        note.write_text(
-            json.dumps({"stamp": [st.st_mtime_ns, st.st_size, VERSION], "db": db.name, "refs": refs, "of": str(p)})
-        )
+        note.write_text(json.dumps({"stamp": stamp, "db": db.name, "refs": refs, "of": str(p)}))
         tidy(db)
         return cls(db, p)
 
@@ -751,6 +755,31 @@ def openable(D):
     }
 
 
+NAMED = {
+    **dict.fromkeys(("英吋", "英寸", "in", "inch"), 1),
+    **dict.fromkeys(("英呎", "英尺", "ft", "feet"), 2),
+    **dict.fromkeys(("公釐", "毫米", "mm"), 4),
+    **dict.fromkeys(("公分", "厘米", "cm"), 5),
+    **dict.fromkeys(("公尺", "米", "m"), 6),
+}
+
+
+def forced(p):
+    """程式看錯單位的時候，看過圖的人或模型自己定：cad.py 的 --unit 公釐，或案子的 case.toml 寫 [units]，一行一個檔（"底圖.dwg" = "公分"，檔名可以用 *）。
+    回傳 DXF 的代號，沒有指定是 0。每一支工具都照這個。"""
+    import domain
+
+    p = Path(p).resolve()
+    name, *where = os.environ.get("CAD_UNIT", "").split("|")
+    if not name or where and not any(p == Path(w) or Path(w) in p.parents for w in where):
+        f = domain.case(p)
+        U = domain.read(f).get("units", {}) if f else {}
+        name = next((v for k, v in U.items() if fnmatch.fnmatch(p.name, k)), "")
+    if name and name not in NAMED:
+        raise domain.Bad(f"不認得單位「{name}」，要寫公釐、公分、公尺、英吋或英呎")
+    return NAMED.get(name, 0)
+
+
 def build(p, log=None):
     from records import Dxf, spread
 
@@ -783,7 +812,8 @@ def build(p, log=None):
             )
             if f:
                 refs[str(f)] = [f.stat().st_mtime_ns, f.stat().st_size]
-    db = CACHE / f"{hashlib.sha1((sha + str(sorted(refs.items())) + str(VERSION)).encode()).hexdigest()[:20]}.db"
+    key = sha + str(sorted(refs.items())) + str(VERSION) + (f"單位{u}" if (u := forced(p)) else "")
+    db = CACHE / f"{hashlib.sha1(key.encode()).hexdigest()[:20]}.db"
     if db.exists():
         return db, refs
     top = [u.key for u in D.units if u.sec == "ENTITIES" and u.kind not in ("SECTION", "ENDSEC")]
@@ -993,9 +1023,22 @@ def scan(I, rows, S, head):
         page = page if u == (1 if said == 1 else 4) and not C else ""
     else:
         u, clue, grid, parts, far, page = head.header.get("$INSUNITS", 0), [], False, [], 0, ""
+    saw = bm.UNIT.get(u, ("不知道", 1))[0]
+    if by := forced(I.path):  # 看過圖的人或模型說了算
+        u, page = by, ""
+        clue = [f"單位是指定的，程式自己看是{saw}"]
     name, k = bm.UNIT.get(u, ("不知道", 1))
     said = bm.UNIT.get(head.header.get("$INSUNITS", 0), ("",))[0]  # 檔案自己寫的單位，可能跟判斷的不一樣
-    out |= {"unit": name, "unit_said": said, "k": k, "why_unit": clue, "grid": grid, "far": far, "page": page}
+    out |= {
+        "unit": name,
+        "unit_said": said,
+        "k": k,
+        "why_unit": clue,
+        "grid": grid,
+        "far": far,
+        "page": page,
+        "unit_saw": saw if by else "",
+    }
     seen = []  # 圖紙上的視窗看到模型的哪裡
     for v in (v for s in sheets for v in s["views"]):
         h = v["view_height"] / 2
