@@ -15,7 +15,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
 
-VERSION = 36
+VERSION = 37
 CAP = 100e6
 CACHE = Path(os.environ.get("CAD_CACHE") or Path(__file__).resolve().parents[1] / ".cache")
 SCHEMA = {
@@ -57,6 +57,7 @@ WORD = ("TEXT", "MTEXT", "ATTRIB", "ATTDEF")
 
 def norm(s):
     """找字用：全形變半形、小寫、去空白，%%c 這種代碼換成符號，簡體換成繁體。英文字、數字中間的空白留一格：全拿掉的話 BEDROOM 會黏住後面的 FLOOR，就找不到了。"""
+    s = re.sub(r"(?<![\d.,(])\d{1,3}(?:,\d{3})+(?![\d,])", lambda m: m[0].replace(",", ""), s)  # 1,200 就是 1200
     s = re.sub("%%[cC]", "φ", s)
     s = re.sub("%%[dD]", "°", s)
     s = re.sub("%%[pP]", "±", s)

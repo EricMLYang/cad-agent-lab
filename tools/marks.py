@@ -35,9 +35,12 @@ from names import (
     cell,
     clean,
     common,
+    labels,
     named,
     slopes,
+    style,
     twins,
+    val,
     which,
     write,
 )
@@ -132,6 +135,11 @@ def sheet(R, name):
     if sh["name"] not in mine:
         mine[sh["name"]] = Sheet(R, sh)
     return mine[sh["name"]]
+
+
+def has(text, n):
+    """這段字裡有沒有寫這個數字：1200 和 1,200、1.7 和 +1.70 算同一個。"""
+    return any(abs(val(x) - abs(val(n))) < 1e-9 for x in re.findall(rf"(?<![\d.]){DIGITS}", text))
 
 
 def shared(R, r):
@@ -242,7 +250,7 @@ def hear(say):
     ):
         out |= {
             "kind": "改",
-            "step": float(m[2]) * (UNIT[m[3].lower()] if m[3] else 1),
+            "step": val(m[2]) * (UNIT[m[3].lower()] if m[3] else 1),
             "down": m[1] in ("降低", "下降", "調低", "縮小", "縮短", "減少", "減小", "改窄", "改短"),
             "deep": m[1] in ("加深", "挖深"),
         }
@@ -280,18 +288,20 @@ def number(to, texts, was=None):
         return out
     if not m:
         return [(0, clean(t), i) for i, t in enumerate(texts) if len(clean(t)) <= 12]
-    v, n = float(m[2]), len(m[2].partition(".")[2])
+    v, n = val(m[2]), len(m[2].partition(".")[2])
     out = []
     for i, t in enumerate(texts):
-        for q in re.finditer(rf"([φΦ⌀]?)(?<![\d.A-Za-z])({NUM})(\s*[%:：/]\s*{NUM})?(?!\d|\.\d)", clean(t)):
+        for q in re.finditer(
+            rf"([φΦ⌀]?)(?<![\d.A-Za-z])({NUM})(\s*[%:：/]\s*{NUM})?(?!\d|\.\d|,\d{{3}}(?!\d))", clean(t)
+        ):
             if q[3] and not m[3] and bool(q[1]) == bool(m[1]):  # 「1 : 1.5」他寫「改成 1.6」：講的是後面那個
                 b = re.search(NUM, q[3])[0].lstrip("+")
-                if b != to and 0.3 < abs(v) / max(abs(float(b)), 1e-9) < 3.3:
-                    out.append((abs(float(b) - v) / max(abs(v), abs(float(b)), 1e-9) + 0.1, b, i))
+                if b != to and 0.3 < abs(v) / max(abs(val(b)), 1e-9) < 3.3:
+                    out.append((abs(val(b) - v) / max(abs(v), abs(val(b)), 1e-9) + 0.1, b, i))
                 continue
             if bool(q[1]) != bool(m[1]) or bool(q[3]) != bool(m[3]):
                 continue
-            a, d = float(q[2]), len(q[2].partition(".")[2])
+            a, d = val(q[2]), len(q[2].partition(".")[2])
             gap = abs(a - v) / max(abs(v), abs(a), 1e-9) + (0 if d == n else 0.35)
             if q[0] != to and (gap < 0.9 or len(texts) == 1):
                 out.append((gap, q[0], i))
@@ -301,7 +311,7 @@ def number(to, texts, was=None):
 def pieces(old, new):
     """整句改寫的，拆成一小段一小段換：「欄杆高 1.10，頂標高 104.10」改成 1.20 和 104.20，是換兩個數字。
     換掉的那段在原句裡要只有一個，不然就連旁邊的字一起。改太多的整句換。"""
-    cut = lambda s: re.findall(r"\d+(?:\.\d+)?|[A-Za-z]+|\s+|.", s, re.S)
+    cut = lambda s: re.findall(rf"{DIGITS}|[A-Za-z]+|\s+|.", s, re.S)
     A, B = cut(old), cut(new)
     G = [g for g in difflib.SequenceMatcher(None, A, B, autojunk=False).get_opcodes() if g[0] != "equal"]
     if not G or difflib.SequenceMatcher(None, A, B, autojunk=False).ratio() < 0.5:
@@ -340,8 +350,7 @@ def same_kind(to, old):
     a, b = re.fullmatch(rf"([φΦ⌀]?)({NUM})", old), re.fullmatch(rf"([φΦ⌀]?)({NUM})", to)
     if not a or not b:
         return to
-    n = max(len(a[2].partition(".")[2]), len(b[2].partition(".")[2]))
-    return (b[1] or a[1]) + f"{float(b[2]):.{n}f}"
+    return (b[1] or a[1]) + style(val(b[2]), a[2], len(b[2].partition(".")[2]))
 
 
 # ---- 只有一句話：指的是哪裡 ----
@@ -425,14 +434,16 @@ def places(R, say, old=None, tries=60):
                         r"\s*[~～至到]", x[m.end() :]
                     )  # 「E6～E7」講的是一段
                     add(i, 2.5 if among else 6 if len(x) <= len(c) + 4 or x.startswith(c) else 4, c)
-            [add(i, 5, n) for n in nums if re.search(rf"(?<![\d.]){re.escape(n)}(?!\d|\.\d)", x)]
+            [add(i, 5, n) for n in nums if has(x, n)]
             for u in runs:
                 k = max(
                     (k for k in range(2, len(u) + 1) if any(u[a : a + k] in x for a in range(len(u) - k + 1))),
                     default=0,
                 )
                 if k:
-                    add(i, min(4, k) * (1 if len(x) < 24 else 0.5) + 2 * (k == len(x)), u)
+                    add(
+                        i, (min(4, k) + 0.1 * k) * (1 if len(x) < 24 else 0.5) + 2 * (k == len(x)), u
+                    )  # 右岸地盤高、左岸地盤高：多對一個字的先
         C = np.array([(S.box[i][:2] + S.box[i][2:]) / 2 for i in hits]).reshape(-1, 2)
         for a, i in enumerate(hits):  # 每一處：這個字，加上 30 mm 裡面別的有提到的字
             d = np.hypot(*(C - C[a]).T)
@@ -514,6 +525,19 @@ def settle(R, q):
     elif (T := which(R, say, h)) and (q["to"] or h.get("step") or q["kind"] in ("改", "問", "")):
         S = next((sheet(R, sh) for sh in told_sheets(R, say)), None)
         if len(T) == 1 and "rivals" not in T[0]:
+            if m := re.search(NUM, q["was"] or ""):  # 他說了代號和舊的數字：符號旁邊只寫一個數字的，也是同一件
+                have = {x["id"] for h_, _ in T[0]["src"] for x in R.tagged(h_)}
+                T[0]["src"] = list(T[0]["src"])
+                for s_, i_ in by_old(R, say, m[0], 40):
+                    r = s_.rows[i_[0]][0]
+                    if r["id"] not in have:
+                        have.add(r["id"])
+                        T[0]["src"].append(
+                            (
+                                R.tag(r)[1:],
+                                next(x for x in re.findall(rf"(?<![\d.]){NUM}", clean(r["text"])) if has(x, m[0])),
+                            )
+                        )
             S, I = seat(R, S, T[0])
         elif len(T) == 1:
             S, I = seat(R, S, T[0])
@@ -535,6 +559,19 @@ def settle(R, q):
                 else f"有 {len(T)} 樣東西都像，是哪一個？"
             )
             S = S or sheet(R, q["opts"][0]["sheet"])
+    elif q["to"] and (m := re.fullmatch(rf"[φΦ⌀]?({NUM})", clean(q["was"]))) and (L := by_old(R, say, m[1])):
+        S, I = L[0]
+        if len(L) > 1:
+            q["opts"], q["ask"] = (
+                [option(R, s.name, i, m[1]) for s, i in L[:6]],
+                f"圖上有 {len(L)} 處寫 {m[1]}，是哪一個？",
+            )
+            I = []
+        q["was"] = next(
+            (x for i in I for x in re.findall(rf"(?<![\d.]){NUM}", clean(S.rows[i][0]["text"])) if has(x, m[1])),
+            q["was"],
+        )
+        h["was"] = q["was"]
     else:
         S, I = words(R, q, h, S, say)
     if not S:
@@ -586,9 +623,43 @@ def settle(R, q):
     if not q["do"]:
         q["ents"] = list(dict.fromkeys(R.tag(S.rows[i][0]) for i in I[:40]))
     q["what"] = [R.name(S.rows[i][0], more=False) for i in list(dict.fromkeys(I))[:6]]
+    if (
+        q["kind"] == "刪"
+        and len(q["ents"]) == 1
+        and (w := next((S.rows[i][0]["text"] for i in I if S.rows[i][0]["text"]), ""))
+        and len(w) > 3
+    ):
+        L = [R.tag(r) for r in R.rows("text = ? and vis = 1 and kind in ('TEXT', 'MTEXT', 'MULTILEADER') limit 40", w)]
+        q["also"] = {KIN: K} if (K := [t for t in L if t not in q["ents"]]) else {}
     if not I and q["kind"] not in ("加", "照", "問") and not q["ask"]:
         q["ask"] = "這個位置沒有東西，是指旁邊的哪一個？"
     return q
+
+
+def by_old(R, say, was, most=None):
+    """名字對不上，但是他說了舊的數字：圖上寫這個數字的地方。話裡有代號的，要離那個代號比離別的代號近；
+    most 是最遠幾 mm，給了就一定要有代號。回傳 [(那一張, [第幾列])]。"""
+    t, out = clean(trad(re.split(LIKEWISE, say)[0])), []
+    say_ = set(re.findall(CODE, t)) & labels(R)[0]
+    mid = lambda b: np.array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2])
+    if most and not say_:
+        return []
+    for sh in told_sheets(R, say) or R.sheets:
+        S = sheet(R, sh)
+        W = [(i, clean(trad(r["text"]))) for i, (r, _) in enumerate(S.rows) if r["text"] and r["kind"] in TEXTS]
+        C = [(c, mid(S.box[i])) for i, x in W if len(x) < 12 for c in re.findall(CODE, x)]
+        for i, x in W:
+            if len(x) > 60 or not has(x, was):
+                continue
+            for k in say_:  # 跟它同一類的代號（ZK01、ZK02…）裡面，最近的要是他說的那一個
+                L = sorted(
+                    (float(np.hypot(*(p - mid(S.box[i])))), c) for c, p in C if shape(c) == shape(k) and c[:1] == k[:1]
+                )
+                if L and L[0][1] != k or most and (not L or L[0][0] > most):
+                    break
+            else:
+                out.append((S, [i]))
+    return out
 
 
 def told_sheets(R, say):
@@ -628,8 +699,8 @@ def change(R, q, h, S, I, t, T):
         fits = []
         for n, s in own.values():
             old, neu = write(n, s, h)
-            if neu is not None and float(old) and 0.3 < abs(float(neu) / float(old)) < 3.3 and neu != old:
-                fits.append((abs(math.log(abs(float(neu) / float(old)))), n))
+            if neu is not None and val(old) and 0.3 < abs(val(neu) / val(old)) < 3.3 and neu != old:
+                fits.append((abs(math.log(abs(val(neu) / val(old)))), n))
         fits.sort(key=lambda f: f[0])
         said = [n for _, n in fits if n["name"] in clean(trad(q.get("say", "")))]
         if said or len(fits) == 1 or fits and fits[0][0] * 3 < fits[1][0]:
@@ -657,7 +728,9 @@ def change(R, q, h, S, I, t, T):
         q["do"] = [[R.tag(row(I[0])), a, b] for a, b in pieces(row(I[0])["text"].strip(), q["to"])]
         for a, b in [d[1:] for d in q["do"]]:  # 只改了一個數字的，別的地方同一個數字一起
             if len(q["do"]) == 1 and re.fullmatch(NUM, a) and re.fullmatch(NUM, b) and len(a) > 2:
-                q["do"] += [["#" + h, x, b] for h, x in twins(R, row(I[0]), a) if "#" + h != q["do"][0][0]]
+                q["do"] += [
+                    ["#" + h, x, same_kind(b, x)] for h, x in twins(R, row(I[0]), a) if "#" + h != q["do"][0][0]
+                ]
         q["ents"] = list(dict.fromkeys(d[0] for d in q["do"]))
     if not q["do"] and q["to"]:
         N = number(q["to"], [row(i)["text"] for i in t], q["was"])
@@ -672,7 +745,9 @@ def change(R, q, h, S, I, t, T):
             q["do"] = [[R.tag(row(i)), q["was"], q["to"]] for i in dict.fromkeys(I)]
             if len(q["do"]) == 1 and (raw := re.fullmatch(rf"[φΦ⌀]?({NUM})", q["was"])) and len(raw[1]) > 2:
                 put = q["to"][len(q["to"]) - len(q["to"].lstrip("φΦ⌀")) :]
-                q["do"] += [["#" + h, x, put] for h, x in twins(R, row(I[0]), raw[1]) if "#" + h != q["do"][0][0]]
+                q["do"] += [
+                    ["#" + h, x, same_kind(put, x)] for h, x in twins(R, row(I[0]), raw[1]) if "#" + h != q["do"][0][0]
+                ]
                 if len(q["do"]) > 1:
                     q["do"][0][1:] = [raw[1], put]
             q["ents"] = [d[0] for d in q["do"]]
@@ -710,9 +785,7 @@ def elsewhere(R, q):
         num,
     ):
         t = clean(trad(r["text"]))
-        if r["id"] in me or not any(
-            abs(float(x) - float(num)) < 1e-9 for x in re.findall(r"(?<![\d.])\d+(?:\.\d+)?", t)
-        ):
+        if r["id"] in me or not has(t, num):
             continue
         if any(common(w, t) >= min(2, len(w)) for w in B):
             kin.append(R.tag(r))
@@ -1446,6 +1519,13 @@ def alike(R, his, name):
         if not hit:
             alone.append("#" + k)
             continue
+        hit.insert(0, "#" + k)  # 他改的那一個在他的檔裡，我們的圖還沒有：一起收進來
+        do = [["#" + k, r["text"], txt[1]], *do] if txt and r["text"] else do
+        put = [
+            ["#" + k, FIELD[f], a, x]
+            for f, a, b in D
+            if f in FIELD and (x := PLAINLY.get(FIELD[f]) if b is None else b) is not None
+        ] + put
         how = (
             "刪掉"
             if h in his["deleted"]
@@ -1467,6 +1547,9 @@ def alike(R, his, name):
         )
         if key in G:
             G[key]["like"]["ents"].append("#" + k)
+            G[key]["ents"] += [x for x in hit if x not in G[key]["ents"]]
+            G[key]["do"] += [x for x in do if x not in G[key]["do"]]
+            G[key]["set"] += [x for x in put if x not in G[key]["set"]]
             continue
         G[key] = {
             "how": "他改好一處", "file": name, "at": "", "by": "", "time": "", "kind": "刪" if h in his["deleted"] else "照",
@@ -1889,7 +1972,7 @@ def mean(q):
             else []
         )
         did += dict.fromkeys(f"{next(z for z, f in FIELD.items() if f == x[1])}換成 {nice(x[3])}" for x in s)
-        return f"跟{q['like']['say']} 一樣的還有 {n} 個，也照這樣：{'；'.join(did) or '刪掉'}"
+        return f"跟{q['like']['say']} 一樣的還有 {n - len(q['like']['ents'])} 個，也照這樣：{'；'.join(did) or '刪掉'}（他改的那個也一起收進來）"
     if q.get("do"):
         more = f"，寫在 {n} 處，一起改" if n > 1 else ""
         if not q.get("thing") and len(q["was"]) < 3 and q.get("what"):  # 只說「2 改成 1.5」看不懂，整段字都給
@@ -1957,7 +2040,9 @@ def tell(L, D=None, new=None, note=()):
                 re.sub(r"[^\d.]", "", q["was"]) or q["was"],
             )
             out.append(
-                f"   **舊的 {old} 還寫在別處，也在講同一樣東西**：{L_}。多半要一起改"
+                f"   一模一樣的字還有：{L_}。要不要一起刪，問他"
+                if q["kind"] == "刪"
+                else f"   **舊的 {old} 還寫在別處，也在講同一樣東西**：{L_}。多半要一起改"
                 if w == KIN
                 else f"   標註量出來是 {old} 的：{L_}。那是圖形的大小，換字沒有用；是同一樣東西的話要用 stretch 拉"
                 if w == SIZE

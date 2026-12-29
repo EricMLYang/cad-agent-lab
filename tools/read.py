@@ -1166,7 +1166,9 @@ class Reader:
     def again(s, r, skip=()):
         """同樣的代號或數字，還寫在哪裡。改一個的時候，這些多半要一起看。"""
         T = [
-            t for t in dict.fromkeys(re.findall(r"[a-z]{1,4}-?\d+[a-z]?|\d+\.\d+|φ\d+(?!\.?\d)", norm(r["text"]))) if len(t) >= 2
+            t
+            for t in dict.fromkeys(re.findall(r"[a-z]{1,4}-?\d+[a-z]?|\d+\.\d+|φ\d+(?!\.?\d)", norm(r["text"])))
+            if len(t) >= 2
         ][:4]
         out = []
         for t in T:

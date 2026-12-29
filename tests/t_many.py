@@ -1,6 +1,8 @@
 """交辦單的大量考題：每張圖上隨機挑數字和字，自己當成別人用五種方式交代，答案本來就知道。
     點：審圖頁點一下、改掉一個數字      框：PDF 上框起來寫「改成 …」      圈：CAD 裡畫雲形圈加註記
     刪：PDF 上劃掉                      話：一句「誰的什麼改成多少」，名字從圖上的引線和表格來
+    近：名字說不出來，只說「ZK03 那邊的 18.40 應為 18.60」
+同一件事換好幾種說法，有的說舊的數字、有的只說新的、有的換成公分。
 指對了、改對了才算對；有問、選項裡有對的，算問；**沒有問又指錯，一題都不行**。
 給檔名就只考那幾張：python tests/t_many.py 圖.dxf 圖2.dwg；-v 會把沒對的一題一題印出來。"""
 
@@ -12,6 +14,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 N = 8  # 每張圖每一種講法考幾題
+SAY = (
+    "{n}改成 {w}",
+    "{n}請由 {a} 改為 {w}",
+    "{n} {a} 應為 {w}",
+    "{n}有誤，應為 {w}",
+    "請將{n}修正為 {w}",
+    "{n}改 {c} 公分",
+)
+NOTE = ("改成 {w}", "應為 {w}", "{a} 改 {w}", "{w}", "→ {w}", "這裡有誤，應為 {w}")
 
 
 def other(raw, rng):
@@ -51,14 +62,16 @@ def cases(R, rng):
         and seen[r["id"]] == 1
     ]
     for kind, L in (("點", one[:N]), ("框", one[N : 2 * N]), ("圈", one[2 * N : 3 * N])):
-        out += [(kind, n, R.tag(r), raw, other(raw, rng), "") for n, i, r, raw in L]
+        for n, i, r, raw in L:
+            w = other(raw, rng)
+            out.append((kind, n, R.tag(r), raw, w, rng.choice(NOTE).format(a=raw, w=w)))
     out += [
         ("刪", n, R.tag(r), "", "", "")
         for n, i, r in [
             q for q in rows if 2 < len(q[2]["text"]) < 60 and seen[q[2]["id"]] == 1 and q[2]["kind"] != "ATTRIB"
         ][:N]
     ]
-    F = [q for q in names.facts(R) if q["who"] and q["sort"] and "." in q["raw"] and float(q["raw"]) > 0]
+    F = [q for q in names.facts(R) if q["who"] and q["sort"] and "." in q["raw"] and names.val(q["raw"]) > 0]
     F += [
         {**q, "who": w}
         for w, L in list(names.labels(R)[1].items())[:400]
@@ -70,7 +83,7 @@ def cases(R, rng):
     G = {}
     for q in F:  # 同一個名字、同一種量，圖上只有一個數字的才好出題，不然誰都答不出來
         G.setdefault((q["who"], q["sort"]), []).append(q)
-    F = [L[0] for L in G.values() if len({float(q["raw"]) for q in L}) == 1 and float(L[0]["raw"]) > 0]
+    F = [L[0] for L in G.values() if len({names.val(q["raw"]) for q in L}) == 1 and names.val(L[0]["raw"]) > 0]
     rng.shuffle(F)
     for q in F[: 2 * N]:
         what = (
@@ -82,12 +95,59 @@ def cases(R, rng):
         )
         what = "" if names.sort_of(q["who"]) == q["sort"] else what
         w = other(q["raw"], rng)
-        out.append(("話", "", q["tag"], q["raw"], w, f"{q['who']}{what}改成 {w}"))
+        size = q["sort"] in tuple("徑寬厚深長高") and q["unit"] in ("", "m") and names.val(q["raw"]) < 20
+        way = rng.choice(SAY if size else SAY[:-1])
+        out.append(
+            (
+                "話",
+                "",
+                q["tag"],
+                q["raw"],
+                w,
+                way.format(n=q["who"] + what, a=q["raw"], w=w, c=f"{names.val(w) * 100:.6g}"),
+            )
+        )
+    return out + near(R, rng, one)
+
+
+def near(R, rng, one):
+    """說不出名字，只說離哪個代號最近、舊的數字是多少。同一類的代號，第二近的要遠很多，才出這一題。"""
+    import marks, names
+    import numpy as np
+
+    out = []
+    for n, i, r, raw in one:
+        S = marks.sheet(R, next(s for s in R.sheets if s["name"] == n))
+        mid = lambda b: np.array([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2])
+        C = [
+            (q["text"].strip(), S.box[j])
+            for j, (q, _) in enumerate(S.rows)
+            if q["text"] and re.fullmatch(names.CODE, q["text"].strip())
+        ]
+        D = sorted((float(np.hypot(*(mid(b) - mid(S.box[i])))), c) for c, b in C)
+        for d, c in D[:1]:
+            rest = [e for e, k in D if k != c and marks.shape(k) == marks.shape(c)]
+            if d < 60 and rest and rest[0] > 1.6 * d and sum(k == c for _, k in D) == 1:
+                w = other(raw, rng)
+                out.append(
+                    (
+                        "近",
+                        n,
+                        R.tag(r),
+                        raw,
+                        w,
+                        f"{n.split()[0] + ' ' if len(R.sheets) > 1 and re.search(r'[0-9]', n.split()[0]) else ''}{c} {rng.choice(['那邊的', '的', ''])} {raw} 應為 {w}",
+                    )
+                )
+        if len(out) >= N:
+            break
     return out
 
 
 def judge(kind, q, tag, raw, new, R):
     """對、問、錯。屬性字的編號和它那個圖塊的編號算同一個。"""
+    import names
+
     if q is None:
         return "錯", "沒有收到"
     top = lambda t: next((r["handle"] for r in R.tagged(t.lstrip("#"))), t).split(".")[0]
@@ -100,12 +160,9 @@ def judge(kind, q, tag, raw, new, R):
             and {word(e) for e in q["ents"]} == {word(tag)}
         )
     else:
+        num = lambda t: (m := re.search(names.NUM, t)) and names.val(m[0])
         good = any(
-            re.search(r"\d+(?:\.\d+)?", d[1])
-            and re.search(r"\d+(?:\.\d+)?", d[1])[0] == raw
-            and re.search(r"\d+(?:\.\d+)?", d[2])
-            and abs(float(re.search(r"\d+(?:\.\d+)?", d[2])[0]) - float(new)) < 1e-9
-            for d in D
+            num(d[1]) == names.val(raw) and num(d[2]) is not None and abs(num(d[2]) - names.val(new)) < 1e-9 for d in D
         )
     if q["ask"]:
         return "問", q["ask"]
@@ -141,7 +198,7 @@ def exam(path, seed=0):
                 except Exception as e:
                     return "當", f"{type(e).__name__}: {e}"
 
-            for c in keep("話"):
+            for c in keep("話") + keep("近"):
                 out.append((*c, *one(c, [c[5]])))
             for c in keep("點"):
                 r = R.tagged(c[2].lstrip("#"))[0]
@@ -208,7 +265,7 @@ def notes(R, L, out):
     for s in S:
         w.add_blank_page(*mm(*s.size))
     w.add_metadata({"/Keywords": json.dumps({"sheets": [s["name"] for s in R.sheets]})})
-    for kind, sheet, tag, raw, new, _ in L:
+    for kind, sheet, tag, raw, new, say in L:
         k = next(i for i, s in enumerate(R.sheets) if s["name"] == sheet)
         b = next(S[k].box[i] for i, (r, _) in enumerate(S[k].rows) if R.tag(r) == tag)
         d = 0 if kind == "刪" else 0.6
@@ -221,7 +278,7 @@ def notes(R, L, out):
         a |= (
             {"/QuadPoints": F(mm(b[0], b[3], b[2], b[3], b[0], b[1], b[2], b[1]))}
             if kind == "刪"
-            else {"/Contents": TextStringObject(f"改成 {new}")}
+            else {"/Contents": TextStringObject(say)}
         )
         w.pages[k].setdefault(NameObject("/Annots"), ArrayObject()).append(
             w._add_object(DictionaryObject({NameObject(k_): v for k_, v in a.items()}))
@@ -240,9 +297,7 @@ def cloud(D, R, c):
         m = max(2, round(math.hypot(u - a, v - b) / (0.6 * h)))
         P += [(a + (u - a) * i / m, b + (v - b) * i / m, 0, 0, 0.5) for i in range(m)]
     lay.add_lwpolyline(P, close=True, dxfattribs={"layer": "審查意見"})
-    lay.add_text(
-        f"改成 {c[4]}", height=0.8 * h, dxfattribs={"layer": "審查意見", "insert": (x1 + 0.6 * h, y1 + 0.3 * h)}
-    )
+    lay.add_text(c[5], height=0.8 * h, dxfattribs={"layer": "審查意見", "insert": (x1 + 0.6 * h, y1 + 0.3 * h)})
 
 
 if __name__ == "__main__":
@@ -269,7 +324,7 @@ if __name__ == "__main__":
                     f"{Path(path).parent.name}/{Path(path).name}　{sec:.1f} 秒　"
                     + "　".join(
                         f"{k} " + "、".join(f"{g}{n[k, g]}" for g in "對問錯當" if n[k, g])
-                        for k in "話點框圈刪開"
+                        for k in "話近點框圈刪開"
                         if any(n[k, g] for g in "對問錯當")
                     )
                 )
@@ -284,7 +339,7 @@ if __name__ == "__main__":
     print(
         "　".join(
             f"{k} " + "、".join(f"{g}{total[k, g]}" for g in "對問錯當" if total[k, g])
-            for k in "話點框圈刪開"
+            for k in "話近點框圈刪開"
             if any(total[k, g] for g in "對問錯當")
         )
     )

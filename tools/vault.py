@@ -646,7 +646,12 @@ def swap(doc, path):
             )
             k = 0
             for o, key in C:
-                s, m = rx.subn(lambda _: new, getattr(o, key))
+                raw = getattr(o, key)
+                if re.match(r"\d{3}(?!\d)", old) and re.search(
+                    rf"(?<![\d(,])\d{{1,3}}(?:,\d{{3}})*,{re.escape(old)}", raw
+                ):
+                    raise Stop(f"{tag} 上面的「{raw[:60]}」，{old} 是千分位後面的那一段，要整個數字一起寫，像 1,200")
+                s, m = rx.subn(lambda _: new, raw)
                 if m:
                     setattr(o, key, s)
                     k += m

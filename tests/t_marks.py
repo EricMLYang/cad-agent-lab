@@ -251,8 +251,8 @@ try:
     c, o = run(f, f.with_name("他改的.dxf"), "其他的照這樣")
     q = marks.List(f).items[-1]
     ok(
-        "他改好一處：找到其他三個一樣的，數字各留各的",
-        {d[0][1:] for d in q["do"]} == {r["handle"] for r in S[1:]}
+        "他改好一處：找到其他三個一樣的，他改的那個也收進來，數字各留各的",
+        {d[0][1:] for d in q["do"]} == {r["handle"] for r in S}
         and all("S=" in d[2] and d[1].split("L=")[1] == d[2].split("L=")[1] for d in q["do"]),
         q,
     )
@@ -260,7 +260,7 @@ try:
     d = ezdxf.readfile(f)
     ok(
         "照這樣改：字、圖層都一樣，新圖層也帶過來",
-        all(d.entitydb[r["handle"]].dxf.layer == "溝的字" and "S=" in d.entitydb[r["handle"]].text for r in S[1:])
+        all(d.entitydb[r["handle"]].dxf.layer == "溝的字" and "S=" in d.entitydb[r["handle"]].text for r in S)
         and d.layers.get("溝的字").dxf.color == 3,
         o,
     )

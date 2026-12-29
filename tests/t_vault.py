@@ -491,6 +491,7 @@ H.mkdir()
 d = ezdxf.new("R2018", setup=True)
 m = d.modelspace()
 t1 = m.add_text("溝底 22.72", height=1).dxf.handle
+t0 = m.add_text("淨寬 1,200。", height=1, dxfattribs={"insert": (0, 40)}).dxf.handle
 t2 = m.add_mtext("溝底 122.72\\P又寫 22.72").dxf.handle
 b = d.blocks.new("EL")
 b.add_attdef("高程", (0, 0), height=1)
@@ -535,13 +536,14 @@ was = (H / "a.dxf").read_bytes()
 bad = [
     run(f'swap("#{t1},#{t2}", "22.72", "9")'),
     run(f'swap("#{dm}", "4", "5")'),
+    run(f'swap("#{t0}", "200", "350")'),
     run(f'drop("#{at}")'),
     run(f'drop("#{pp}")', "--only", f"#{t1}"),
 ]
 say(
     all(c == 2 for c, _ in bad)
     and (H / "a.dxf").read_bytes() == was
-    and all(x in o for x, (_, o) in zip(("上面沒有「22.72」", "是量出來的", "不能單獨刪", "範圍以外"), bad)),
+    and all(x in o for x, (_, o) in zip(("上面沒有「22.72」", "是量出來的", "千分位", "不能單獨刪", "範圍以外"), bad)),
     "上面沒有舊的字、標註、只刪屬性、超出範圍：都整個不算，說得出原因",
     bad,
 )
