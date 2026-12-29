@@ -12,6 +12,7 @@ from read import Reader
 
 T = Path(tempfile.mkdtemp()).resolve()
 r = []
+LONG = "1. 溝底高程照設計。\\P2. 圖上的尺寸單位是公尺，標高是假設的基準。\\P3. 放流管接既有人孔，管底高程要先試挖確認。\\P4. 要不要在出口加逆止閥？"
 
 
 def say(ok, name, more=""):
@@ -91,6 +92,17 @@ say(
 q = next((q for t, q in I.items() if "離圍牆" in t), {})
 L = {x["no"]: x for x in undecided.listed(Reader(f, quiet=True))}
 say(q.get("sheet") == 0 and q.get("type") == "決定" and L["1"]["sure"], "照三角形編號指到圖上的那個地方", L.get("1"))
+x = undecided.listed(
+    Reader(
+        draw(T / "一條/圖.dxf", TEXT, "待設計者決定（接 D-01）\n17. 放流管要不要加逆止閥？", [("17", (23, 10))]),
+        quiet=True,
+    )
+)
+say(
+    [(q["no"], q["text"], q["sure"]) for q in x] == [("17", "放流管要不要加逆止閥？", True)],
+    "清單只有一條，也認得編號，標題不混進題目裡",
+    x,
+)
 q = next(q for t, q in I.items() if "多久清一次" in t)
 say(not L["3"]["at"] and "spots" not in q and q["sheet"] == 0, "圖上找不到地方的不亂指，指到說明欄那一條", L["3"])
 say(d["title"] == "測試工程", "標題自己讀圖簽上的工程名稱", d["title"])
@@ -219,6 +231,23 @@ led.Ledger(f).add(answer(rp.make(f)[1]))
 edit("加一條線", lambda m: m.add_line((2, 8), (8, 8)))
 q = {x["q"]: x for x in todo(rp.make(f)[1])}
 say(any("碰到以前沒碰到的東西" in x for x in q), "新加的線穿過池牆：出一題", list(q))
+
+edit("加說明", lambda m: m.add_mtext(LONG, dxfattribs={"insert": (4, 18), "char_height": 0.3, "width": 20}))
+d = rp.make(f)[1]
+led.Ledger(f).add(answer(d))
+edit(
+    "寫回決定",
+    lambda m: setattr(m.query("MTEXT").first, "text", LONG.replace("要不要在出口加逆止閥？", "決定：照圖上，不加。")),
+)
+q = [x["q"] for x in todo(rp.make(f)[1]) if "改成" in x["q"]]
+say(
+    len(q) == 1
+    and "要不要在出口加逆止閥？」改成「" in q[0]
+    and "決定：照圖上，不加。」" in q[0]
+    and "溝底高程" not in q[0],
+    "整段說明只改最後一句：題目問的是那一句，看得出前後差在哪",
+    q,
+)
 
 # ---- 放水沒有跑，要說沒有跑 ----
 d = rp.make(f)[1]

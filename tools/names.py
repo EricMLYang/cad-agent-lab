@@ -549,8 +549,10 @@ def named(R):
 def thing(R, say, h):
     """這句話講的是哪一個有名字的數字。回傳最像的幾個（同一樣東西算一個），沒有就是空的。"""
     t = clean(trad(say))
-    out = []
+    out, dia = [], bool(re.match("[φΦ⌀∅]", h.get("to") or ""))
     for q in named(R):
+        if dia and sort_of(q["name"]) != "徑":  # 「孔口改 φ10」：講的是孔徑，不是孔底高
+            continue
         if q["node"] and not re.search(rf"(?<![A-Za-z0-9]){re.escape(q['node'])}(?![0-9A-Za-z])", t):
             continue
         s = max(
@@ -576,7 +578,7 @@ def thing(R, say, h):
                 ),
                 default=9,
             )
-            s += 1 if near < 0.8 else -3
+            s += (1 if near < 0.8 else -3) + 3 * dia
         out.append((s, q))
     if not out:
         return []

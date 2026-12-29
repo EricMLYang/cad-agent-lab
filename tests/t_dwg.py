@@ -69,6 +69,19 @@ W = T / "直接給"
 W.mkdir()
 shutil.copy(T / "03_detention.dwg", W / "圖.dwg")
 shutil.copy(D, W / "圖.dxf")
+from concurrent.futures import ThreadPoolExecutor
+
+import index
+
+cache, index.CACHE = index.CACHE, T / "同時"  # 空的快取，才會真的一起轉
+with ThreadPoolExecutor(4) as pool:
+    got = list(pool.map(lambda _: dwg.text((W / "圖.dwg").read_bytes(), "圖.dwg"), range(4)))
+want(
+    "四條線同時讀同一張 DWG：都讀得到，內容一樣",
+    len({len(Dxf(g).units) for g in got}) == 1 and len(got[0]) > 1e5,
+    [len(g) for g in got],
+)
+index.CACHE = cache
 x, y = (verify.run(W / f"圖.{k}") for k in ("dwg", "dxf"))
 say_ = lambda r: sorted(q["say"] for k in ("fix", "look", "ok") for q in r[k])
 want("直接查 DWG：結果跟查 DXF 一模一樣", say_(x) == say_(y), [q for q in say_(x) if q not in say_(y)][:3])

@@ -229,4 +229,25 @@ bad = {
 n += 1
 ok += not bad
 print("錯 " if bad else "OK ", "圖片減到 64 色，細線的顏色沒有跑掉", bad or "")
+# 審圖頁同時查圖、畫舊版、畫新版：好幾條線第一次用到同一個字，字型不能只讀到一半
+from concurrent.futures import ThreadPoolExecutor
+from ezdxf.fonts import fonts
+from ezdxf.fonts.ttfonts import TTFontRenderer
+from fontTools.ttLib import TTFont
+
+bad, was = [], sys.getswitchinterval()
+name = pv.chinese() if hasattr(pv, "chinese") else __import__("ezdxf_fix").chinese()
+sys.setswitchinterval(1e-6)
+for _ in range(3 if name else 0):
+    pen = TTFontRenderer(TTFont(fonts.font_manager.get_ttf_font(name).reader.file.name, fontNumber=0))
+    with ThreadPoolExecutor(6) as X:
+        for q in [
+            X.submit(lambda: [pen.get_glyph_path(c) for c in "排水平面圖縱斷面滯洪池溢流堰陰井"]) for _ in range(6)
+        ]:
+            if e := q.exception():
+                bad.append(repr(e))
+sys.setswitchinterval(was)
+n += 1
+ok += not bad
+print("錯 " if bad else "OK ", "好幾條線同時用同一個字型，不會當掉", bad[:2] or "")
 print(f"{ok}/{n}")

@@ -206,10 +206,13 @@ no.append(stop(lambda: v.approve(None, "王小明 技師")))
 say(all(no) and "要改 1 件" in no[3], "agent 不能自己核可；只回答題目不算；還有要改的也不算", no)
 full = {q["id"]: q["answers"][0][0] if q["type"] != "意見" else "沒有" for q in d["items"]}
 led.Ledger(f).add(reply(d, full, ok=True))
-ok = v.approve(1, "王小明 技師")
+q = stop(lambda: v.approve(None, "陳大同"))
+say("勾過的是：王小明 技師" in q, "名字對不上：說頁面上勾核可的是誰", q)
+ok = v.approve(1, "王小明")  # 少寫「技師」是同一個人，記的是他在頁面上寫的名字
 say(
     ok["files"]["圖.dxf"] == hashlib.sha256(f.read_bytes()).hexdigest()
     and "審圖頁回覆" in ok["say"]
+    and ok["by"] == "王小明 技師"
     and v.approve(1, "陳課長", "v1 可以送審", "LINE 12/28")["say"] == "v1 可以送審",
     "核可綁在那一版的雜湊上，記得是誰、怎麼說的",
     ok,

@@ -189,5 +189,17 @@ say(
 R = read.Reader(T / "英制.dxf")
 say([round(x) for x in R.scales(R.sheets[0])] == [48], "圖紙用英吋的：比例讀成 1:48", R.scales(R.sheets[0]))
 
+d = ezdxf.new("R2018")
+lay = d.paperspace()
+lay.page_setup(size=(420, 297), margins=(10, 15, 20, 25), units="mm")  # 上、右、下、左
+a = pages.paper(lay.dxf)
+lay.dxf.plot_rotation = 1
+b = pages.paper(lay.dxf)
+say(
+    a == (-25, -20, 420, 297) and b[2:] == (297, 420) and b[:2] == (-20, -15),
+    "紙角在哪：扣掉印表機印不到的邊，轉 90 度出圖的邊界也跟著轉",
+    (a, b),
+)
+
 print(f"{sum(r)}/{len(r)}")
 sys.exit(not all(r))

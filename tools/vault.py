@@ -17,6 +17,7 @@ import domain
 import dxf_diff as dd
 import graft
 from graft import KEY, alike, forget, own
+from ledger import typable
 from records import LINKS, Dxf, lame, mend, numbered, parse, remap, sniff, sound
 
 CAD = {".dxf", ".dwg"}
@@ -389,13 +390,14 @@ class Vault:
                 for L in [led.Ledger(self.dir / f)]
                 for x in [sha(self.read(c, f))]
                 for r in L.replies
-                if x.startswith(r["ver"]) and r["by"] == by and r.get("ok") and L.saw(r) == self.bases(c, f)
+                if x.startswith(r["ver"]) and led.same(r["by"], by) and r.get("ok") and L.saw(r) == self.bases(c, f)
             ]
             if not R:
                 raise Stop(
                     f"找不到 {by} 核可 v{n} 的話（圖和底圖都要是他看的那一份）。把本人的原話照抄在 --words，或請他在審圖頁勾「這一版我核可」再用 reply 收下回覆"
                 )
             r, L = R[-1][1:]
+            by = r["by"]  # 照他在審圖頁上寫的
             t = led.tasks(next(p for p in L.pages if (p["ver"], p["q"]) == (r["ver"], r["q"])), r)
             left = {k: len(t[k]) for k in ("要改", "標出來的", "看不出來", "沒回答") if t[k]}
             left |= {"決定了要改圖的": len(D)} if (D := [q for q in t["決定"] if q["flag"]]) else {}
@@ -419,11 +421,14 @@ class Vault:
         """他在審圖頁勾了核可的是哪一版。那個樣子還沒存過就先存。"""
         import ledger as led, xrefs
 
+        who = []
         for p in self.drawings():
             f = str(p.relative_to(self.dir))
             L = led.Ledger(p)
             for r in reversed(L.replies):
-                if r["by"] != by or not r.get("ok"):
+                if r.get("ok"):
+                    who.append(r["by"])
+                if not led.same(r["by"], by) or not r.get("ok"):
                     continue
                 for i, c in reversed([*enumerate(self.commits(), 1)]):
                     if (
@@ -435,7 +440,9 @@ class Vault:
                 if sha(p.read_bytes()).startswith(r["ver"]) and xrefs.marks(p) == L.saw(r):
                     return f"v{self.save('審圖頁核可的這一版', by='自動')['v']}"
         raise Stop(
-            f'找不到 {by} 在審圖頁勾過核可。有本人的原話，就寫是哪一版和原話：approve 案子 v3 --by {by} --words "…"'
+            f"找不到 {by} 在審圖頁勾過核可。"
+            + (f"勾過的是：{'、'.join(dict.fromkeys(who))}。" if who else "")
+            + f'有本人的原話，就寫是哪一版和原話：approve 案子 v3 --by {led.typable(by)} --words "…"'
         )
 
     def approved(self):
@@ -560,7 +567,7 @@ def writable(p):
     """DWG 只讀不改：改了要重寫整個檔，沒動到的東西也會變。"""
     if Path(p).suffix.lower() == ".dwg":
         raise Stop(
-            f"{Path(p).name} 是 DWG，不能直接改。先跑 python cad.py dwg {Path(p).name} 轉成 DXF，改那一份；交出去的時候 deliver 會轉回 DWG"
+            f"{Path(p).name} 是 DWG，不能直接改。先跑 python cad.py dwg {typable(Path(p).name)} 轉成 DXF，改那一份；交出去的時候 deliver 會轉回 DWG"
         )
 
 
@@ -1011,7 +1018,7 @@ def lines(c, most=30):
         [
             (
                 k,
-                f"改　{W[k]} #{k} {q(k, 0, any(d[0] == '文字' for d in c['changed'][k]))}：{dd.tell_diff(c['changed'][k])[:200]}",
+                f"改　{W[k]} #{k} {q(k, 0, any(d[0] == '文字' for d in c['changed'][k]))}：{dd.tell_diff(c['changed'][k])[:400]}",
             )
             for k in c["changed"]
         ]
@@ -1044,16 +1051,23 @@ def say_file(f, x, most=30):
         + [f"  **新的毛病** {w}" for w in x.get("worse", [])[:10]]
         + (
             [
-                f"  **還有 {len(x['worse']) - 10} 個新的毛病**，看全部：python cad.py check {f} --since 改之前那一版 --all"
+                f"  **還有 {len(x['worse']) - 10} 個新的毛病**，看全部：python cad.py check {typable(f)} --since 改之前那一版 --all"
             ]
             if len(x.get("worse", [])) > 10
+            else []
+        )
+        + (
+            [
+                f"  **改之前對得起來、現在對不上的數字 {len(x['slip'])} 個**：{'；'.join(x['slip'][:8])}。多半是字改了、圖上的線沒有動，或漏了一起改"
+            ]
+            if x.get("slip")
             else []
         )
         + [f"  原本就有，改過還在　{w}" for w in x.get("still", [])[:6]]
         + [f"  修好了　{w}" for w in x.get("better", [])[:6]]
         + (
             [
-                f"  檔案大（{x['unchecked'] / 1e6:.0f} MB），**沒有查有沒有改出新的毛病**。要查：python cad.py check {f} --since 改之前那一版"
+                f"  檔案大（{x['unchecked'] / 1e6:.0f} MB），**沒有查有沒有改出新的毛病**。要查：python cad.py check {typable(f)} --since 改之前那一版"
             ]
             if x.get("unchecked")
             else []
@@ -1466,7 +1480,7 @@ def main_edit(argv=None):
     if b := doc.before:  # 上一版之後有人動過，可能是他在 AutoCAD 改的
         notes.insert(
             0,
-            f"**動手之前，這個檔已經跟 v{b['v'] - 1} 不一樣**（改 {b['changed']}、刪 {b['deleted']}、加 {b['added']}），先存成 v{b['v']}。有人改過的話，先看他改了什麼：python cad.py diff {Path(q.dxf).parent} v{b['v'] - 1} v{b['v']}",
+            f"**動手之前，這個檔已經跟 v{b['v'] - 1} 不一樣**（改 {b['changed']}、刪 {b['deleted']}、加 {b['added']}），先存成 v{b['v']}。有人改過的話，先看他改了什麼：python cad.py diff {typable(Path(q.dxf).parent)} v{b['v'] - 1} v{b['v']}",
         )
     if not q.fast:
         import after, index

@@ -20,9 +20,10 @@ def want(name, cond, show=""):
     print("OK " if cond else "錯 ", name, show)
 
 
-def swc(f):
+def swc(f, picked=True):
     """水保的格式檢查是領域包 tw-soil-water 自己帶的：（要改的, 看一下的）。"""
     D, S = domain.load(["tw-soil-water"]), number_check.Sheet(f)
+    D.picked = picked
     S.D, count, bad = D, number_check.Tally(), []
     [bad.extend(fn(S, [], count)) for name, fn in D.checks() if name.startswith("checks.py")]
     return bad, count.odd
@@ -106,7 +107,9 @@ q[2].dxf.text = "<> (淨寬)"
 d.saveas(T / "d.dxf")
 want("手打的尺寸數字要報，代號 H 和「量到的數字加說明」不報", check(T / "d.dxf")["dims_typed_over"] == 1)
 r = check(R / "cases/02_channel/opus56_r2/output.dxf")
-want("不是水保配置圖就不查", swc(R / "cases/02_channel/opus56_r2/output.dxf") == ([], []))
+o = R / "cases/02_channel/opus56_r2/output.dxf"
+want("沒有人選水保、圖名也不像，就不查", swc(o, picked=False) == ([], []))
+want("選了水保就要對，圖名寫得不一樣也不能默默跳過", any("39 種圖" in x for x in swc(o)[1]), swc(o))
 bad, odd = swc(D)
 want(
     "水保案的圖名不是統一圖名：提醒，每一張都列",

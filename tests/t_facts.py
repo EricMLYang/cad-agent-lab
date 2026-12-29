@@ -335,6 +335,18 @@ g = ezdxf.readfile(T / "b.dxf")
 g.entitydb[H].dxf.set("align_point", (201, 0))
 g.saveas(T / "s.dxf")
 say(H in dd.compare(T / "b.dxf", T / "s.dxf")["changed"], "置中的字真的移動了會報")
+A = "1. 界樁 P3：建築圖跟測量圖差 30 cm，這套圖照測量圖畫，請確認哪一份對。\\P2. 孔口只有 φ12 cm，開在池底，樹葉泥沙堵住就排不掉。\\P3. 道路人孔水滿時會倒灌進池子。要不要在出口加逆止閥？"
+x = facts.say([("文字", A, A.replace("要不要在出口加逆止閥？", "決定：照現在的圖，不加。"))])
+say(
+    "倒灌進池子。要不要在出口加逆止閥？」 → " in x
+    and "倒灌進池子。決定：照現在的圖，不加。」" in x
+    and "界樁" not in x,
+    "整段說明只改最後一句：講的是那一句，不是兩個一樣的開頭",
+    x,
+)
+x = facts.say([("文字", A, A.replace("30 cm", "35 cm").replace("φ12", "φ10"))])
+say(x.count("→") == 2 and "差 30" in x and "差 35" in x and "φ10" in x, "改了兩處，兩處都講", x)
+say(facts.say([("文字", "溝底 22.72", "溝底 22.70")]) == "文字 「溝底 22.72」 → 「溝底 22.70」", "短的照樣整段寫")
 import shutil
 
 shutil.rmtree(T)

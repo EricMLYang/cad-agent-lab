@@ -7,7 +7,7 @@ CAD 存檔會重算插入點、補預設值、把角度寫成方向，畫面卻�
 
 不比的都列在 SAFE，並寫為什麼；沒列的只要有變就會報，寧可多報。"""
 
-import math, re
+import difflib, math, re
 from handoff_check import unknown
 
 SAFE = {
@@ -501,6 +501,24 @@ def shift(a, b):
     )
 
 
+def apart(a, b, most=70):
+    """兩段字差在哪：[(前面幾個字, 舊的, 新的)]。整段說明只改一句，要拿得出那一句，不能只給開頭。離得近的算一處，一句話才不會碎掉。"""
+    A, B = (re.findall(r"[φ⌀∅Ø]?\d+(?:[.,]\d+)*|[A-Za-z]+|\s+|\S", v) for v in (a, b))
+    G = []
+    for o, i, j, k, l in difflib.SequenceMatcher(None, A, B, autojunk=False).get_opcodes():
+        if o == "equal":
+            continue
+        if G and i - G[-1][1] <= 4:
+            G[-1][1], G[-1][3] = j, l
+        else:
+            G.append([i, j, k, l])
+    cut = lambda s: s if len(s) <= most else s[: most - 1] + "…"
+    return [
+        (("…" if i > 8 else "") + "".join(A[max(0, i - 8) : i]), cut("".join(A[i:j])), cut("".join(B[k:l])))
+        for i, j, k, l in G
+    ]
+
+
 def show(v):
     if v is None:
         return "沒有"
@@ -537,6 +555,13 @@ def say(D):
                 {"點": "形狀變了", "邊界": "邊界變了", "畫面": "標註的畫面變了", "引線": "引線的線變了"}.get(
                     k, f"{k}變了"
                 )
+            )
+        elif isinstance(p, str) and isinstance(q, str) and (x := show(p), y := show(q)) and "…」" in x + y:
+            L = apart(*(re.sub(r"\\P|\n", " ", v) for v in (p, q)))  # 太長，會被截掉：只講不一樣的那幾處
+            out.append(
+                f"{k} "
+                + "、".join(f"「{h}{x}」 → 「{h}{y}」" for h, x, y in L[:4])
+                + (f"、還有 {len(L) - 4} 處" if len(L) > 4 else "")
             )
         else:
             out.append(f"{k} {show(p)} → {show(q)}")

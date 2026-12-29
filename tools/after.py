@@ -13,6 +13,10 @@ from index import flatten, norm
 from read import AMOUNT, UNIT, Reader, cross, short
 
 CODE = re.compile(r"(?<![a-z0-9])[a-z]{1,4}-?\d+[a-z]?(?![a-z0-9])")
+YEAR = r"(?<![\d.])(?:(?:19|20)\d\d|1[0-4]\d|[6-9]\d)"  # 西元或民國
+DATE = re.compile(
+    rf"{YEAR}([-/.])\d{{1,2}}\1\d{{1,2}}(?![\d.])|{YEAR}\s*年(?:\s*\d{{1,2}}\s*月)?(?:\s*\d{{1,2}}\s*日)?"
+)
 TEXTY = {"TEXT", "MTEXT", "ATTDEF", "INSERT", "DIMENSION", "ARC_DIMENSION", "MULTILEADER"}
 MANY = 12
 DRAWN = ("LINE", "LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE", "ELLIPSE", "SPLINE", "INSERT")
@@ -46,8 +50,8 @@ def written(e):
 
 
 def tokens(s):
-    """{怎麼寫: (數字, 單位) 或 代號}。1、2 這種太短的不算，到處都是。"""
-    s = norm(s)
+    """{怎麼寫: (數字, 單位) 或 代號}。1、2 這種太短的不算，到處都是；日期也不算，每張圖都有。"""
+    s = DATE.sub(" ", norm(s))
     T = {m[0].strip(): (float(m[1]), m[2] or "") for m in AMOUNT.finditer(s) if "." in m[1] or len(m[1]) >= 3}
     return T | {m[0]: m[0] for m in CODE.finditer(s)}
 

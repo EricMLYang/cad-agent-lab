@@ -33,8 +33,8 @@ from ezdxf.addons.drawing import RenderContext, config
 from ezdxf.addons.drawing.backend import Backend
 from ezdxf.addons.drawing.pipeline import BackendStage2d, ClippingStage2d, LinetypeStage2d
 from ezdxf.math import Vec2, Vec3
-from facts import say as tell_diff
-from ledger import squash
+from facts import apart, say as tell_diff
+from ledger import typable, squash
 from records import Dxf, spread
 from ezdxf.path import Command
 from ezdxf.render import hatching
@@ -1072,7 +1072,7 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
             )
         )
         warn.append(
-            f"底圖 {names} 跟上次有人看的時候不同。先跑 python cad.py rebase 舊底圖 新底圖 --ours {Path(path).name}，把改了哪裡寫進 review.json"
+            f"底圖 {names} 跟上次有人看的時候不同。先跑 python cad.py rebase 舊底圖 新底圖 --ours {typable(Path(path).name)}，把改了哪裡寫進 review.json"
         )
     if own := V["water"].get("given"):
         checks.insert(0, [False, f"放水用了指定的數字，不是圖上讀到的：{'、'.join(own)}"])
@@ -1362,12 +1362,12 @@ def told(h, c, layers, unit=""):
         for o, i, j, k, l in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
         if o != "equal"
     ]
-    if len(parts) > 3:
-        parts = [(plain(T[1])[:60], plain(T[2])[:60])]
+    if len(parts) > 3 or max(len(plain(v)) for v in T[1:3]) > 60:  # 整段說明只改一句：只拿那一句，前面留幾個字
+        parts = [(h + x, h + y) for h, x, y in apart(plain(T[1]), plain(T[2]))]
     say = (
-        "、".join(f"「{x}」改成「{y}」" if x and y else f"加了「{y}」" if y else f"拿掉「{x}」" for x, y in parts)
+        "、".join(f"「{x}」改成「{y}」" if x and y else f"加了「{y}」" if y else f"拿掉「{x}」" for x, y in parts[:4])
         or "字的格式改了"
-    )
+    ) + (f"，還有 {len(parts) - 4} 處，切換改之前、改之後看" if len(parts) > 4 else "")
     return (
         tuple(parts)
         if len(D) == 1 or all(d[0] in ("文字", "內容", "位置", "插入點", "對齊點", "寬度", "移動") for d in D)

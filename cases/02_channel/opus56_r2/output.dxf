@@ -493,7 +493,7 @@ $SKPOLY
   9
 $TDCREATE
  40
-2461403.1013425924
+2461405.188483796
   9
 $TDUCREATE
  40
@@ -501,7 +501,7 @@ $TDUCREATE
   9
 $TDUPDATE
  40
-2461403.1013425924
+2461405.1884953706
   9
 $TDUUPDATE
  40
@@ -933,11 +933,11 @@ $PSTYLEMODE
   9
 $FINGERPRINTGUID
   2
-{FE08639C-8F6E-473B-A235-20B6775794A2}
+{A4F291C1-C23B-4C31-B8FF-B73C84CCCDF7}
   9
 $VERSIONGUID
   2
-{804F819C-892D-498E-BECD-EED6BEB80D22}
+{98F426AB-6BCE-47B9-AF76-E1290E09A23B}
   9
 $EXTNAMES
 290
@@ -1327,9 +1327,9 @@ ISM
   0
 CLASS
   1
-ACDBPLACEHOLDER
+LAYOUT
   2
-AcDbPlaceHolder
+AcDbLayout
   3
 ObjectDBX Classes
  90
@@ -1343,9 +1343,9 @@ ObjectDBX Classes
   0
 CLASS
   1
-LAYOUT
+ACDBPLACEHOLDER
   2
-AcDbLayout
+AcDbPlaceHolder
   3
 ObjectDBX Classes
  90
@@ -54225,7 +54225,7 @@ AcDbMText
  71
 1
   1
-①上游銜接：現況溝底 12.60，新溝底 12.32，差 0.28 m，土溝端要不要漸變段或\P　護坦？\P②沒有地籍與地下管線資料；開挖比現況溝頂寬，會不會超出用地？\P③IP1、IP2 是折角（23°、11°），要不要改弧形或加高牆？\P④地表水從哪裡進溝？見 C-02 待設計者決定②。
+①上游銜接：現況溝底 12.60，新溝底 12.32，差 0.28 m，土溝端要不要漸變段或\P　護坦？\P②沒有地籍與地下管線資料；開挖比現況溝頂寬，會不會超出用地？\P③IP1、IP2 是折角（23°、11°），要不要改弧形或加高牆？\P④地表水從哪裡進溝？見 C-02 待設計者決定②。\P⑤這是水溝改善，不附平面布置圖、滯洪池標準圖、體積曲線圖、入流工、出流工、\P　鄰地銜接剖面圖；要不要提出流管制計畫？
   7
 TC
   0
@@ -55243,7 +55243,7 @@ DictionaryVariables
 280
 0
   1
-1.4.5 @ 2026-12-27T18:25:56.572626+00:00
+1.4.5 @ 2026-12-29T20:31:25.764556+00:00
   0
 LAYOUT
   5
@@ -55511,7 +55511,7 @@ DictionaryVariables
 280
 0
   1
-1.4.5 @ 2026-12-27T18:25:56.788547+00:00
+1.4.5 @ 2026-12-29T20:31:26.185313+00:00
   0
 ENDSEC
   0

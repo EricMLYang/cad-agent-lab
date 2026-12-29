@@ -38,6 +38,10 @@ W = t("溝寬 0.90 m，數量 2", 0, -6)
 w = [t(s, 6 + 4 * i, -6) for i, s in enumerate(("0.9", "90 cm", "900 mm", "1.90", "B22"))]
 [t("0.15", 3 * i, -20) for i in range(20)]
 S = t("牆厚 0.15", 0, -9)
+Y = [
+    t(s, 0, -12 - i)
+    for i, s in enumerate(("初稿 2026-12-29", "核定 2026-12-30", "民國 115 年 12 月 29 日", "115.12.29"))
+]
 n = m.add_linear_dim((0, 10), (0, 8), (5, 8), dimstyle="EZDXF").render().dimension
 d.saveas(T / "a.dxf")
 src = (T / "a.dxf").read_bytes()
@@ -76,6 +80,8 @@ L = left(f'swap("#{W}", "0.90", "1.00")')
 say([x["n"] for x in L.values()] == [3], "寫成 0.9、90 cm、900 mm 的也算，1.90 不算", L)
 L = left(f'swap("#{W}", "數量 2", "數量 3")')
 say(L == {}, "1、2 這種太短的數字不提醒", L)
+L = left(f'swap("#{Y[0]}", "2026-12-29", "不加")\nswap("#{Y[2]}", "民國 115 年 12 月 29 日", "照圖上")')
+say(L == {}, "日期不算舊的數字：每張圖的圖框都有", L)
 q = edit(f'swap("#{S}", "0.15", "0.20")')
 say("還寫在 20 處" in q.stdout and "太多了" in q.stdout, "太多的只說有幾處", q.stdout)
 q = edit(f'swap("#{A}", "22.72", "22.70")')

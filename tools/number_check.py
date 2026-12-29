@@ -1409,7 +1409,7 @@ def north(S, T, count):
 def check(path, need=None, D=None):
     """回傳（對不上的清單, 各種各對過幾個；.got 是對過的物件）。哪一種圖都要對的一定跑；專業的（水流、縱斷面、等高線…）看領域包寫了哪些。"""
     S, T, count, out = Sheet(path), list(tables(need)), Tally(), []
-    S.D = D = D or domain.of(path, S.doc)
+    S.D, count.sheet = (D := D or domain.of(path, S.doc)), S  # 要看哪些數字對過的，不用再讀一次圖
     for f in (typed_dims, sums, levels, levels_on, scales, rows, sheets, north, corners, *(f for _, f in D.checks())):
         out += f(S, T, count) or []
     B = briefs(need, count)

@@ -72,6 +72,21 @@ try:
     ok("圖上寫 φ12 cm，說 10 公分就寫 10", q["do"] and all(d[1:] == ["12", "10"] for d in q["do"]), q["do"])
     q = say("滿水位降低 5 公分")[0]
     ok("降低 5 公分：自己算出 22.55", q["do"] and {d[2] for d in q["do"]} == {"22.55"}, q["do"])
+    q = say("滿水位降 5 公分")[0]
+    ok("只說「降」也一樣", q["do"] and {d[2] for d in q["do"]} == {"22.55"} and not q["rest"], (q["do"], q["rest"]))
+    for x in ("孔口改 φ10", "放流孔改成 φ10 cm"):  # 講 φ 就是孔徑，不是孔底高；五六處寫的是同一個孔
+        q = say(x)[0]
+        ok(
+            f"{x}：知道是孔徑，每一處一起改",
+            len(q["do"]) >= 5 and not q["ask"] and not q["rest"],
+            (q["ask"], q["rest"]),
+        )
+    q = say("B2 溝底改 22.70，連動的一起改")[0]
+    ok(
+        "連動的一起改：一樣找到三處，另外記著後果要處理",
+        len(q["do"]) == 3 and q["follow"] == ["連動的一起改"] and not q["ask"] and not q["rest"],
+        (q["do"], q["ask"], q["rest"]),
+    )
     q = say("D-01 指北針刪掉")[0]
     ok(
         "沒寫字的圖塊也找得到",
@@ -131,6 +146,18 @@ try:
     ok("沒有人交代卻動了的，要列出來", c == 1 and "沒有人交代、也動了的 1 個" in o, o)
     c, o = run(f, "--with", 1, one("23.95"))
     ok("說明是跟著第 1 件改的，就不再列", "沒有人交代" not in o, o)
+
+    g = fresh("連動")
+    run(g, "B2 溝底改 22.70，連動的一起改")
+    c, o = run(g, "--do", 1)
+    told = [i["facts"] for i in review_page.build(g, since=None)[0]["items"] if i["type"] == "交辦"]
+    ok(
+        "他要連動的一起改，還沒有記改了什麼：交辦單和審圖頁都要講",
+        "還沒有記跟著改了哪幾個" in o and "還沒有記跟著改了哪幾處" in str(told),
+        (o, told),
+    )
+    c, o = run(g, "--with", 1, "沒有")
+    ok("看過了，真的沒有要跟著改的：記得下來", "看過了，沒有要跟著改的" in o and "還沒有記" not in o, o)
 
     # ---- 審圖頁：先確認懂不懂，改好的給前後 ----
     data, _ = review_page.build(f, since=None)

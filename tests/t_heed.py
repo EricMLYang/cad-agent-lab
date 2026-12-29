@@ -335,6 +335,42 @@ try:
     r, o = run(f, "--do", 1)
     h = {round(e.dxf.height, 3) for e in ezdxf.readfile(f).modelspace() if e.dxftype() == "TEXT"}
     t("　照著改得了", h == {4.2}, (h, o[-300:]))
+    # 「連動的一起改」：不是在說改哪裡，是要把後果也處理掉。拿出來另外記；只有這一句的、寫在引號裡的、說「不要」的都不拿
+    B = "B2 溝底改 22.70"
+    yes = [
+        "，連動的一起改",
+        "，相關圖說一併修正",
+        "，並同步修正相關圖面",
+        "並同步修正相關圖面",
+        "，其他有關的數字也要跟著改",
+        " 其餘相關圖說請一併更新",
+        "，后面该跟着改的也改一改",
+        "，受影響的坡度重算",
+        "，坡度跟著改",
+        "，滿水位、體積都跟著調整",
+        "，其他圖也要一致",
+        ", and update all related dimensions",
+        ", revise accordingly",
+    ]
+    got = {x: q for x in yes if (q := heed.follow(B + x))[0] != B or len(q[1]) != 1}
+    t("連動的一起改：各種講法都拿得出來", not got, got)
+    t("寫在前面也一樣", heed.follow("相關的地方請一起改，" + B)[0] == B)
+    no = [
+        "相關位置圖改成位置圖",
+        "有關單位改成主管機關",
+        "其他的照這樣改",
+        "把「相關圖說一併修正」這句拿掉",
+        "加註「相關尺寸請一併修正」",
+        "相關尺寸一併修正",
+        "連動的不要改，" + B,
+        B + "，其他相關的先不要動",
+        B + "，縱斷面先不要改",
+        "滿水位跟著溢流堰改成 22.65",
+        "配合現場調整為 22.70",
+        "影響範圍線改紅色",
+    ]
+    got = {x: q for x in no if (q := heed.follow(x)) != (x, [])}
+    t("不是這個意思的，一句都不拿", not got, got)
 finally:
     shutil.rmtree(T, ignore_errors=True)
 print(f"{good}/{n}")

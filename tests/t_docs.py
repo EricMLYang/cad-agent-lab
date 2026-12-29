@@ -119,24 +119,29 @@ gone = sorted(
     {f"{k}：{m}" for k, t in now.items() for m in re.findall(r"(?:tools|tests)/\w+\.py", t) if not (R / m).exists()}
 )
 say(not gone, "文件提到的程式檔都在", gone)
-# 實用度：最新那份紀錄的十三個分數加起來，要等於它自己、README 和 HANDOFF 寫的總分。第 13 項是五件事各 0～2 分，其他的只有 0、2、4、7、10
+# 實用度：最新那份紀錄每一項的分數加起來，要等於它自己、README 和 HANDOFF 寫的總分；有哪幾項、叫什麼，照能力等級那一份
+# 智能需求是五件事各 0～2 分，其他的只有 0、2、4、7、10
 last = sorted((R / "docs/測試紀錄").glob("*_實用度.md"))[-1]
-mark = re.findall(r"^\| (\d+) [^|]+ \| \*\*(\d+)\*\* \|", last.read_text(encoding="utf-8"), re.M)
-total = str(sum(int(b) for _, b in mark))
+rule = (R / "docs/能力等級.md").read_text(encoding="utf-8")
+items = re.findall(r"^\| \*\*(\d+) ([^*]+)\*\*", rule, re.M)
+full = 10 * len(items)
+mark = re.findall(r"^\| (\d+) ([^|]+?) \| \*\*(\d+)\*\* \|", last.read_text(encoding="utf-8"), re.M)
+total = str(sum(int(b) for *_, b in mark))
 wrote = {
     f.name: re.findall(p, f.read_text(encoding="utf-8"))[:1]
     for f, p in (
-        (last, r"\*\*(\d+) 分，滿分 130"),
-        (R / "README.md", r"實用度：(\d+) 分，滿分 130"),
-        (R / "docs/HANDOFF.md", r"自己評 (\d+) 分"),
+        (last, rf"\*\*(\d+) 分，滿分 {full}\b"),
+        (R / "README.md", rf"實用度：(\d+) 分，滿分 {full}\b"),
+        (R / "docs/HANDOFF.md", rf"自己評 (\d+) 分（滿分 {full}\b"),
     )
 }
 say(
-    [a for a, _ in mark] == [str(i) for i in range(1, 14)]
-    and {b for a, b in mark if a != "13"} <= {"0", "2", "4", "7", "10"}
-    and all(int(b) <= 10 for _, b in mark)
+    len(items) > 10
+    and [(a, k) for a, k, _ in mark] == items
+    and {b for _, k, b in mark if k != "智能需求"} <= {"0", "2", "4", "7", "10"}
+    and all(int(b) <= 10 for *_, b in mark)
     and all(v == [total] for v in wrote.values()),
-    "實用度的總分跟十個面向加起來一樣，三個地方寫的都一致",
+    "實用度的總分跟每個面向加起來一樣，面向照能力等級那一份，三個地方寫的都一致",
     (mark, total, wrote),
 )
 print(f"{sum(r)}/{len(r)}")

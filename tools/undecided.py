@@ -80,8 +80,10 @@ def listed(R):
     out, seen = [], set()
     for head, L in B:
         P = [(no, t, r) for r in L for no, t in clauses(r["text"])]
-        if not any(no for no, *_ in P):
-            P = [("", head + "：" + " ".join(t for _, t, _ in P), L[0])]
+        if not any(no for no, *_ in P):  # 只有一條的，前面有編號就是那一條，沒有編號才整欄算一條
+            t = " ".join(t for _, t, _ in P)
+            m = re.match(r"\s*[（(]?(\d{1,2})[)）.、]\s*(?=\D)", t)
+            P = [(m[1], t, L[0]) if m else ("", head + "：" + t, L[0])]
         for no, t, r in P:
             body = re.sub(r"^[（(]?(?:\d{1,2}|[①-⑳])[)）.、]?\s*", "", t) if no else t
             body = "".join(s for s in re.findall(r"[^。]+。?", body) if not SKIP.match(s.strip())).strip()

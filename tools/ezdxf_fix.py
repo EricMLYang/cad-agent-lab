@@ -1,23 +1,45 @@
-"""ezdxf 1.4.5 轉圖的六個毛病在這裡補，preview.py 和 review_page.py 共用。
+"""ezdxf 1.4.5 轉圖的七個毛病在這裡補，preview.py 和 review_page.py 共用。
 1. 視窗裡的線型比例算反，虛線會密到像實線。
 2. 文字的遮罩（跟背景同色）完全不畫，圖上會看到線穿過字，AutoCAD 裡其實不會。
 3. 圖塊（包括外部參照）所在的圖層凍結時，應該整塊看不到，它照樣畫。只是關閉的話，塊裡別層的東西本來就還在。
 4. 填充線的起點它會加一點亂數，同一張圖每次轉出來都差一點點，沒辦法拿畫面證明「別的都沒動」。
 5. 填色時哪個圈是洞，它只比外框，「配置」「西側」「圓」的口會整個塗黑。
-6. 每一個視窗都把整個模型空間重畫一次，框外看不到的也畫。大樓圖一張圖紙十幾個視窗，要等好幾分鐘。"""
+6. 每一個視窗都把整個模型空間重畫一次，框外看不到的也畫。大樓圖一張圖紙十幾個視窗，要等好幾分鐘。
+7. 同時查圖、畫圖的時候，兩邊第一次用到同一個字，字型只讀到一半就拿去用，偶爾會當掉。"""
 
-import copy, math
+import copy, functools, math, threading
 import numpy as np
 import shapely
 from ezdxf import bbox, npshapes
 from ezdxf.addons.drawing.frontend import UniversalFrontend
 from ezdxf.addons.drawing.pipeline import RenderPipeline2d
 from ezdxf.colors import aci2rgb
+from ezdxf.fonts.ttfonts import TTFontRenderer
 from ezdxf.math import Vec2
 from ezdxf.render import hatching
 from handoff_check import words
 
 hatching._jiggle_factor = lambda: 0.0006  # 原本是 0.0003 到 0.001 的亂數
+FONT = threading.RLock()
+
+
+def alone(name, seen=None):
+    """第一次讀這個字的時候只准一個人讀；讀過的字不用等。"""
+    old = getattr(TTFontRenderer, name)
+
+    @functools.wraps(old)
+    def f(self, *a, **k):
+        if seen and a and a[0] in getattr(self, seen, ()):
+            return old(self, *a, **k)
+        with FONT:
+            return old(self, *a, **k)
+
+    setattr(TTFontRenderer, name, f)
+
+
+alone("__init__")
+alone("get_glyph_path", "_glyph_path_cache")
+alone("get_glyph_width", "_glyph_width_cache")
 
 
 def orient(paths):

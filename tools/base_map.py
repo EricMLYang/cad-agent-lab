@@ -73,6 +73,7 @@ SIZED = re.compile(  # 寫了單位的長度：1590mm、1540×600×2750mm、12.5
 )
 SCALE = re.compile(r"(?<![A-Za-z\d.:：/])1\s*[:：/]\s*(\d+)(?![\d.:/])")
 SLOPE = re.compile(r"(?i)坡|勾配|洩水|slope|grade|fall|(?<![a-z])[si]\s*[=＝]")  # 1/100 是坡度，不是比例
+NAMED = re.compile(r"(?i)圖|剖面|scale|plan|section|detail|elevation")  # 「A-A 剖面圖 S=1:20」是圖名，S 是比例
 
 
 def matched(texts, D):
@@ -230,7 +231,12 @@ def units(doc, B, E, shown=0):
     if u in scale:
         vote[u] += 8
         clue.append(f"圖上寫「{'」「'.join(eg)}」，標註量到的剛好是這個數字，一個單位就是一{UNIT[u][0]}")
-    N = {int(x) for t in B.txt if not SLOPE.search(t[4]) for x in SCALE.findall(t[4])}
+    N = {
+        int(x)
+        for *_, t in (t[:5] for t in B.txt)
+        if not SLOPE.search(t) or NAMED.search(t) and domain.title(t)
+        for x in SCALE.findall(t)
+    }
     N = {n for n in N if 2 <= n <= 5000 and nice(n / 1000)}
     if N and len(H) >= 5:  # 圖名寫 1:20，字高 60 是公釐才會印成 3 mm
         h = float(np.median(H))

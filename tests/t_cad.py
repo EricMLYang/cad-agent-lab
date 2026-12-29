@@ -1,6 +1,6 @@
 """統一入口 cad.py：每個指令都接得到、結束碼對、出錯時圖不動；開案、改、查、審、收回覆、退回，整條走一遍。"""
 
-import argparse, contextlib, hashlib, io, json, os, subprocess, sys, tempfile
+import argparse, contextlib, hashlib, io, json, os, re, subprocess, sys, tempfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -282,6 +282,38 @@ say(
     "不只一張：列出來讓人挑，不噴錯誤訊息",
     [e[-200:] for _, _, e in C],
 )
+C = [run("map", Y / "圖.dxf", k) for k in ("--domain", "--unit")] + [run("map", "--domain", "--json", Y / "圖.dxf")]
+say(
+    all(c == 2 and "後面要寫東西" in e and "Traceback" not in e for c, _, e in C),
+    "--domain、--unit 後面忘了寫：說要寫什麼",
+    [e[-120:] for *_, e in C],
+)
+A, B = run("map", Y / "圖.dxf", "--unit=公釐"), run("map", Y / "圖.dxf", "--unit", "公釐")
+os.environ.pop("CAD_UNIT", None)
+last = lambda o: o[o.index("單位：") :]  # 前面那行「建好索引」只有第一次會印
+say(
+    last(A[1]) == last(B[1]) and A[0] == B[0] == 0 and "照指定的" in A[1],
+    "--unit=公釐 跟 --unit 公釐 一樣",
+    A[1][-200:] + A[2],
+)
+C = [run(v, "--help")[1] for v in ("form", "find", "log", "marks", "check")]
+say(all("--domain" in o and "--unit" in o for o in C), "每個指令的說明都列出共用的選項", [o[-120:] for o in C])
+# 假裝什麼套件都沒裝：提示要列出 pyproject 寫的每一個，少一個他裝完還是不能用
+Z = T / "剛抓下來"  # 旁邊沒有 .venv，不然它會自己換過去
+Z.mkdir()
+[(Z / k).write_bytes((R / k).read_bytes()) for k in ("cad.py", "pyproject.toml")]
+q = subprocess.run([sys.executable, "-I", "-S", Z / "cad.py", "map", X / "x.dxf"], capture_output=True, text=True)
+need = re.findall(r'^ +"([\w-]+)[<>=]', (R / "pyproject.toml").read_text(encoding="utf-8"), re.M)
+o = q.stdout + q.stderr
+say(
+    q.returncode and len(need) > 6 and "uv sync" in o and all(re.search(rf"\b{n}\b", o) for n in need),
+    "套件沒裝：說怎麼裝，每一個都有列",
+    (need, o[-300:]),
+)
 c, o, e = run("doctor", "--json")
-say({"Python", "ezdxf", "git", "真的 CAD"} <= {x["name"] for x in json.loads(o)}, "看這台電腦缺什麼", e)
+say(
+    {"Python", "git", "真的 CAD", *need} <= {x["name"] for x in json.loads(o)},
+    "看這台電腦缺什麼，要裝的套件每一個都有看",
+    e,
+)
 print(f"{sum(r)}/{len(r)}")

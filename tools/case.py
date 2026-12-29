@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import domain
+from ledger import typable
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -87,7 +88,7 @@ def main_new(argv=None):
         f"開好了：{d}\n  專業知識：{D.name}{'（看需求裡的字自動選的，不對就改 case.toml）' if seen else ''}\n  對方給的檔放 {d / '需求'}（原檔不改；要改對方的圖就直接 edit，會自動複製一份出來）"
         + "".join(f"\n  {w}" for w in twice)
         + (f"\n  動手前先讀：{'、'.join(read)}" if read else "")
-        + f"\n  收到底圖：python cad.py map 底圖.dwg，要拿來畫就 python cad.py base 底圖.dwg {d / '判讀'}\n  圖畫好：python cad.py check 圖.dxf，再 python cad.py review 圖.dxf"
+        + f"\n  收到底圖：python cad.py map 底圖.dwg，要拿來畫就 python cad.py base 底圖.dwg {typable(d / '判讀')}\n  圖畫好：python cad.py check 圖.dxf，再 python cad.py review 圖.dxf"
     )
     return 0
 
@@ -99,6 +100,7 @@ NEED = {
     "shapely": "面積、碰撞",
     "matplotlib": "轉成圖片和 PDF",
     "pillow": "切小圖",
+    "pypdf": "讀他在 PDF 上畫的註解",
 }
 
 

@@ -505,6 +505,15 @@ def order(say):
     return {"say": say}
 
 
+typable = lambda s: f'"{s}"' if " " in str(s) else str(s)  # 印出來讓人照打的，中間有空格要加引號
+
+
+def same(a, b):
+    """是不是同一個人：中間的空格、「技師」這種稱呼，有沒有寫都算。"""
+    bare = lambda s: re.sub(r"\s|技師|建築師|工程師|先生|小姐|女士", "", s or "") or s
+    return bare(a) == bare(b)
+
+
 def parse(text):
     """審圖頁複製出來的文字。經過 LINE 或信箱，空白和換行會變，只認結構。"""
     m = re.search(r"版本\s*([0-9a-f]{8})(?:-([0-9a-f]{6}))?", text)
@@ -640,7 +649,7 @@ def after(dxf, p, r):
         )
         out.append(
             f"{k}：每一條都要回，照改，或不改和理由"
-            + (f"。改完跑 python cad.py marks {dxf} 對一次" if t["標出來的"] else "")
+            + (f"。改完跑 python cad.py marks {typable(dxf)} 對一次" if t["標出來的"] else "")
         )
     if t["看不出來"]:
         out.append(f"{n('看不出來')}：{who}看不出來。在 review.json 補上根據（cite、from、calc），再問一次")
@@ -648,14 +657,14 @@ def after(dxf, p, r):
         out.append(f"{n('沒回答')}還沒有回答")
     if K := re.findall(r"[^\s=]+=-?[\d.]+", r.get("tried", "").split("→")[0]):
         out.append(
-            f"{who}試改過 {'、'.join(K)}，不是決定。要用的話先看整套會怎樣：python cad.py pour {dxf} --try {' '.join(K)}"
+            f"{who}試改過 {'、'.join(K)}，不是決定。要用的話先看整套會怎樣：python cad.py pour {typable(dxf)} --try {' '.join(K)}"
         )
     if t["決定"]:
         out.append("決定好的寫回圖上的「待設計者決定」和 notes.md：誰、哪一天、決定什麼")
     out.append(
         f"{who}沒有說核可，還不能交件。不要替{who}說"
         if not r.get("ok")
-        else f"{who}勾了核可：python cad.py approve {Path(dxf).parent} --by {who}，再 deliver"
+        else f"{who}勾了核可：python cad.py approve {typable(Path(dxf).parent)} --by {typable(who)}，再 deliver"
         if not any(t[k] for k in ("要改", "標出來的", "看不出來", "沒回答"))
         else f"{who}勾了核可，但上面還有沒處理完的，這一版不能算核可"
     )

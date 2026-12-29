@@ -5,7 +5,8 @@
 | 包 | 管什麼 | 還沒有的 |
 |---|---|---|
 | [`tw-base`](tw-base/pack.toml) | 看懂台灣的圖：圖層怎麼認、同一個東西有哪些叫法、官方地形圖編碼、坐標系 | 台灣事務所的真實底圖沒試過 |
-| [`tw-site-drainage`](tw-site-drainage/pack.toml)（預設） | 建築基地排水：該附的圖、圖名、比例、要問的事、放水要讀的寫法 | 逕流量怎麼算、歷線演算 |
+| [`tw-site-drainage`](tw-site-drainage/pack.toml)（預設） | 建築基地排水：該附的圖、圖名、比例、要問的事、放水要讀的寫法 | 歷線演算。桃園、臺北以外的縣市規定 |
+| [`tw-taoyuan-drainage`](tw-taoyuan-drainage/pack.toml) | 桃園市的基地排水，疊在 `tw-site-drainage` 上面：桃園自己的最小體積和放流量、排水報告檢核表 74 格、桃園版計畫書要附的圖 | 桃園自己的出流管制模組，要到水務局的網站算 |
 | [`tw-soil-water`](tw-soil-water/pack.toml) | 山坡地水土保持計畫：圖名、比例、設施的圖層和顏色 | 水理、泥砂和穩定的公式 |
 | [`tw-architecture`](tw-architecture/pack.toml) | 建築平面：找東西、認圖層、問問題 | **建築技術規則**，不能拿來查法規 |
 
@@ -28,6 +29,9 @@ python cad.py --domain tw-soil-water check 圖.dxf  # 只這一次換
 | `layer`、`codes`、`grid` | `map`、`base` 認得出圖層、坐標系和單位 |
 | `use` 怎麼看待底圖上的東西 | `check` 知道什麼不能撞、什麼可以接 |
 | `sheet`、`rule`、`source` | `check` 查少了哪張圖；`know` 查規定，附出處 |
+| `limit` | 法定的最小、最大值：什麼條件適用、算式、出處。`check`、`review` 會自動比，圖上缺數字就說沒有算 |
+| `form` | 審查單位的檢查表，照原文一格一格放。`form` 會說有、不合、沒找到、要人看、另外附、不適用；`when` 是有哪些字這一格才適用，`paper` 是不在圖上、要另外附的 |
+| `detect`、`maybe` | 圖上有哪些字，就知道是這一種，不用人選。`maybe` 是只能算「可能是」的字 |
 | `severe`、`ask` | 審圖頁一定要問到的事。`when` 是圖上有哪些字才問，`by` 是程式查過哪一種就不用再問人，`unless` 是整套圖都找不到這些字才問（像有池子卻沒提地下水位），`see` 是帶他到圖上哪裡看，`source` 是為什麼要問 |
 | `pour` | 放水：圖上的「孔口 φ12 cm」是哪一個數字、有哪些叫法、沒寫時用什麼常用值 |
 | `checks` 自己寫的檢查 | `check` 一起跑 |
@@ -37,7 +41,10 @@ python cad.py --domain tw-soil-water check 圖.dxf  # 只這一次換
 1. `python cad.py domain new 代號`，會放在 `work/domains/`，不進 git。事務所自己的習慣放那裡就好；要公開的才搬到這個資料夾。好幾台電腦要共用，就把環境變數 `CAD_DOMAINS` 設成共用的資料夾，新的包會建在那裡。
 2. 照 `pack.toml` 裡的註解填，用不到的整段刪掉。看得懂的例子是 `tw-soil-water`，它也有自己寫的檢查 `checks.py`。
 3. **有數字的規定都要有出處**：哪份文件、哪個機關、哪一天、哪一頁。`python cad.py domain check 代號` 會查，缺一個就不過。
-4. 找一張真的圖跑 `map`、`check`、`review`，看圖層認得對不對、有沒有誤報。跟水有關的再跑 `pour`：讀不到的數字它會列出來，也會說補哪一行。
-5. 出處超過 180 天沒再對過會提醒。
+4. **審查單位有檢查表的，先放檢查表。** 領域包只查得到放進去的東西：拿沒放過的檢查表去考，第一次只查得到一到六成。放完跑 `python cad.py form 圖.dxf`，逐格看它說得對不對。
+5. 找一張真的圖跑 `map`、`check`、`review`，看圖層認得對不對、有沒有誤報。跟水有關的再跑 `pour`：讀不到的數字它會列出來，也會說補哪一行。
+6. 出處超過 180 天沒再對過會提醒。
+
+同一個名字寫在後面的包，就蓋過前面的。只有這個案子不一樣的，直接寫在案子的 `case.toml`，寫法一模一樣。
 
 **別人給的包，先看過再放進來。** 包裡的 `checks.py` 是程式，跑 `check` 就會執行。

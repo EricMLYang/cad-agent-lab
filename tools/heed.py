@@ -31,6 +31,52 @@ RX = re.compile("|".join(sorted(map(re.escape, IDLE), key=len, reverse=True)) + 
 CJK = r"[\u4e00-\u9fff]"
 
 
+# 「連動的一起改」「相關圖說一併修正」：不是在說改哪裡，是要我們把後果也處理掉
+_VERB = r"(?:修正|修改|更正|更新|訂正|調整|處理|檢討|重算|重畫|改)(?:一改|修正|修改|調整|更新|重算)?"
+_LINK = r"(?:有?連動|相關聯?|有?關聯|有關|(?:會?受|有)?影響到?|牽[涉連]到?|對應|該跟[著着][動變改])"
+_WHAT = r"(?:[到的之和與及、]|地方|部分|數字|數值|數據|尺寸|坡度|深度|溝深|水深|體積|容量|面積|標高|高程|平面圖?|[縱橫]?[斷剖]面圖?|詳圖|索引圖?|圖面|圖說|圖紙|圖表?|表格?|計算書?|內容|項目|位置|文字|說明|標註|欄位)*"
+_ADV = r"(?:都|也|皆|全部|全|一起|一併|一並|同步|同時|跟[著着]|順便|配合|再|要|得|須|需|應|請|麻煩|自動)*"
+_REST = r"(?:其[他它餘]|別)的?"
+FOLLOW = re.compile(
+    r"(?:^|(?<=[，,。；;、\s])|(?=[並且]))(?:[並且請後后面]|麻煩|還有)*(?:"
+    + "|".join(
+        (
+            rf"(?:{_REST})?{_LINK}{_WHAT}{_ADV}{_VERB}",
+            rf"{_ADV}{_VERB}(?:{_REST})?{_LINK}{_WHAT}",
+            rf"(?:(?![不別勿先未除])[\u4e00-\u9fffA-Za-z0-9、]){{0,14}}?(?:也|都|要|請)*(?:跟[著着]|連動|配合|同步)(?:一起|一併|也|要)*{_VERB}",
+            rf"{_REST}{_WHAT}{_ADV}(?:一致|對得?起來|對得上)",
+        )
+    )
+    + r")(?:好|掉|一下|過來|即可|就好|喔|哦|吧|謝謝)*(?=$|[，,。；;、！!\s])"
+    + r"|(?:,|;|\band\b|\s)+(?:please |also )*(?:update|revise|change|adjust|correct|fix) (?:all |the |any |other )*(?:related|affected|associated|corresponding|dependent|linked)\b[a-z ,&/]*(?=$|[.;])"
+    + r"|(?:,|;|\band\b|\s)+(?:please |also )*(?:update|revise|change|adjust) (?:everything |the rest |others? )?accordingly(?=$|[.;,])",
+    re.I,
+)
+
+
+def follow(say):
+    """(拿掉「連動的一起改」以後的話, 拿掉的那幾句)。只剩這一句的不拿：他沒有說改什麼，要問。"""
+    t, got = say or "", []
+    if not re.search(
+        r"連動|连动|相關|相关|關聯|关联|有關|有关|影響|影响|牽|牵|對應|对应|跟著|跟着|配合|同步|一致|對|对|related|affected|associated|corresponding|dependent|linked|accordingly",
+        t,
+        re.I,
+    ):
+        return t, []
+    u = trad(t)  # 一個字換一個字，位置不會變
+    if len(u) != len(t):
+        return t, []
+    quoted = [m.span() for m in re.finditer(r"「[^」]*」|『[^』]*』|\"[^\"]*\"", u)]
+    spans = [m.span() for m in FOLLOW.finditer(u) if not any(a <= m.start() < b for a, b in quoted)]
+    left = t
+    for a, b in reversed(spans):
+        left, got = left[:a] + " " + left[b:], [t[a:b].strip(" ,;，；、"), *got]
+    left = re.sub(r"^[\s，,、；;。並且]+|[\s，,、；;並且]+$", "", left)
+    if not got or not re.search(r"[A-Za-z0-9\u4e00-\u9fff]", RX.sub("", trad(left))):
+        return t, []
+    return left, got
+
+
 def plain(say):
     return " ".join(literal.quotes(trad(say)).split())
 
@@ -56,6 +102,8 @@ def rest(
             strike(*m.span())
     for m in re.finditer(rf"([φΦ⌀]?)(?<![\d.])({FEET}|{NUM})\s*(公尺|公分|公釐|cm|mm|m(?![a-z]))?", t, re.I):
         if re.fullmatch(FEET, m[2]) or not any(left[m.start(2) : m.end(2)]):
+            if m[1] and any(re.search("[φΦØø⌀∅]", x or "") for x in own):  # 數字用到了，圖上那裡也是寫 φ
+                strike(*m.span(1))
             continue
         v, u = abs(val(m[2])), (m[3] or "").lower()
         for x, unit in nums:
@@ -69,7 +117,7 @@ def rest(
                 strike(m.start(), m.end())
     if step and (
         m := re.search(
-            rf"(加|挖|降|下降|調|抬|提|墊|升|放|增|縮|減|改)[深低高大寬長厚加小短少窄]\s*(?:了|約)?\s*{NUM}\s*(?:公尺|公分|公釐|cm|mm|m(?![a-z]))?",
+            rf"(?:(?:加|挖|降|下降|調|抬|提|墊|升|放|增|縮|減|改)[深低高大寬長厚加小短少窄]|[降升抬墊])\s*(?:了|約)?\s*{NUM}\s*(?:公尺|公分|公釐|cm|mm|m(?![a-z]))?",
             t,
             re.I,
         )

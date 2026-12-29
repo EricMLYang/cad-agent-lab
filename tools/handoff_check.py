@@ -554,6 +554,12 @@ def beside(F):
     return [q["name"] for i in I for q in i.meta["sheets"]], [l for t in T for l in (t or "").splitlines() if l.strip()]
 
 
+def sentences(w):
+    """一段說明折成好幾行的，接回一句一句。新的一條（1.、①、(2)）另起一句。"""
+    L = re.split(r"(?<=[。；？！])\s*|\n(?=\s*(?:[(（]?\d+[.)、）]|[①-⑳]))", w)
+    return [t for q in L if (t := re.sub(r"\s*\n\s*", "", q).strip())]
+
+
 def check(path, mates=()):
     doc = sized(path)
     msp = doc.modelspace()
@@ -605,15 +611,14 @@ def check(path, mates=()):
     ]
     D = domain.of(path, doc)
     r["domain"] = D.ids
-    lines = [
-        t
+    words_ = [
+        e.dxf.text if e.dxftype() == "TEXT" else e.plain_text()
         for l in doc.layouts
         for _, _, e in pieces(l)
         if e.dxftype() in ("TEXT", "MTEXT")
-        for w in [e.dxf.text if e.dxftype() == "TEXT" else e.plain_text()]
-        for t in w.splitlines()
-        if t.strip()
     ]
+    lines = [t for w in words_ for t in w.splitlines() if t.strip()]
+    whole = [t for w in words_ if "\n" in w for t in sentences(w)]
     names, more = beside(mates)
     names, lines = [*doc.layout_names(), *names], lines + more
     titles = [t for t in lines if domain.title(t) and re.search("圖|剖面|斷面|曲線", trad(t))]
@@ -626,8 +631,8 @@ def check(path, mates=()):
         if D.picked
         else "沒有人選過用哪幾包領域知識，圖上也認不出來（加 --domain 包的名稱，或寫進 case.toml 的 domains）"
     )  # 沒有清單可以對，就是沒查，不能說都有
-    r["sheets_missing"] = D.lacking([*names, *titles], lines) if r["sheets_due"] else None
-    r["sheets_excused"] = D.excused([*names, *titles], lines) if D.picked else []
+    r["sheets_missing"] = D.lacking([*names, *titles], [*whole, *lines]) if r["sheets_due"] else None
+    r["sheets_excused"] = D.excused([*names, *titles], [*whole, *lines]) if D.picked else []
     r["blocks"] = dict(Counter(e.dxf.name for e in ins).most_common())
     r["attribs"] = sum(len(e.attribs) for e in ins)
     pl = [e for e in ents if e.dxftype() == "LWPOLYLINE" and e.dxf.layer in ("A-WALL", "A-COLS", "C-STRC")]

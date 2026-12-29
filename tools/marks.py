@@ -12,7 +12,8 @@
     --no 3 "業主說維持原案"   第 3 件不改，寫理由
     --drop 4                不是交辦，拿掉
     --do 2                  第 2 件只是換字或刪掉，直接照清單改（會存版本，只准動那幾個）
-    --with 2 "#9A1,#9A2"     這幾個是因為第 2 件才跟著改的，像坡度、表格裡的數字
+    --with 2 "#9A1,#9A2"     這幾個是因為第 2 件才跟著改的，像坡度、表格裡的數字。真的沒有要跟著改的，寫 --with 2 沒有
+他說「連動的一起改」，會另外記著：改完還沒寫 --with，交辦單和審圖頁都會講。
 他在 CAD 改好一處，要「其他的照這樣」：把他改過的檔和這句話一起給，程式會找出還有哪些跟那一處一樣。
 要問的先問，不要猜。清單存在圖旁邊的 圖名_交辦.json；審圖頁會帶著它，他看得到你懂了什麼、改了什麼。"""
 
@@ -24,6 +25,7 @@ import numpy as np, shapely
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import heed, literal
 from han import trad
+from ledger import typable
 from names import (
     BARE,
     CODE,
@@ -255,13 +257,13 @@ def hear(say, known=lambda s: False):
     X = rf"「[^」]+」|{FEET}|[φΦ⌀]?{NUM}(?:\s*[%:：/]\s*{NUM})?|[A-Za-z]{{1,3}}-?\d{{1,3}}"
     M = r"\s*(公尺|公分|公釐|cm|mm|m(?![a-z]))?"
     bare = lambda x: x.strip("「」 ")
-    step = rf"(加深|挖深|降低|下降|調低|抬高|提高|墊高|升高|調高|加大|放大|加寬|加長|加高|加厚|增加|縮小|縮短|減少|減小|改窄|改短)\s*(?:了|約)?\s*({NUM}){M}"
+    step = rf"(加深|挖深|降低|下降|調低|抬高|提高|墊高|升高|調高|加大|放大|加寬|加長|加高|加厚|增加|縮小|縮短|減少|減小|改窄|改短|[降升抬墊](?=\s*(?:了|約)?\s*{NUM}\s*(?:公|cm|mm|m)))\s*(?:了|約)?\s*({NUM}){M}"
     quoted = lambda m: t.rfind("「", 0, m.start()) > t.rfind("」", 0, m.start())
     if m := next((m for m in re.finditer(step, t, re.I) if not quoted(m) and not known(m[0])), None):
         out |= {
             "kind": "改",
             "step": val(m[2]) * (UNIT[m[3].lower()] if m[3] else 1),
-            "down": m[1] in ("降低", "下降", "調低", "縮小", "縮短", "減少", "減小", "改窄", "改短"),
+            "down": m[1] in ("降", "降低", "下降", "調低", "縮小", "縮短", "減少", "減小", "改窄", "改短"),
             "deep": m[1] in ("加深", "挖深"),
         }
     elif m := re.search(rf"({X}){M}\s*(?:{SAME})\s*({X}){M}", t, re.I):
@@ -584,9 +586,12 @@ def homes(R, rows):
 
 
 # ---- 一筆 → 指的是誰、要變成什麼 ----
+core = lambda q: heed.follow(q.get("say", ""))[0]
+
+
 def settle(R, q):
     """q 是收進來的一筆。補上 sheet、box、ents、kind、was、to、do（照這樣換字）、ask。程式猜的，看過的人說了算。"""
-    say = q.get("say", "")
+    say, q["follow"] = heed.follow(q.get("say", ""))  # 「連動的一起改」不是在說改哪裡，另外記
     tight = lambda s: re.sub(r"\s", "", clean(trad(s))).casefold()
     h = hear(say, lambda s: any(tight(s) in tight(x) for _, x in literal.lines(R)))
     free = not (q.get("area") or q.get("line") or q.get("point") or q.get("ents") or q.get("like"))
@@ -929,7 +934,7 @@ def match_(R, q, S, I, say):
 
 def unsaid(R, q, S, I, T, h):
     """要直接動手的，他說的每一個字都要用到；沒用到的記在 rest，那一件就不能直接改。"""
-    say = q.get("told") or q.get("say", "")
+    say = heed.follow(q.get("told") or q.get("say", ""))[0]
     if not say or q["ask"] or not S or not (q["do"] or q.get("set") or q["kind"] == "刪" and q["ents"]):
         return
     tags = list(dict.fromkeys([*(d[0] for d in q["do"]), *(d[0] for d in q.get("set", [])), *q["ents"]]))
@@ -1020,7 +1025,7 @@ def letters(R, q, S, F):
     if len(L) == 1 and o["sure"]:
         tag = R.tag(o["r"])
         if all(re.fullmatch(rf"[φΦ⌀]?{NUM}", x) for x in (o["old"], o["new"])):
-            before = (literal.split(q.get("say", "")) or [""])[0]
+            before = (literal.split(core(q)) or [""])[0]
             neu, sure = fitted(
                 o["new"], q.get("unit", ""), o["old"], o["r"]["text"], has(before, o["old"].strip("φΦ⌀"))
             )
@@ -1028,7 +1033,7 @@ def letters(R, q, S, F):
                 scale(q, option(R, at.name, [i], o["old"]), o["old"], neu, o["new"])
                 return at, []
             o["new"] = neu
-        o["new"] = q["to"] = literal.typed(q.get("say", ""), o["new"])
+        o["new"] = q["to"] = literal.typed(core(q), o["new"])
         q["do"], q["ents"] = [[tag, *literal.raw_of(o["r"]["text"], o["old"], o["new"])]], [tag]
         n = shared(R, o["r"]) if "." in tag else 1
         if n > 1:
@@ -1066,7 +1071,7 @@ def whole_(R, q, L):
     X = [(r, x) for r, x in literal.lines(R) if literal.within(o["old"], x) and (not on or r["id"] in on)]
     names_ = {x.casefold() for _, x in literal.lines(R) if len(x) <= 14 and x.casefold() != o["old"].casefold()}
     names_ = {n for n in names_ if literal.within(o["old"], n)}
-    new, hit, odd = literal.typed(q.get("say", ""), o["new"]), [], []
+    new, hit, odd = literal.typed(core(q), o["new"]), [], []
     for r, x in X:
         y = x.casefold()
         for n in names_:
@@ -2463,7 +2468,7 @@ def shown(f, say):
         out |= {
             "say": f"參考圖 {f.name} 的{o['say']}",
             "there": [option(N, *p[1:])["ents"][0] for p in P],
-            "look": f'python cad.py look {f} "{o["ents"][0]}" --pad 3',
+            "look": f'python cad.py look {typable(f)} "{o["ents"][0]}" --pad 3',
         }
     return out
 
@@ -2753,6 +2758,17 @@ def tell(L, D=None, new=None, note=()):
                 + (f"，連動 {len(s['also'])} 個" if s["also"] else "")
                 + ("　✓ 跟他說的一樣" if s["ok"] else "　**改了，但跟他說的不一樣**" if s["ok"] is False else "")
             )
+        if q.get("follow"):
+            w = "、".join(f"「{x}」" for x in q["follow"])
+            out.append(
+                f"   他說{w}：看過了，沒有要跟著改的"
+                if q.get("alone")
+                else f"   他說{w}：上面那幾個就是跟著改的"
+                if s and s["also"]
+                else f'   **他說{w}，還沒有記跟著改了哪幾個**：看 edit 列的舊數字、check 的新毛病。改了的 --with {q["n"]} "#…,#…"，真的沒有就 --with {q["n"]} 沒有'
+                if s and (s["hit"] or s["near"])
+                else f"   他說{w}：先改這幾處，再看 edit 列的舊數字、check 的新毛病，一起改"
+            )
     if D:
         todo = [
             q["n"]
@@ -2806,6 +2822,11 @@ def asks(L, D=None):
             bad = s["ok"] is False or s["left"]
             if s["also"]:
                 facts.append(f"跟著改的還有 {len(s['also'])} 處")
+            elif q.get("follow"):
+                w = "、".join(f"「{x}」" for x in q["follow"])
+                facts.append(
+                    f"他說{w}：" + ("看過了，沒有要跟著改的" if q.get("alone") else "**還沒有記跟著改了哪幾處**")
+                )
             if s["left"]:
                 facts.append(f"還有 {len(s['left'])} 處沒有改到：{'、'.join(s['left'][:6])}")
             elif s["ok"] is False:
@@ -2997,7 +3018,7 @@ def main(argv=None):
         default=[],
         dest="tied",
         metavar=("第幾件", "哪幾個"),
-        help="因為這一件才跟著改的物件",
+        help="因為這一件才跟著改的物件；看過了真的沒有，寫「沒有」",
     )
     a.add_argument("--json", action="store_true", help="給程式讀的")
     a = a.parse_args(argv)
@@ -3044,6 +3065,9 @@ def main(argv=None):
         for n in a.drop:
             L.items.remove(L[n])
         for n, w in a.tied:
+            if re.fullmatch(r"\s*(?:沒有|都?沒有|無|none)\s*", w, re.I):  # 看過了，沒有要跟著改的
+                L[int(n)]["alone"] = True
+                continue
             L[int(n)].setdefault("with", []).extend("#" + e.lstrip("#") for e in re.split(r"[,、\s]+", w.strip()) if e)
         if a.things or a.at or a.say or a.no or a.drop or a.tied:
             L.save()
@@ -3073,7 +3097,7 @@ def main(argv=None):
             )
         )
     elif not L.items:
-        print(f"還沒有人交代要改什麼。收進來：python cad.py marks {a.dxf} 回來的檔，或直接打一句話")
+        print(f"還沒有人交代要改什麼。收進來：python cad.py marks {typable(a.dxf)} 回來的檔，或直接打一句話")
     else:
         print(tell(L, D, new, note))
     return 1 if any(open_(q) and q["ask"] for q in L.items) or D and D["loose"] else 0

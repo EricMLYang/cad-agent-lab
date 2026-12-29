@@ -35,7 +35,7 @@ def one(job):
             import number_check as nc
 
             bad, n = nc.check(path, need)
-            c = nc.covered(nc.Sheet(path), n)
+            c = nc.covered(n.sheet, n)
             k = {w: sum(v == w for v in c.values()) for w in ("對過", "量的", "沒對過")}
             got = "、".join(f"{x} {v} 個" for x, v in n.items() if v) or "沒有認得出來可以對的"
             return [
@@ -103,8 +103,13 @@ def around(path, need=None, table=None):
 
 def items(job):
     """每一個毛病一條，不併在一起，也不截短：改圖前後拿來比，才說得出多了哪一個。跑不完也是一條。"""
+    return both(job)[0]
+
+
+def both(job):
+    """(每一個毛病, {物件編號: (這幾個數字對過哪幾種, 上面寫什麼)})。"""
     path, need, table = job
-    out = []
+    out, seen = [], {}
     for kind in KINDS:
         try:
             if kind == "handoff":
@@ -114,7 +119,9 @@ def items(job):
             elif kind == "number":
                 import number_check
 
-                out += number_check.check(path, need)[0]
+                bad, n = number_check.check(path, need)
+                out += bad
+                seen = {h: (sorted(n.got.get(h, ())), " ".join(s.split())) for _, _, h, s, _, _ in n.sheet.txt}
             elif kind == "form":
                 import form
 
@@ -125,16 +132,17 @@ def items(job):
                 ]
         except (Exception, SystemExit) as e:
             out.append(f"{NAMES[kind]}檢查跑不完，這一種等於沒查：{type(e).__name__} {str(e)[:80]}")
-    return out
+    return out, seen
 
 
 def versus(old, new, need=None, table=None):
-    """old 改成 new，多了哪些毛病（worse）、修好哪些（better）、哪些原本就有但寫的東西變了（still）、原本就有的共幾個（had）。
+    """old 改成 new，多了哪些毛病（worse）、修好哪些（better）、哪些原本就有但寫的東西變了（still）、原本就有的共幾個（had），
+    還有哪些數字原本對得起來、現在對不起來（slip）：多半是字改了線沒有動，或漏了一起改。
     物件編號不拿來比，換了編號不算新的。"""
     from collections import Counter
     from records import spread
 
-    a, b = spread(items, [(str(old), need, table), (str(new), need, table)])
+    (a, was), (b, now) = spread(both, [(str(old), need, table), (str(new), need, table)])
     bare = lambda x: re.sub(
         r"(?<=讀不到。)[^；]*|(?:，?物件 ?)?#[0-9A-F.|]+(?:、#[0-9A-F.|]+)*", "", x
     )  # 底圖讀不到時，後面那句是去哪裡找的提示，放的地方不同就會不一樣
@@ -159,7 +167,10 @@ def versus(old, new, need=None, table=None):
             worse.remove(x)
             better.remove(y)
             still.append(x)
-    return {"worse": worse, "better": better, "still": still, "had": len(b) - len(worse)}
+    slip = [
+        f"#{h}「{now[h][1][:40]}」（{'、'.join(k)}）" for h, (k, _) in was.items() if k and h in now and not now[h][0]
+    ]
+    return {"worse": worse, "better": better, "still": still, "slip": slip, "had": len(b) - len(worse)}
 
 
 def since(path, v, need=None, table=None):
@@ -196,6 +207,7 @@ def say_since(r, all_=False):
         ]
         + [f"  多了　{x}" for x in r["worse"][:most]]
         + ([f"  …還有 {n('worse') - most} 個，加 --all 看全部"] if n("worse") > most else [])
+        + [f"  改之前對得起來，現在對不上　{x}" for x in r["slip"][:most]]
         + [f"  原本就有，改過還在　{x}" for x in r["still"][:most]]
         + [f"  修好了　{x}" for x in r["better"][: most if all_ else 10]]
         + ([f"  …還修好 {n('better') - 10} 個"] if n("better") > 10 and not all_ else [])

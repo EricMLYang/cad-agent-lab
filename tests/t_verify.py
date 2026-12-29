@@ -133,6 +133,21 @@ O = Path(tempfile.mkdtemp())
 (O / "c.dxf").write_bytes((T / "圖/c.dxf").read_bytes())
 q = V.versus(O / "c.dxf", T / "圖/c.dxf")
 say(not q["worse"] and not q["better"], "底圖本來就讀不到：換個字不能說成新的毛病", q)
+# 字改了、線沒有動：原本對得起來的標高現在對不上，當場就要講；改不相干的字不吭聲
+import shutil
+
+C = R / "cases/04_site_drainage/opus56"
+(T / "連動").mkdir()
+[shutil.copy(C / k, T / "連動") for k in ("output.dxf", "base_arch.dxf", "base_b1.dxf", "base_survey.dxf")]
+raw = (C / "output.dxf").read_text(encoding="utf-8")
+ask = lambda a, b: (
+    (T / "連動/改.dxf").write_text(raw.replace(a, b), encoding="utf-8"),
+    V.versus(T / "連動/output.dxf", T / "連動/改.dxf")["slip"],
+)[1]
+q = ask("溝底 EL.22.72", "溝底 EL.22.62")
+say(q and all("22.62" in x and "標高" in x for x in q), "標高改了、畫的位置沒動：說現在對不上", q)
+q = ask("喬木 ⌀3 m", "喬木 ⌀4 m") + ask("覆土", "填土")
+say(not q, "改不相干的字：不說有數字對不上", q)
 U = Path(tempfile.mkdtemp()) / "甲" / "乙"
 U.mkdir(parents=True)
 (U / "a.dxf").write_bytes((T / "a.dxf").read_bytes())

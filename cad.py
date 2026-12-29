@@ -139,18 +139,47 @@ def main(argv):
         raise
 
 
+class Bad(Exception):
+    pass
+
+
+SHARED = "\n每個指令都可以加：--domain 哪幾包（換專業，用逗號隔開）、--unit 公釐（程式看錯單位的時候）"
+
+
+def take(argv, key):
+    """每個指令都能加的選項：寫在哪裡、用空格還是 = 都可以。回傳 (後面寫的, 剩下的)。"""
+    for i, a in enumerate(argv):
+        if a.startswith(key + "="):
+            return a[len(key) + 1 :], argv[:i] + argv[i + 1 :]
+        if a == key:
+            if i + 1 == len(argv) or argv[i + 1].startswith("--"):
+                raise Bad(f"{key} 後面要寫東西，像 {key} {'tw-soil-water' if key == '--domain' else '公釐'}")
+            return argv[i + 1], argv[:i] + argv[i + 2 :]
+    return None, argv
+
+
 def go(argv):
-    if "--domain" in argv and argv[0] != "new":
-        i = argv.index("--domain")
-        os.environ["CAD_DOMAIN"] = argv[i + 1]
-        argv = argv[:i] + argv[i + 2 :]
-    if "--unit" in argv and argv[0] not in ("clean", "new"):  # clean 自己有這個選項
-        i = argv.index("--unit")
-        name, argv = argv[i + 1], argv[:i] + argv[i + 2 :]
-        os.environ["CAD_UNIT"] = "|".join([name, *(str(Path(a).resolve()) for a in argv[1:] if Path(a).exists())])
+    v = argv[0] if argv else ""
+    if v != "new":  # new、clean 自己有這兩個選項
+        name, argv = take(argv, "--domain")
+        if name is not None:
+            os.environ["CAD_DOMAIN"] = name
+    if v not in ("clean", "new"):
+        name, argv = take(argv, "--unit")
+        if name is not None:
+            os.environ["CAD_UNIT"] = "|".join([name, *(str(Path(a).resolve()) for a in argv[1:] if Path(a).exists())])
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__)
         return 0
+    if {"-h", "--help"} & set(argv[1:]) and argv[0] not in ("clean", "new"):
+        try:
+            return run(argv)
+        finally:  # 說明是各支工具自己印的，印完就結束，共用的接在後面
+            print(SHARED)
+    return run(argv)
+
+
+def run(argv):
     v, rest = argv[0], argv[1:]
     ready()
     sys.path.insert(0, str(TOOLS))

@@ -41,8 +41,8 @@ def layers(S, T, count):
 
 def names(S, T, count):
     """圖名要用統一圖名，比例不能比規定的小。圖名只提醒：是不是要送水保計畫，程式不知道。"""
-    if not any("水土保持設施配置" in domain.same(n) for n in S.doc.layout_names()):
-        return []
+    if not S.D.picked and not any("水土保持設施配置" in domain.same(n) for n in S.doc.layout_names()):
+        return []  # 沒有人選這一包，圖名也不像。選了就一定要對，圖名寫得不一樣也不能跳過
     want = {x["name"]: x.get("scale", 0) for x in S.D.sheets if x["pack"] == ID}
     odd, out = [], []
     for n in S.doc.layout_names_in_taborder()[1:]:
