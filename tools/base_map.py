@@ -99,6 +99,30 @@ def matched(texts, D):
     return L[0][1], list(got[L[0][1]].values())[:3]
 
 
+STATION = re.compile(r"(?i)(?<![\d.+])(\d{1,3})\s*k?\s*\+\s*(\d{3}(?:\.\d+)?)(?![\d.])")  # 樁號 0+700、0K+700
+LENGTH = re.compile(
+    r"(?<![A-Za-z])L\s*[=＝]\s*(\d[\d,]*(?:\.\d+)?)\s*m(?![A-Za-z\d²³])|(?:全長|總長|長度?)\s*[=＝:：約]?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:m(?![A-Za-z\d²³])|公尺|米)"
+)
+stations = lambda t: [int(a) * 1000 + float(b) for a, b in STATION.findall(t)]
+
+
+def by_station(txt):
+    """樁號之間隔多遠：0+100 和 0+200 畫在圖上差幾個單位，一公尺就是幾個單位。說法不一致、不到三段的不算。"""
+    P = sorted({(s[0], t[1], t[2]) for t in txt if len(t[4]) < 24 and len(s := stations(t[4])) == 1})
+    R = [math.hypot(b[1] - a[1], b[2] - a[2]) / (b[0] - a[0]) for a, b in zip(P, P[1:]) if 5 <= b[0] - a[0] <= 1000]
+    if len(R) < 3 or (r := float(np.median(R))) <= 0 or np.mean(np.abs(np.array(R) / r - 1) < 0.1) < 0.7:
+        return 0, ""
+    u = next((c for c in (4, 5, 6) if abs(r * UNIT[c][1] - 1) < 0.1), 0)
+    return u, f"樁號隔 1 公尺，圖上隔 {r:.4g} 個單位"
+
+
+def longest(texts):
+    """圖上寫的最長的一段有幾公尺：L=890.1 m，或同一行寫的 0+700 – 1+590。"""
+    L = [(max(s) - min(s), t) for t in texts if len(s := stations(t)) > 1]
+    L += [(float((m[1] or m[2]).replace(",", "")), t) for t in texts for m in LENGTH.finditer(t)]
+    return max(L, default=(0, ""))
+
+
 def imperial(doc, texts):
     """圖上的字用的是不是英制：回傳寫英制的例子，不是就空的。檔頭寫英呎的，圖上沒有公制的字就算；別的要字講得清楚。"""
     head = doc.header.get("$INSUNITS", 0)
@@ -231,6 +255,19 @@ def units(doc, B, E, shown=0):
     if u in scale:
         vote[u] += 8
         clue.append(f"圖上寫「{'」「'.join(eg)}」，標註量到的剛好是這個數字，一個單位就是一{UNIT[u][0]}")
+    u, how = by_station(B.txt)
+    if u in scale:
+        vote[u] += 8
+        clue.append(f"{how}，一個單位就是一{UNIT[u][0]}")
+    far, eg = longest([t[4] for t in B.txt])
+    if far and head in scale and len(E):  # 寫的長度比整張圖還長，那個單位就不可能；詳圖上寫的長度跟圖差很多，不算
+        wide = float(np.hypot(*np.ptp(E.reshape(-1, 2), axis=0)))
+        no = [v for v in vote if v in scale and far > 3 * wide * scale[v]]
+        if no and 0.05 <= far / (wide * scale[head]) <= 3:
+            vote[head] += 3
+            clue.append(
+                f"圖上寫「{' '.join(eg.split())[:24]}」，是{UNIT[no[0]][0]}的話整張圖只有 {wide * scale[no[0]]:.0f} m，放不下"
+            )
     N = {
         int(x)
         for *_, t in (t[:5] for t in B.txt)

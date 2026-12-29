@@ -15,7 +15,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
 
-VERSION = 41
+VERSION = 42
 CAP = 100e6
 CACHE = Path(os.environ.get("CAD_CACHE") or Path(__file__).resolve().parents[1] / ".cache")
 SCHEMA = {

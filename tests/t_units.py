@@ -87,6 +87,27 @@ m.add_line((0, 0), (7, 0))
 m.add_circle((3, 3), 2)
 got["沒有線索"], want["沒有線索"] = read(d, "空"), None
 
+d, m = new(6)  # 公路平面：檔案寫公尺，字高 20 公尺，單看字高像公分
+[m.add_line((900 * i, 300 * (i % 2)), (900 * (i + 1), 300 * ((i + 1) % 2))) for i in range(9)]
+for i, t in enumerate(("R = 850 m · L = 890.1 m", "PK 0+700 – 1+590", "Culvert 1+730", "Bridge", "NORTH")):
+    text(m, t, 700 + 900 * i, 80, 20)
+got["寫的長度放不下"], want["寫的長度放不下"] = read(d, "公路"), "公尺"
+
+d, m = new(5)  # 檔頭寫錯：樁號之間量得出來是公釐
+m.add_line((0, 0), (600000, 0))
+[m.add_line((100000 * i, 0), (100000 * i, 2000)) for i in range(7)]
+[text(m, f"0+{100 * i:03d}", 100000 * i, 500, 2500) for i in range(7)]
+got["樁號"], want["樁號"] = read(d, "樁號"), "公釐"
+
+d, m = new(6)  # 詳圖畫成公釐、檔頭寫公尺：旁邊寫的管長不能拿來替檔頭作證
+box(m, 0, 0, 3000, 2000)
+[
+    text(m, t, 100, 300 * i, 60)
+    for i, t in enumerate(("放流管 L=49.86 m", "鋼筋 D13@200", "混凝土", "墊層", "A-A 剖面圖 S=1:20"))
+]
+[dim(m, 0, 2200 + 200 * i, w) for i, w in enumerate((200, 250, 300, 150, 400, 600, 1200, 800, 150, 200, 3000))]
+got["詳圖的管長"], want["詳圖的管長"] = read(d, "詳圖"), "公釐"
+
 for k, note, u in (("單位說明", "圖上尺寸單位：公釐", "公釐"), ("高程單位", "高程單位公尺", None)):
     d, m = new(4)  # 檔案寫公釐，別的線索都沒有
     [m.add_line((0, 30 * i), (90 + i, 30 * i)) for i in range(6)]
@@ -97,9 +118,13 @@ say("圖上寫" not in got["高程單位"][1], "「高程單位公尺」講的�
 want["高程單位"] = got["高程單位"][0]
 
 bad = {k: got[k] for k in want if got[k][0] != (want[k] or "不知道")}
-say(not bad, "七張不同毛病的圖，單位都認對；沒有線索的說不知道", bad)
+say(not bad, "十張不同毛病的圖，單位都認對；沒有線索的說不知道", bad)
 say(
-    "1:20" in got["比例和字高"][1] and "A3" in got["紙的大小"][1] and "2750" in got["英制範本"][1].replace(",", ""),
+    "1:20" in got["比例和字高"][1]
+    and "A3" in got["紙的大小"][1]
+    and "2750" in got["英制範本"][1].replace(",", "")
+    and "放不下" in got["寫的長度放不下"][1]
+    and "樁號隔 1 公尺" in got["樁號"][1],
     "說得出是憑什麼判斷的",
     got,
 )
