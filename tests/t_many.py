@@ -24,6 +24,11 @@ SAY = (
     "{n}改 {c} 公分",
 )
 NOTE = ("改成 {w}", "應為 {w}", "{a} 改 {w}", "{w}", "→ {w}", "這裡有誤，應為 {w}")
+MORE = (  # 塞在後面的另一句：程式做不到、或會改變意思的，一句都不可以默默漏掉
+    "縱斷面先不要改", "只改平面圖", "先問業主再改", "等結構回覆再動", "這個月先不用改", "旁邊那個也一起放大", "順便加註「以現場為準」", "字放大一點",
+    "箭頭往右移", "用紅色標出來", "單位用公分", "另外附計算", "做法同 A2", "誤差 2 公分以內", "不含裝修厚度", "改完跟我說一聲", "下游坡度一併檢討", "請設計單位確認",
+    "do not change the profile", "hold until client approves", "also move the arrow", "verify in field", "typical both sides except north",
+)  # fmt: skip
 TURN = (
     "{x} 改成 {y}",
     "把「{x}」改成「{y}」",
@@ -116,7 +121,10 @@ def cases(R, rng):
                 way.format(n=q["who"] + what, a=q["raw"], w=w, c=f"{names.val(w) * 100:.6g}"),
             )
         )
-    return out + near(R, rng, one) + wording(R, rng, rows, seen)
+    out += near(R, rng, one) + wording(R, rng, rows, seen)
+    L = [c for c in out if c[0] in ("話", "近", "字", "框")]
+    rng.shuffle(L)
+    return out + [("塞", *c[1:5], f"{c[5]}，{rng.choice(MORE)}") for c in L[: 2 * N]]
 
 
 def wording(R, rng, rows, seen):
@@ -199,6 +207,14 @@ def judge(kind, q, tag, raw, new, R):
 
     if q is None:
         return "錯", "沒有收到"
+    if kind == "塞":  # 有問，或有說哪一句沒有用到，就對；兩個都沒有就是默默漏掉
+        extra = q["say"].rsplit("，", 1)[1]
+        told = (
+            q["ask"]
+            or any(extra[:4] in x or x in extra for x in q.get("rest", []))
+            or not (q.get("do") or q.get("set"))
+        )
+        return ("對", "") if told else ("錯", f"漏掉「{extra}」 {q.get('do')} {q.get('rest')}")
     top = lambda t: next((r["handle"] for r in R.tagged(t.lstrip("#"))), t).split(".")[0]
     D = [d for d in q.get("do", []) if d[0].lstrip("#") == tag.lstrip("#") or top(d[0]) == top(tag)]
     if kind == "字":
@@ -222,6 +238,8 @@ def judge(kind, q, tag, raw, new, R):
     if q["ask"]:
         have = {top(e) for o in q.get("opts", []) for e in (o.get("ents") or [])} | {top(e) for e in q["ents"]}
         return "問", q["ask"] + ("" if top(tag) in have else "（選項裡沒有）")
+    if q.get("rest"):
+        return "看", f"沒用到 {q['rest']}"
     say = f"{q['kind']} {q.get('do') or q['ents'][:4]}"
     return ("對", "") if good else ("錯", say)
 
@@ -254,7 +272,7 @@ def exam(path, seed=0):
                 except Exception as e:
                     return "當", f"{type(e).__name__}: {e}"
 
-            for c in keep("話") + keep("近") + keep("字"):
+            for c in keep("話") + keep("近") + keep("字") + keep("塞"):
                 out.append((*c, *one(c, [c[5]])))
             for c in keep("點"):
                 r = R.tagged(c[2].lstrip("#"))[0]
@@ -380,13 +398,13 @@ if __name__ == "__main__":
                 print(
                     f"{Path(path).parent.name}/{Path(path).name}　{sec:.1f} 秒　"
                     + "　".join(
-                        f"{k} " + "、".join(f"{g}{n[k, g]}" for g in "對問錯當" if n[k, g])
-                        for k in "話近字點框圈刪開"
-                        if any(n[k, g] for g in "對問錯當")
+                        f"{k} " + "、".join(f"{g}{n[k, g]}" for g in "對問看錯當" if n[k, g])
+                        for k in "話近字塞點框圈刪開"
+                        if any(n[k, g] for g in "對問看錯當")
                     )
                 )
                 for o in out:
-                    if o[6] in "錯當" or loud and o[6] == "問":
+                    if o[6] in "錯當" or loud and o[6] in "問看":
                         print(f"   {o[6]} {o[0]}｜{o[1][:12]} {o[2]} {o[3]}→{o[4]} {o[5]}｜{o[7][:170]}")
     asked = sum(v for (k, g), v in total.items())
     right, wrong = (
@@ -395,9 +413,9 @@ if __name__ == "__main__":
     )
     print(
         "　".join(
-            f"{k} " + "、".join(f"{g}{total[k, g]}" for g in "對問錯當" if total[k, g])
-            for k in "話近字點框圈刪開"
-            if any(total[k, g] for g in "對問錯當")
+            f"{k} " + "、".join(f"{g}{total[k, g]}" for g in "對問看錯當" if total[k, g])
+            for k in "話近字塞點框圈刪開"
+            if any(total[k, g] for g in "對問看錯當")
         )
     )
     print(

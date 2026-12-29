@@ -14,7 +14,7 @@ TOK = re.compile(rf"{FEET}|{DIGITS}|[A-Za-z]+|[\u4e00-\u9fff]|\s+|.", re.S)
 TO = [
     re.compile(rf"\s*[，,]?\s*(?:{p})\s*[:：]?\s*", re.I)
     for p in (
-        r"改成|改為|換成|換為|變成|修正為|更正為|調整為|訂為|應改為|應為|應該是|更名為|改名為|改名叫|should be|->|→|=>",
+        r"改成|改為|換成|換為|變成|修正為|更正為|調整為|訂為|應改為|應為|應該是|更名為|改名(?:為|叫|成)|改叫(?:做|作)?|should be|->|→|=>",
         r"改(?![用到寬高深長大小善名])|換(?!到)",
         r"(?:(?<=\s)|(?<=^change )|(?<=^changed ))to(?=\s)",
     )
@@ -140,7 +140,10 @@ def typed(say, y):
 def split(say):
     """一句話拆成（要動的、變成什麼、有沒有用引號框起來）。沒有「改成」這種字就是 None。"""
     t = quotes(trad(say))
-    m = next((m for p in TO if (m := p.search(t))), None)
+    veil = re.sub(
+        r"「[^」]*」", lambda q: "「" + "▯" * (len(q[0]) - 2) + "」", t
+    )  # 「加註「可改作書房」」的改不是在說要改
+    m = next((m for p in TO if (m := p.search(veil))), None)
     if not m:
         return None
     a, b = t[: m.start()], t[m.end() :]
@@ -178,7 +181,7 @@ def value(b):
 
 FIRM = r"應|正為|名|should|->|→|=>"  # 「應為」「修正為」「更名為」：講的是字寫錯了；「改成」可能是東西要改
 SIDE = r"[東西南北左右上下前後內外][側邊方面端角]|位置|旁|對面|附近|[往靠移]"
-MORE = r"\s*(?:並|且|另|其他|其它|其餘|同時|請|也|因|以|才|再|要|不|一起|跟|和|與|這樣|麻煩|謝|否則|目前|原本|現在|比較|較|都|該|and\b|please|also|because|the rest|others?\b|same)"
+MORE = r"\s*(?:並|且|另|其他|其它|其餘|同時|請|也|因|以|才|再|要|不|一起|跟|和|與|這樣|圖上|全部|所有|每|凡|整[套份張]|有寫|通通|統統|一律|兩[邊側岸]|各|麻煩|謝|否則|目前|原本|現在|比較|較|都|該|and\b|please|also|because|the rest|others?\b|same)"
 NICE = r"(?:\s*[，,。.；;]?\s*(?:謝謝.*|感謝.*|麻煩了|即可|就好|就可以了?|才對|較妥|為宜|please|thanks?|thank you))+\s*[。.!！]?$"
 
 

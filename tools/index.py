@@ -695,12 +695,12 @@ class Index:
                 pass  # 索引壞了，重建就好
         with _BUILD:  # 審圖頁會同時開好幾條執行緒，後來的等前面的建好，直接用
             db, refs = build(p, log)
-        old = CACHE / known.get("db", "-")
-        if old.exists() and old != db:
-            old.unlink()  # 同一張圖的舊索引用不到了
         note.write_text(json.dumps({"stamp": stamp, "db": db.name, "refs": refs, "of": str(p)}))
-        tidy(db)
-        return cls(db, p)
+        tidy(db)  # 同一張圖的舊索引不馬上刪：改圖的時候，新舊兩版會同時在檢查
+        try:
+            return cls(db, p)
+        except sqlite3.DatabaseError:  # 剛建好就被別的程式清掉
+            return cls(build(p, log)[0], p)
 
 
 def tidy(keep):
@@ -735,7 +735,7 @@ def tidy(keep):
     n = 0
     for f, st in sorted(mine(r"[0-9a-f]{20}\.(db|dxf\.z|see)"), key=lambda q: -q[1].st_mtime):
         lost = f.suffix == ".db" and f.name not in live
-        if f != keep and (n + st.st_size > CAP or old(st, 14 * 86400) or lost and old(st, 600)):
+        if f != keep and (n + st.st_size > CAP and old(st, 120) or old(st, 14 * 86400) or lost and old(st, 600)):
             f.unlink(missing_ok=True)
         else:
             n += st.st_size

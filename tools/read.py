@@ -1651,7 +1651,7 @@ class Reader:
         r = next((r for r in p["rows"][:6] if r["text"]), None)
         crowd = best and r and max((len(v) for v in best["cells"].values() if r["id"] in v), default=0)
         frame = crowd and crowd >= 5 and crowd > 0.5 * sum(map(len, best["cells"].values()))
-        if r and (not best or frame) and (t := s._listed(r)):
+        if r and r["h"] and (not best or frame) and (t := s._listed(r)):
             return t
         if frame:
             raise Lost(f"{p['say']} 不在表格裡，它外面只有圖框。要看那一塊寫什麼，用 look 或 near")
