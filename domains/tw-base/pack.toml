@@ -144,3 +144,9 @@ layer = 'XREF|外部參照'
 [[layer]]
 name = "表格"
 layer = 'TABL|表格'
+
+# 每一張圖都問的一題，認不出是哪一種圖也問
+[[ask]]
+kind = "整體"
+q = "哪裡一看就不像你們會交的圖？"
+open = true

@@ -1,9 +1,10 @@
 id = "tw-architecture"
 name = "建築平面"
-version = "0.1"
-checked = 2026-12-28
-scope = "看建築平面圖、立面圖和剖面圖時找東西、認圖層、問問題。**還沒有放建築技術規則**，不能拿來查法規"
+version = "0.2"
+checked = 2026-12-29
+scope = "看建築平面圖、立面圖和剖面圖時找東西、認圖層、問問題，還有申請建照法律上要哪些圖。**還沒有放建築技術規則**，不能拿來查法規"
 needs = ["tw-base"]
+detect = '(?s)\A(?=.*(門窗表|立面圖|(樓|層|夾|屋頂|標準層).{0,2}平面圖))(?!.*(排水(平面|系統|設施|縱|溝.{0,4}[斷剖縱])|滯洪|出流管制|水土保持))'   # 有各樓平面、立面或門窗表，又不是排水圖
 
 words = [
   ["門", "door"], ["窗", "window"], ["牆", "外牆", "內牆", "隔間", "wall"], ["梁", "樑", "beam"], ["樓板", "板", "slab"], ["樓高", "層高", "floor height"], ["淨高", "天花高", "ceiling height"],
@@ -29,6 +30,128 @@ severe = ["單位或軸線錯", "平面、立面、剖面對不起來", "尺寸�
 "軸線" = "定位要用"
 "建物、牆、柱" = "外牆和柱"
 "地界" = ""
+
+[[source]]
+id = "building-act"
+name = "建築法"
+by = "內政部"
+date = "2022-05-11"
+url = "https://law.moj.gov.tw/LawClass/LawAll.aspx?pcode=D0070109"
+read = 2026-12-29
+
+[[sheet]]
+name = "基地位置圖"
+like = '位置圖'
+when = "申請建造執照"
+source = "building-act"
+at = "第 32 條第 1 款"
+
+[[sheet]]
+name = "地盤圖（配置圖）"
+like = '地盤圖|配置圖|總平面'
+shows = "比例不小於 1/1200"
+when = "申請建造執照"
+source = "building-act"
+at = "第 32 條第 2 款"
+
+[[sheet]]
+name = "平面圖"
+like = '(?<!配置)(?<!總)平面圖|FLOOR PLAN'
+shows = "比例不小於 1/200"
+when = "申請建造執照"
+source = "building-act"
+at = "第 32 條第 3 款"
+
+[[sheet]]
+name = "立面圖"
+like = '立面圖|ELEVATION'
+shows = "比例不小於 1/200"
+when = "申請建造執照"
+source = "building-act"
+at = "第 32 條第 3 款"
+
+[[sheet]]
+name = "剖面圖"
+like = '剖面圖|SECTION'
+shows = "比例不小於 1/200"
+when = "申請建造執照"
+source = "building-act"
+at = "第 32 條第 3 款"
+
+[[sheet]]
+name = "各部尺寸構造及材料圖"
+like = '詳圖|大樣|構造圖|DETAIL'
+shows = "比例不小於 1/30"
+when = "申請建造執照"
+source = "building-act"
+at = "第 32 條第 4 款"
+
+[[form]]
+name = "建築法第 32 條 工程圖樣及說明書"
+source = "building-act"
+
+[[form.part]]
+n = "一"
+name = "基地位置圖"
+sheet = '位置圖'
+box = [{ q = "基地位置圖", sheet = true }]
+
+[[form.part]]
+n = "二"
+name = "地盤圖"
+sheet = '地盤圖|配置圖|總平面'
+box = [{ q = "地盤圖", sheet = true }, { q = "比例尺不得小於 1/1200", scale = 1200 }]
+
+[[form.part]]
+n = "三"
+name = "平面圖"
+sheet = '(?<!配置)(?<!總)平面圖|FLOOR PLAN'
+box = [{ q = "平面圖", sheet = true }, { q = "比例尺不得小於 1/200", scale = 200 }]
+
+[[form.part]]
+n = "三"
+name = "立面圖"
+sheet = '立面圖|ELEVATION'
+box = [{ q = "立面圖", sheet = true }, { q = "比例尺不得小於 1/200", scale = 200 }]
+
+[[form.part]]
+n = "三"
+name = "剖面圖"
+sheet = '剖面圖|SECTION'
+box = [{ q = "剖面圖", sheet = true }, { q = "比例尺不得小於 1/200", scale = 200 }]
+
+[[form.part]]
+n = "四"
+name = "建築物各部之尺寸構造及材料"
+sheet = '詳圖|大樣|構造圖|DETAIL'
+box = [{ q = "各部之尺寸構造及材料", sheet = true }, { q = "比例尺不得小於 1/30", scale = 30 }]
+
+[[form.part]]
+n = "五"
+name = "結構計算書"
+box = [{ q = "主管機關規定之必要結構計算書", paper = true }]
+
+[[form.part]]
+n = "六"
+name = "設備圖說"
+box = [{ q = "主管機關規定之必要建築物設備圖說及設備計算書", paper = true }]
+
+[[form.part]]
+n = "七"
+name = "新舊溝渠及出水方向"
+box = [{ q = "新舊溝渠及出水方向", text = ['溝|排水管|雨水管', '流向|出水方向|排水方向'], words = ["溝渠", "出水方向"] }]
+
+[[form.part]]
+n = "八"
+name = "施工說明書"
+box = [{ q = "施工說明書", paper = true }]
+
+[[rule]]
+say = "申請建造執照的工程圖樣，要有新舊溝渠和出水方向"
+about = "溝渠 排水 出水方向 建照"
+source = "building-act"
+at = "第 32 條第 7 款"
+check = "agent"
 
 [[rule]]
 say = "門窗、內牆的位置都要標尺寸"
@@ -81,8 +204,3 @@ at = "審圖標準 S4"
 answers = [["沒有", 0], ["有", 1], ["看不出來", 0]]
 when = "改版|修正|變更設計|第[二三四五2-9]版"   # 圖上寫著改過的才問
 by = "舊數字"   # 有舊版可以比的，程式自己找，還留著才問
-
-[[ask]]
-kind = "整體"
-q = "哪裡一看就不像你們會交的圖？"
-open = true

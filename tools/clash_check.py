@@ -35,7 +35,7 @@ def load(path, table, mine=None):
     B = flat(doc, m)
     other = defaultdict(list)
     path = Path(path)
-    new = {l: (B.lines(l), B.owners(l)) for l in B.seg if re.search(MINE, l, re.I)}
+    new = {l: (B.lines(l), B.owners(l)) for l in B.seg if re.search(MINE, domain.same(l), re.I)}
     for l in B.seg:
         k = by_name(l)
         if l not in new and (k == "地界" or k in HIT):

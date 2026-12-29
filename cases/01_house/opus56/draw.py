@@ -3,6 +3,7 @@
 單位 mm，模型空間 1:1。各圖在模型空間的原點見 ORG。用法：python draw.py"""
 import math
 from collections import Counter
+from pathlib import Path
 import ezdxf
 from ezdxf import units
 from ezdxf.enums import TextEntityAlignment as TA
@@ -10,7 +11,7 @@ from shapely.geometry import box, Polygon, LineString
 from shapely.ops import unary_union
 
 DATE = "2026-12-27"
-OUT = "output.dxf"
+OUT = Path(__file__).resolve().parent / "output.dxf"
 
 # ------------------------------------------------------------------ 設計參數
 W, L = 9000, 12000
@@ -566,7 +567,9 @@ for fl, no, ti in (("1F", "A-01", "一樓平面圖"), ("2F", "A-02", "二樓平�
                 "    需求寫 18 級，但 3400 ÷ 18 = 188.9，超過 180，故改 19 級。",
                 "6. 樓梯虛線為剖切面以上的部分。",
                 "7. 孝親房經走道到浴室，不經過客廳。",
-                "8. 室外平台與 3 級踏步為建議，尺寸待基地資料確認。"]
+                "8. 室外平台與 3 級踏步為建議，尺寸待基地資料確認。",
+                "9. 本套照需求只有平面、剖面和門窗表。申請建造執照還要的",
+                "    位置圖、配置圖、立面圖、構造詳圖沒有畫。"]
     else:
         com += ["5. 二樓牆位與一樓對齊，浴室上下相疊。",
                 f"6. 走道最窄處在 X2 柱邊，淨寬 1380。",

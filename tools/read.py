@@ -62,6 +62,10 @@ TEXTS = ("TEXT", "MTEXT", "ATTRIB")
 TAG = r"(?:[^#,、|]+\|)*[0-9A-Fa-f]+(?:\.\d+)?"  # 2D7、2D7.3、ARCH|46、ARCH|5F.3
 PATHS = ("LINE", "LWPOLYLINE", "POLYLINE", "ARC", "SPLINE", "ELLIPSE")
 f = lambda v: f"{v:.3f}".rstrip("0").rstrip(".") if abs(v) < 1e5 else f"{v:.2f}".rstrip("0").rstrip(".")
+ln = lambda v: f"{v * 1000:.5g} mm" if 0 < abs(v) < 0.1 else f"{f(v)} m"  # 零件、詳圖上的小尺寸，寫成公尺會被四捨五入掉
+sq = lambda v: f"{v * 1e6:.5g} mm²" if 0 < abs(v) < 0.01 else f"{f(v)} m²"
+wh = lambda a, b: f"{a * 1000:.5g}×{b * 1000:.5g} mm" if 0 < max(a, b) < 0.1 else f"{f(a)}×{f(b)} m"
+fine = lambda v, n=3: round(v, n if abs(v) >= 0.1 else 7)
 pt = lambda x, y: f"({f(x)}, {f(y)})"
 short = lambda n: (
     m[0] if (m := re.match(r"[A-Z]{1,3}\d?-?\d{1,3}(?:[-.]\d+)?(?![A-Za-z0-9])", n)) else clip(n, 18)
@@ -173,6 +177,7 @@ class Reader:
                     )
                 ]
             ),
+            lambda: [l for (l,) in s.I.db.execute("select distinct layer from obj where ref is null")],
         )
         s.views = [(sh["name"], v) for sh in s.sheets for v in sh["views"]]
         s._bub = s.m.get("grid_rows", [])
@@ -501,7 +506,7 @@ class Reader:
             if r["kind"] in ("MULTILEADER", "LEADER") and (T := s.tip(r)):  # 引線講的是它指著的東西，不是那行字
                 aim |= {c["id"]: c for c in T}
                 lead.append(r)
-            elif r["kind"] in TEXTS:
+            elif s.word(r):
                 words.append(r)
             else:
                 aim[r["id"]] = r
@@ -515,6 +520,14 @@ class Reader:
             "text": True,
         }
 
+    def word(s, r):
+        """只是字，不是東西：文字物件，和畫在文字、尺寸圖層上的標高、圖名圖塊。"""
+        return r["kind"] in TEXTS or (
+            r["kind"] == "INSERT"
+            and bool(r["text"])
+            and s.layers().get(r["layer"], {}).get("is") in ("文字", "尺寸", "圖框、圖簽", "軸線")
+        )
+
     def on(s, x, y):
         """這一點印在哪幾張圖上。"""
         if s.views:
@@ -527,17 +540,18 @@ class Reader:
         """直的放大過的那幾塊：{第幾個視窗，或圖塊名: 幾倍}。縱斷面常畫成「橫 1:300，縱 1:50」，直的量出來不是真的高差。
         同一張圖上還有平面、詳圖，只算橫的比例對得上、離這行字最近的那一塊；寫在圖框裡的算整張。"""
         if s._warp is None:
-            s._warp = {}
+            s._warp, s._zoom = {}, 1
             one = r"\D{0,8}?1\s*[:：/]\s*(\d+)"
             for r in s.rows("text like '%1%' and (text like '%縱%' or text like '%直%' or text like '%V%')"):
-                h = re.search(rf"(?:橫|水平|(?<![A-Za-z])H){one}", r["text"])
-                v = re.search(rf"(?:縱(?!斷|剖)|直|(?<![A-Za-z])V){one}", r["text"])
+                h = re.search(rf"(?:橫|水平|(?<![A-Za-z])H(?:OR[A-Z.]*)?){one}", r["text"], re.I)
+                v = re.search(rf"(?:縱(?!斷|剖)|直|(?<![A-Za-z])V(?:ERT[A-Z.]*)?){one}", r["text"], re.I)
                 if not (h and v and h[1] != v[1] and int(v[1]) and int(h[1])):
                     continue
                 k = int(h[1]) / int(v[1])
                 if not s.views:
                     if b := s.block(r["x"], r["y"]):
                         s._warp[b["name"]] = k
+                        s._zoom = int(h[1]) if s.m.get("page") else 1  # 照紙的大小畫的，還要乘上橫的比例才是實際的
                     continue
                 for n, x, y in s.printed(r):
                     C = []
@@ -548,6 +562,19 @@ class Reader:
                             C.append((d + 20 * (y > a[3]), i))  # 圖名和比例寫在圖的下面，先看上面那一塊
                     s._warp |= {i: k for _, i in (C if r["kind"] in ("INSERT", "ATTRIB") else sorted(C)[:1])}
         return s._warp
+
+    def paper(s):
+        """整張照紙的大小畫的圖，要提醒看的人的一句話。"""
+        N = list(
+            dict.fromkeys(
+                m
+                for r in s.rows("text like '%1%'")
+                for m in re.findall(r"(?<![\d.])1\s*[:：/]\s*\d{1,5}(?![\d.])", r["text"])
+            )
+        )
+        return f"整張照紙的大小畫的（{s.m['page']}）：量到的是紙上的長度，要乘圖上寫的比例才是實際的" + (
+            f"。圖上寫著 {'、'.join(N[:5])}" if N else "，但圖上沒有寫比例"
+        )
 
     def warp(s, x, y):
         """這一點那裡直的畫成幾倍，沒有放大就是 None。"""
@@ -775,8 +802,8 @@ class Reader:
             f"{s.tag(r)} {z}"
             + (f" {r['name']}" if r["kind"] == "INSERT" and not r["name"].startswith("*T") else "")
             + (f"「{clip(r['text'])}」" if r["text"] else "")
-            + (f" {f(r['len'] * s.k)} m" if more and r["kind"] in PATHS and r["len"] else "")
-            + (f" 半徑 {f(r['r'] * s.k)} m" if more and r["kind"] == "CIRCLE" and r["r"] else "")
+            + (f" {ln(r['len'] * s.k)}" if more and r["kind"] in PATHS and r["len"] else "")
+            + (f" 半徑 {ln(r['r'] * s.k)}" if more and r["kind"] == "CIRCLE" and r["r"] else "")
             + f"［{r['layer']}］"
         )
 
@@ -940,7 +967,7 @@ class Reader:
                     continue
                 d = float(gap(G, s.body(r)).min())
                 if d <= lim:
-                    keep.append({**r, "dist_m": round(d * s.k, 3)})
+                    keep.append({**r, "dist_m": fine(d * s.k)})
             R = sorted(keep, key=lambda r: r["dist_m"])
         else:
             R.sort(key=lambda r: (r["rank"], not r["vis"], r["space"] == "Model", r["id"]))
@@ -1017,7 +1044,7 @@ class Reader:
                 "near": N,
             }
         r = p["rows"][0]
-        if p.get("text") and r["kind"] in TEXTS and (lead := s.place(q, True).get("lead")):
+        if p.get("text") and s.word(r) and (lead := s.place(q, True).get("lead")):
             r, p = lead[0], {**p, "rows": lead[:1]}  # 問名字的時候，引線寫得最全，也知道指著誰
         x = json.loads(r["extra"]) if isinstance(r["extra"], str) else r["extra"] or {}
         G = s.body(r)
@@ -1200,9 +1227,7 @@ class Reader:
             return {"of": p["say"], "within": within, "total": 0, "hits": []}
         d = gap(G, np.concatenate([s.seg(r) for r in R]))
         d = np.minimum.reduceat(d, np.r_[0, np.cumsum([r["n"] for r in R])[:-1]])
-        H = sorted(
-            ({**r, "dist_m": round(float(v) * s.k, 3)} for r, v in zip(R, d) if v <= lim), key=lambda r: r["dist_m"]
-        )
+        H = sorted(({**r, "dist_m": fine(float(v) * s.k)} for r, v in zip(R, d) if v <= lim), key=lambda r: r["dist_m"])
         H, parts = whole(H)
         return {"of": p["say"], "within": within, "total": len(H), "parts": parts, "hits": H[:limit]}
 
@@ -1494,8 +1519,8 @@ class Reader:
                     {
                         "id": s.tag(r),
                         "layer": r["layer"],
-                        "area_m2": round(r["area"] * s.k**2 / k, 3),
-                        "box_m": [round((r["x1"] - r["x0"]) * s.k, 3), round((r["y1"] - r["y0"]) * s.k / k, 3)],
+                        "area_m2": fine(r["area"] * s.k**2 / k),
+                        "box_m": [fine((r["x1"] - r["x0"]) * s.k), fine((r["y1"] - r["y0"]) * s.k / k)],
                         "where": s.where(r),
                     }
                     | ({"warp": k} if k != 1 else {})
@@ -1528,7 +1553,7 @@ class Reader:
             "a": f"「{q}」",
             "said": said,
             "drawn": sorted(drawn, key=lambda x: -x["area_m2"]),
-            "lines": [{"layer": l, "n": n, "len_m": round(m, 3)} for l, (n, m) in lines.items()],
+            "lines": [{"layer": l, "n": n, "len_m": fine(m)} for l, (n, m) in lines.items()],
             "rooms": rooms,
             "tables": list(dict.fromkeys(tables)),
         }
@@ -1546,14 +1571,14 @@ class Reader:
                 "box_m": [(r["x1"] - r["x0"]) * s.k, (r["y1"] - r["y0"]) * s.k] if r["x0"] is not None else None,
             }
             if r["space"] == "Model" and r["x"] is not None and (k := s.warp(r["x"], r["y"])):
-                G = s.seg(r)
+                G, z = s.seg(r), s._zoom
                 out |= {"warp": k, "real": {}}
                 if r["len"] and len(G):
-                    out["real"]["len_m"] = float(np.hypot(G[:, 2] - G[:, 0], (G[:, 3] - G[:, 1]) / k).sum() * s.k)
+                    out["real"]["len_m"] = float(np.hypot(G[:, 2] - G[:, 0], (G[:, 3] - G[:, 1]) / k).sum() * s.k * z)
                 if r["area"]:
-                    out["real"]["area_m2"] = r["area"] * s.k**2 / k
+                    out["real"]["area_m2"] = r["area"] * s.k**2 / k * z * z
                 if r["x0"] is not None:
-                    out["real"]["box_m"] = [out["box_m"][0], out["box_m"][1] / k]
+                    out["real"]["box_m"] = [out["box_m"][0] * z, out["box_m"][1] / k * z]
             return out
         if b is None:
             raise Lost("量距離要給兩個位置")
@@ -1585,19 +1610,20 @@ class Reader:
         )
         out |= {
             "b": q["say"],
-            "dist_m": 0.0 if hit else round(d * s.k, 4),
+            "dist_m": 0.0 if hit else fine(d * s.k, 4),
             "crosses": hit,
             "from": u.tolist(),
             "to": v.tolist(),
-            "dx_m": round(float(v[0] - u[0]) * s.k, 4),
-            "dy_m": round(float(v[1] - u[1]) * s.k, 4),
+            "dx_m": fine(float(v[0] - u[0]) * s.k, 4),
+            "dy_m": fine(float(v[1] - u[1]) * s.k, 4),
             "used": [s.line(o) if (o := s.owner(z, e)) else None for z, e in ((p, u), (q, v))],
         }
         if apart:
             out["apart"] = True
         elif k := s.warp(*u) or s.warp(*v):
-            dy = float(v[1] - u[1]) * s.k / k
-            out |= {"warp": k, "real": {"dy_m": round(dy, 4), "dist_m": round(math.hypot(out["dx_m"], dy), 4)}}
+            dx, dy = float(v[0] - u[0]) * s.k * s._zoom, float(v[1] - u[1]) * s.k / k * s._zoom
+            out |= {"warp": k, "real": {"dy_m": round(dy, 4), "dist_m": round(math.hypot(dx, dy), 4)}}
+            out["real"] |= {"dx_m": round(dx, 4)} if s._zoom > 1 else {}
         z = [x["rows"][0]["z"] if x["rows"] else None for x in (p, q)]
         if None not in z and d:
             out |= {"dz": z[1] - z[0], "slope": (z[1] - z[0]) / (d * s.k)}
@@ -1829,7 +1855,14 @@ class Reader:
             "objects": n["n"],
             "top": n["t"],
             "kinds": kinds.most_common(8),
-            "domain": s.D.name,
+            "domain": s.D.name
+            + (
+                ""
+                if s.D.picked
+                else "（圖上的字像，沒有人選過）"
+                if len(s.D.ids) > 1
+                else "（認不出是哪一種圖，只做共通的檢查；知道的話加 --domain）"
+            ),
             "sheets": [],
             "layers": defaultdict(list),
             "odd": [],
@@ -1884,6 +1917,10 @@ class Reader:
             out["odd"].append(
                 f"**檔案寫的單位是{said}，看起來是{s.m['unit']}**，下面照{s.m['unit']}算。開始畫之前要問清楚"
             )
+        if s.m.get("page"):
+            out["odd"].append(f"**{s.paper()}**")
+        elif s.m["unit"] in ("英呎", "英吋"):
+            out["odd"].append(f"圖是用{s.m['unit']}畫的，下面的長度和面積都換算成公制了，圖上的字照原文")
         if h := s.I.sql("select handle from obj where extra like '%壞座標%'"):
             out["odd"].append(
                 f"{len(h)} 個物件的座標是壞的（不是數字），畫不出來：{'、'.join(dict.fromkeys('#' + x['handle'] for x in h[:8]))}"
@@ -2321,7 +2358,7 @@ def say(R, verb, r):
     k = R.k
     out = []
     L = lambda q, n=99: [
-        f"  {R.line(x, f'｜{x["dist_m"]} m' if 'dist_m' in x else '')}"
+        f"  {R.line(x, f'｜{ln(x["dist_m"])}' if 'dist_m' in x else '')}"
         + ("".join(f"\n      箭頭指著 {t}" for t in x.get("points_at", [])))
         for x in q[:n]
     ]
@@ -2378,7 +2415,7 @@ def say(R, verb, r):
     elif verb == "what" and "row" not in r:
         out += (
             [f"{pt(*r['at'])}｜{r['where']}"]
-            + ([f"在 {R.name(x)} {f(x['area'] * k * k)} m² 裡面" for x in r["inside"][:3]])
+            + ([f"在 {R.name(x)} {sq(x['area'] * k * k)} 裡面" for x in r["inside"][:3]])
             + ["附近："]
             + L(r["near"])
         )
@@ -2407,9 +2444,9 @@ def say(R, verb, r):
             + ("，關著" if not x["vis"] else "")
         )
         G = [
-            f"長 {f(x['len'] * k)} m" if x["len"] else "",
-            f"面積 {f(x['area'] * k * k)} m²" if x["area"] else "",
-            f"半徑 {f(x['r'] * k)} m" if x["r"] else "",
+            f"長 {ln(x['len'] * k)}" if x["len"] else "",
+            f"面積 {sq(x['area'] * k * k)}" if x["area"] else "",
+            f"半徑 {ln(x['r'] * k)}" if x["r"] else "",
             f"高程 Z {f(x['z'])}" if x["z"] else "",
             f"字高 {f(x['h'])}" if x["h"] else "",
             f"線型 {x['lt']}" if x["lt"] else "",
@@ -2485,13 +2522,13 @@ def say(R, verb, r):
                 + ("（太長，只走了一部分）" if r["cut"] else "")
             ]
             + [
-                f"  {w['from']} → {w['to']}：{R.tag(w['row'])}{''.join(f'、{i}' for i in w['pair'])} {f(w['row']['len'] * k)} m"
+                f"  {w['from']} → {w['to']}：{R.tag(w['row'])}{''.join(f'、{i}' for i in w['pair'])} {ln(w['row']['len'] * k)}"
                 for w in r["walk"][:60]
             ]
             + (
                 ["  支線："]
                 + [
-                    f"  {w['from']} → {w['to']}：{R.tag(w['row'])}{''.join(f'、{i}' for i in w['pair'])} {f(w['row']['len'] * k)} m"
+                    f"  {w['from']} → {w['to']}：{R.tag(w['row'])}{''.join(f'、{i}' for i in w['pair'])} {ln(w['row']['len'] * k)}"
                     for w in r["rest"][:40]
                 ]
                 if r["rest"]
@@ -2505,7 +2542,7 @@ def say(R, verb, r):
                 + (
                     "**互相交叉**"
                     if r["crosses"]
-                    else f"最近 {f(r['dist_m'])} m，從 {pt(*r['from'])} 到 {pt(*r['to'])}（橫 {f(r['dx_m'])}、直 {f(r['dy_m'])} m）"
+                    else f"最近 {ln(r['dist_m'])}，從 {pt(*r['from'])} 到 {pt(*r['to'])}（橫 {ln(r['dx_m'])}、直 {ln(r['dy_m'])}）"
                 )
                 + (f"，高差 {f(r['dz'])}，坡度 {100 * r['slope']:.3g}%" if "dz" in r else "")
             )
@@ -2525,7 +2562,7 @@ def say(R, verb, r):
                 out.append("畫出來的（程式量的）：")
             big = [x for x in r["drawn"] if x["area_m2"] > 0.01 * r["drawn"][0]["area_m2"]][:6]
             out += [
-                f"  {x['id']}［{x['layer']}］面積 {f(x['area_m2'])} m²，外框 {f(x['box_m'][0])}×{f(x['box_m'][1])} m"
+                f"  {x['id']}［{x['layer']}］面積 {sq(x['area_m2'])}，外框 {wh(*x['box_m'])}"
                 + (f"（直的畫成 {x['warp']:g} 倍，已經換回來）" if "warp" in x else "")
                 + f"｜{x['where']}"
                 for x in big
@@ -2533,7 +2570,7 @@ def say(R, verb, r):
             if n := len(r["drawn"]) - len(big):
                 out.append(f"  還有 {n} 塊比較小的")
             out += [
-                f"  {x['id']}「{x['text']}」從字往外找，圍起來是 {f(x['area_m2'])} m²"
+                f"  {x['id']}「{x['text']}」從字往外找，圍起來是 {sq(x['area_m2'])}"
                 + (
                     f"，**跟寫的 {f(x['wrote_m2'])} m² 差很多，先不要用**：可能是門口沒有線，或牆的圖層認不出來，用 look 看"
                     if "wrote_m2" in x
@@ -2542,7 +2579,7 @@ def say(R, verb, r):
                 + f"｜{x['where']}"
                 for x in r["rooms"]
             ]
-            out += [f"  ［{x['layer']}］{x['n']} 條線，共長 {f(x['len_m'])} m" for x in r["lines"][:6]]
+            out += [f"  ［{x['layer']}］{x['n']} 條線，共長 {ln(x['len_m'])}" for x in r["lines"][:6]]
             if r["tables"]:
                 out.append("計算和表格用 table 讀：" + "、".join(f"「{t}」" for t in r["tables"][:4]))
         else:
@@ -2551,9 +2588,9 @@ def say(R, verb, r):
                 + "、".join(
                     x
                     for x in (
-                        f"長 {f(r['len_m'])} m" if r["len_m"] else "",
-                        f"面積 {f(r['area_m2'])} m²" if r["area_m2"] else "",
-                        f"外框 {f(r['box_m'][0])}×{f(r['box_m'][1])} m" if r["box_m"] else "",
+                        f"長 {ln(r['len_m'])}" if r["len_m"] else "",
+                        f"面積 {sq(r['area_m2'])}" if r["area_m2"] else "",
+                        f"外框 {wh(*r['box_m'])}" if r["box_m"] else "",
                     )
                     if x
                 )
@@ -2562,6 +2599,7 @@ def say(R, verb, r):
             t = {
                 "dist_m": "距離 {} m",
                 "dy_m": "直 {} m",
+                "dx_m": "橫 {} m",
                 "len_m": "長 {} m",
                 "area_m2": "面積 {} m²",
                 "box_m": "外框 {} m",
@@ -2571,6 +2609,8 @@ def say(R, verb, r):
                 f"  **這一塊直的畫成 {r['warp']:g} 倍**，換回來實際是："
                 + "、".join(t[k].format(g(v)) for k, v in r["real"].items())
             )
+        if R.m.get("page") and "said" not in r:
+            out.append(f"  **{R.paper()}**" if not r.get("warp") else f"  {R.paper()}（上面實際的已經乘好了）")
     elif verb == "table":
         out += (
             (

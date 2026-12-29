@@ -123,7 +123,8 @@ class Masked(UniversalFrontend):
             c, d = math.cos(r), math.sin(r)
             q = copy.copy(pr)
             same = e.dxf.bg_fill & 3 == 3 or not e.dxf.hasattr("bg_fill_color")
-            q.color = "#ffffff" if same else aci2rgb(e.dxf.bg_fill_color).to_hex()
+            aci = e.dxf.get("bg_fill_color", 0)  # 0 是隨圖塊、256 是隨圖層，沒有自己的顏色，當白的
+            q.color = "#ffffff" if same or not 0 < aci < 256 else aci2rgb(aci).to_hex()
             self.pipeline.draw_filled_polygon(
                 [
                     Vec2(x + u * c - v * d, y + u * d + v * c)

@@ -238,7 +238,15 @@ def graft(old, new, alive=lambda k: False):
             back.append((where, a.raw(u.key)))
         elif u.key in b.at and u.kind not in ("ENDBLK", "ENDSEC"):
             last[(u.sec, u.home)] = u.key
-    out = Dxf(b.patch(swap, drop=made - want, add=back))
+    gone = made - want
+    for u in b.units:  # 原檔沒有的表（VPORT、APPID）整張拿掉，結尾也要一起；裡面有這次用到的才留
+        if u.kind == "TABLE" and u.key in gone:
+            full = any(
+                x.sec == "TABLES" and x.home == u.home and x.kind not in ("TABLE", "ENDTAB") and x.key not in gone
+                for x in b.units
+            )
+            (gone.discard if full else gone.add)(u.key if full else f"ENDTAB:{u.home}")
+    out = Dxf(b.patch(swap, drop=gone, add=back))
     kinds = lambda d: [bare(d.raw(i)) for i, u in enumerate(d.units) if u.kind == "CLASS"]
     whole = ["CLASSES"] if not want and kinds(b) == kinds(base) else []
     whole += ["ACDSDATA"] if not SOLID & {u.kind for u in touched} else []  # 3D 實體的內容

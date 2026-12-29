@@ -7,6 +7,28 @@ import math, re, unicodedata
 import numpy as np
 
 PAPER = {"A4": (297, 210), "A3": (420, 297), "A2": (594, 420), "A1": (841, 594), "A0": (1189, 841)}
+INCH = {  # 美國的紙，公釐
+    "ANSI B": (431.8, 279.4),
+    "ANSI C": (558.8, 431.8),
+    "ANSI D": (863.6, 558.8),
+    "ANSI E": (1117.6, 863.6),
+    "ARCH C": (609.6, 457.2),
+    "ARCH D": (914.4, 609.6),
+    "ARCH E1": (1066.8, 762),
+    "ARCH E": (1219.2, 914.4),
+}
+INCHES = [12 * n for n in (1, 10, 20, 30, 40, 50, 60, 100, 200)] + [
+    4,
+    8,
+    16,
+    24,
+    32,
+    48,
+    64,
+    96,
+    128,
+    192,
+]  # 1"=20'、1/4"=1'
 NICE = [
     int(n * 10**i) for i in range(5) for n in (1, 1.2, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 8) if (n * 10**i) % 1 == 0
 ]
@@ -23,6 +45,7 @@ OFTEN = {n * 10**i for i in range(4) for n in (1, 2, 5)} | {
     6000,
 }  # 常用的
 ZH = r"第 \d+ 塊"
+BAD = re.compile(r"""[<>/\\:;?*|,=`"']+""")  # 圖紙的名稱不能有這些字
 
 
 def nice(r):
@@ -40,35 +63,42 @@ def used(others, scales):
     return bool(others) or any(map(nice, scales))
 
 
-def guess(w, h, texts=(), heights=(), framed=True):
+def guess(w, h, texts=(), heights=(), framed=True, inch=False):
     """框多大（公尺）、裡面寫什麼、字多高（公尺）→ {"paper": "A3", "size": [420, 297], "scale": 200, "sure": 比例靠不靠得住}。
-    對得上 A 系列的紙邊或圖框線、比例又是整數的才算；圖上有寫比例的優先。都對不上，比例照字高猜，紙開成剛好放得下。"""
+    對得上 A 系列（inch 是美國的紙）的紙邊或圖框線、比例又是整數的才算；圖上有寫比例的優先。都對不上，比例照字高猜，紙開成剛好放得下。"""
+    paper, nice_, often = (INCH, INCHES, set(INCHES)) if inch else (PAPER, NICE, OFTEN)
     said = {
         int(n)
         for t in texts
         for n in re.findall(r"(?<![\d.])1\s*[:/∕]\s*(\d{1,5})(?![\d.])", unicodedata.normalize("NFKC", t))
     }
+    if inch:  # 1"=20' 是 1:240
+        said = {
+            12 * int(n)
+            for t in texts
+            for n in re.findall(r"""(?<![\d/])1\s*(?:"|''|in\w*)\s*=\s*(\d{1,3})\s*['f]""", t, re.I)
+        }
     tall = float(np.median(heights)) * 1000 if len(heights) else 0  # 圖上最多的字，印出來多半是 2.5～3 公釐
     L, S = max(w, h) * 1000, min(w, h) * 1000
     got = []
-    for name, (a, b) in PAPER.items() if framed else ():
-        for n in NICE:
+    for name, (a, b) in paper.items() if framed else ():
+        for n in nice_:
             x, y = a - L / n, b - S / n
             t = tall / n
             edge = abs(x) < 0.008 * a and abs(y) < 0.008 * b and (not t or 1 < t < 9)  # 框就是紙邊
             line = 4 <= x <= 65 and 4 <= y <= 45 and x > y - 12 and 1.5 < t < 6  # 框是圖框線，離紙邊幾公釐到幾公分
-            if edge or line and (n in said or n in OFTEN):
+            if edge or line and (n in said or n in often):
                 got.append(
-                    (3 * (n in said) + edge + 0.5 * (n in OFTEN) - (abs(math.log2(t / 2.8)) if t else 1), name, n)
+                    (3 * (n in said) + edge + 0.5 * (n in often) - (abs(math.log2(t / 2.8)) if t else 1), name, n)
                 )
     if got:
         q, name, n = max(got)
-        size = PAPER[name] if w >= h else PAPER[name][::-1]
+        size = paper[name] if w >= h else paper[name][::-1]
         sure = n in said or all(q - x[0] > 0.5 for x in got if x[2] != n)  # A3 1:200 和 A1 1:100 一樣大，看字高分
         return {"paper": name, "size": list(size), "scale": n, "sure": sure}
     far = lambda n: abs(math.log2(tall / n / 2.8)) if tall else n
     ok = [n for n in said if tall and far(n) < 1.4 and L / n < 1500]
-    n = min(ok, key=far) if ok else min((n for n in NICE if L / n <= 1169), key=far, default=NICE[-1])
+    n = min(ok, key=far) if ok else min((n for n in nice_ if L / n <= 1169), key=far, default=max(nice_))
     return {"paper": "", "size": [round(w * 1000 / n + 20), round(h * 1000 / n + 20)], "scale": n, "sure": len(ok) == 1}
 
 
@@ -81,7 +111,7 @@ def find(path):
         {
             **s,
             "k": I.meta["k"],
-            "name": f"{s['name']} {re.sub(r'[<>/:;?*|,=`]+', ' ', (s['title'] or [''])[0])[:24]}".strip(),
+            "name": f"{s['name']} {BAD.sub(' ', (s['title'] or [''])[0])[:24]}".strip(),
         }
         for s in I.meta["sheets"]
         if s["space"] == "Model"

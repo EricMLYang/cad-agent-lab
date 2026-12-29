@@ -13,6 +13,7 @@ from ezdxf.path import make_path
 from ezdxf.tools.text import MTextContext, MTextParser, TokenType, plain_mtext
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from han import trad
 import domain, pages
 
 
@@ -495,7 +496,16 @@ def over_base(path):
     return [(n, a.replace("\n", " ")[:24], c.replace("\n", " ")[:24], h) for (n, a, c), h in out.items()]
 
 
-def check(path):
+def beside(F):
+    """同一套的其他檔：圖名和圖上的每一行字。該附的圖可能在那邊。"""
+    from index import Index
+
+    I = [Index.open(f, log=None) for f in F]
+    T = [t for i in I for (t,) in i.db.execute("select text from obj where kind in ('TEXT', 'MTEXT') and ref is null")]
+    return [q["name"] for i in I for q in i.meta["sheets"]], [l for t in T for l in (t or "").splitlines() if l.strip()]
+
+
+def check(path, mates=()):
     doc = read(path)
     msp = doc.modelspace()
     aud = doc.audit()
@@ -546,17 +556,29 @@ def check(path):
     ]
     D = domain.of(path, doc)
     r["domain"] = D.ids
-    titles = [
+    lines = [
         t
         for l in doc.layouts
         for _, _, e in pieces(l)
         if e.dxftype() in ("TEXT", "MTEXT")
-        for t in [words(e)[0]]
-        if len(t) < 40 and "圖" in t
+        for w in [e.dxf.text if e.dxftype() == "TEXT" else e.plain_text()]
+        for t in w.splitlines()
+        if t.strip()
     ]
-    r["sheets_missing"] = (
-        D.lacking([*doc.layout_names(), *titles]) if D.picked else None
-    )  # 沒人選過領域包，就不知道該附什麼
+    names, more = beside(mates)
+    names, lines = [*doc.layout_names(), *names], lines + more
+    titles = [t for t in lines if domain.title(t) and re.search("圖|剖面|斷面|曲線", trad(t))]
+    due = Counter(dict((p["id"], p["name"]) for p, _ in D.packs)[x["pack"]] for x in D.due)
+    r["sheets_due"] = "、".join(f"「{n}」列的 {k} 種" for n, k in due.items()) if D.picked else ""
+    r["sheets_why"] = (
+        ""
+        if r["sheets_due"]
+        else f"選的領域包（{'、'.join(p['name'] for p, _ in D.packs)}）沒有列該附哪些圖"
+        if D.picked
+        else "沒有人選過用哪幾包領域知識，圖上也認不出來（加 --domain 包的名稱，或寫進 case.toml 的 domains）"
+    )  # 沒有清單可以對，就是沒查，不能說都有
+    r["sheets_missing"] = D.lacking([*names, *titles], lines) if r["sheets_due"] else None
+    r["sheets_excused"] = D.excused([*names, *titles], lines) if D.picked else []
     r["blocks"] = dict(Counter(e.dxf.name for e in ins).most_common())
     r["attribs"] = sum(len(e.attribs) for e in ins)
     pl = [e for e in ents if e.dxftype() == "LWPOLYLINE" and e.dxf.layer in ("A-WALL", "A-COLS", "C-STRC")]
@@ -832,8 +854,28 @@ def told(r):
         )
     if r["sheets_missing"] is not None:
         L.append(
-            (None if r["sheets_missing"] else True, "該附的圖：" + ("；".join(r["sheets_missing"]) or "都找得到"))
+            (
+                None if r["sheets_missing"] else True,
+                "該附的圖："
+                + (
+                    "；".join(r["sheets_missing"])
+                    or r["sheets_due"]
+                    + (f"，除了圖上寫了沒附的 {len(k)} 種，" if (k := r["sheets_excused"]) else "")
+                    + "都找得到"
+                ),
+            )
         )  # 要不要附，看面積和送哪個機關，程式不知道
+        if r["sheets_excused"]:
+            L.append(
+                (
+                    True,
+                    "沒有附、圖上寫了的："
+                    + "；".join(
+                        f"{'、'.join(n for n, v in r['sheets_excused'] if v == w)}，寫「{w[:60]}」"
+                        for w in dict.fromkeys(v for _, v in r["sheets_excused"])
+                    ),
+                )
+            )
     return [(ok, flat_line(s)) for ok, s in L]
 
 

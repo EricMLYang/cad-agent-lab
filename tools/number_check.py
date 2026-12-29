@@ -13,8 +13,9 @@ import numpy as np
 from ezdxf.tools.text import fast_plain_mtext
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from han import trad
 import domain, pages
-from handoff_check import hidden, layer_of, read, seen_by, vports, words
+from handoff_check import beside, hidden, layer_of, read, seen_by, vports, words
 
 N = r"\d+(?:,\d{3})*(?:\.\d+)?"
 val = lambda s: float(s.replace(",", ""))
@@ -22,7 +23,7 @@ ulp = lambda s: 10.0 ** -len(s.partition(".")[2])  # 印出來的最後一位代
 same = lambda s, v, more=0.0: (
     abs(val(s) - v) <= ulp(s) * 0.5001 + 1e-6 + more
 )  # 印的數字 s 跟算出來的 v，四捨五入後一樣嗎
-nfkc = lambda s: unicodedata.normalize("NFKC", s).replace("−", "-").replace("㎡", "m2")
+nfkc = lambda s: trad(unicodedata.normalize("NFKC", s)).replace("−", "-").replace("㎡", "m2")
 SIZE = {4: 1000, 5: 100, 6: 1}  # 圖的 1 公尺是幾個單位
 
 
@@ -403,10 +404,10 @@ def named(S, need, count):
 def flow(S, T, count):
     """沿著溝或管：流向箭頭要從高的底高指到低的底高。箭頭圖塊原本朝哪邊，由多數決定。"""
     inv = [
-        (p, val(m[1]))
+        (p, val(m[2]), m[1] == "井")
         for _, model, _, s, p, e in S.txt
-        if model and e.dxftype() == "MULTILEADER" and (m := re.search(rf"(?:溝|管|渠|井)底[^\d]{{0,12}}?({N})", s))
-    ]
+        if model and e.dxftype() == "MULTILEADER" and (m := re.search(rf"(溝|管|渠|井)底[^\d]{{0,12}}?({N})", s))
+    ]  # 井底有沉泥，比溝底低，兩種不能互相比
     arrows = [
         e
         for e in S.msp.query("INSERT")
@@ -420,7 +421,8 @@ def flow(S, T, count):
         if shut or len(pts) < 2:
             continue
         box = around(pts, 0.35 * S.k)
-        on = sorted((g[1], z) for p, z in low(*box) if (g := foot(p, pts))[0] < 0.35 * S.k)
+        both = sorted((g[1], z, pit) for p, z, pit in low(*box) if (g := foot(p, pts))[0] < 0.35 * S.k)
+        on = max(([q[:2] for q in both if q[2] == pit] for pit in (False, True)), key=len)
         if len(on) < 2:
             continue
         for a in some(*box):
@@ -529,6 +531,8 @@ def scales(S, T, count):
             if more:  # 高程軸：每一格要一樣大。中間剛好少一格、那裡又有一個別的數字，才說它標錯
                 step = [round(q[1] - p[1], 6) for p, q in zip(best, best[1:])]
                 low = min(step, key=abs)
+                if not low:  # 同一個數字連著出現，不是高程軸
+                    continue
                 gap = [round(p[1] + low, 6) for p, q in zip(best, best[1:]) if abs(q[1] - p[1] - 2 * low) < 1e-6]
                 if (
                     any(abs(t / low - round(t / low)) > 1e-3 for t in step)
@@ -716,7 +720,13 @@ def rows(S, T, count):
 
 def sheets(S, T, count):
     """說明提到的圖號要真的有；圖名寫的比例要跟視窗一樣；有內容的一整塊圖不能沒印出來。"""
+    no_ = r"[A-Z]{1,2}-\d{1,3}"
     have = " ".join(nfkc(n) for n in S.doc.layout_names_in_taborder())
+    if not re.search(no_, have):  # 圖都畫在模型空間的，圖號寫在圖簽裡
+        have += " " + " ".join(s.strip() for *_, s, _, _ in S.txt if re.fullmatch(no_, s.strip()))
+    if domain.SET[1]:  # 同一套圖分好幾個檔，「見 D-02」的 D-02 可能在別的檔
+        names, lines = beside(domain.SET[1])
+        have += " " + nfkc(" ".join([*names, *(l for l in lines if re.fullmatch(no_, l.strip()))]))
     scale = defaultdict(set)
     for n, _, s, _, _ in S.vp:
         scale[n].add(round(1000 / S.k / s))
@@ -781,6 +791,40 @@ def sheets(S, T, count):
         if solid >= 5 and any(re.search(rf"EL|{N}", t) for t in says):
             yield f"有一塊圖沒有任何視窗照到，印不出來：模型 X {group[0][0] / S.k:.0f}～{group[-1][0] / S.k:.0f}，{len(group)} 個物件，裡面寫著 {'、'.join(f'「{t[:16]}」' for t in says[:4])}"
         group = [q] if q else []
+
+
+def asked(S, need, count):
+    """需求列了要交哪幾張圖（表頭有「圖號」和「圖名」的表），圖裡要都有。"""
+    row = re.compile(r"[\s|]*([A-Z]{1,3}-?\d{1,3})(?!\d)[\s|]+([^|\s][^|]*?)(?:\s{2,}.*|\|.*)?$")
+    head = re.compile(r"圖\s*號.*圖\s*名")
+    want, on = {}, False
+    for at, text, _ in need:
+        for l in nfkc(text).split("\n"):
+            if head.search(l):
+                on = True
+            elif on and (m := row.match(l)):
+                want.setdefault(m[1], (m[2].strip(), at))
+            elif on and l.strip(" |-:\t"):
+                on = False  # 表結束了
+    if not want:
+        return
+    plain = lambda s: re.sub(r"[\s（）()、・\-—_]", "", s)
+    have = [nfkc(n) for n in S.doc.layout_names_in_taborder()[1:]]
+    have += [nfkc(s) for where, model, _, s, _, _ in S.txt if not model and domain.title(s)]
+    names = [plain(h) for h in have]
+    lost = []
+    for no, (name, at) in want.items():
+        bare = plain(re.sub(r"[（(].*", "", name))
+        if any(re.search(rf"(?<![A-Z]){no}(?!\d)", h) for h in have) or any(bare and bare in h for h in names):
+            count.hit("需求列的圖", n=1)
+        else:
+            lost.append(f"{no} {name}")
+    if lost and len(lost) == len(want):
+        count.odd.append(
+            f"需求列的 {len(want)} 張圖，這個檔一張都對不到：{'、'.join(lost[:8])}。是別的檔，還是圖號改過？"
+        )
+    elif lost:
+        yield f"需求列了要交的圖，這個檔沒有：{'、'.join(lost)}（{next(iter(want.values()))[1]}）"
 
 
 def slopes(S, T, count):
@@ -1369,7 +1413,7 @@ def check(path, need=None, D=None):
     for f in (typed_dims, sums, levels, levels_on, scales, rows, sheets, north, corners, *(f for _, f in D.checks())):
         out += f(S, T, count) or []
     B = briefs(need, count)
-    for f in (named, specs):
+    for f in (named, specs, asked):
         out += f(S, B, count)
     return list(dict.fromkeys(out)), count
 

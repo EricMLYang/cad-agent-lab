@@ -4,7 +4,7 @@
 要先裝 .NET 和 LibreDWG。.NET 8 以上都能跑，但 8 在 2026-11-10 停止支援，新裝請用 10。第一次用會下載 ACadSharp（MIT 授權），編好留 1.6 MB 在 tools/dwg_src/bin。
 沒在 AutoCAD 開過之前，交件時 DXF 和 DWG 一起給。"""
 
-import argparse, hashlib, os, shutil, subprocess, sys, tempfile, zlib
+import argparse, hashlib, os, shutil, subprocess, sys, tempfile, threading, zlib
 from collections import Counter
 from pathlib import Path
 import ezdxf
@@ -143,7 +143,7 @@ def text(b, name="圖.dwg"):
         convert(p, q)
         out = q.read_bytes()
     CACHE.mkdir(parents=True, exist_ok=True)
-    half = f.with_suffix(f".{os.getpid()}")
+    half = f.with_suffix(f".{os.getpid()}.{threading.get_ident()}")  # 同一個程式裡兩條線程同時讀同一張，也不能撞名
     half.write_bytes(zlib.compress(out, 1))
     half.replace(f)
     tidy(f)

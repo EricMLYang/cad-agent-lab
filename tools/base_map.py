@@ -17,6 +17,7 @@ import domain
 from ezdxf_fix import small
 from flat import flat
 from handoff_check import read, vports
+import pages
 from pages import mm, nice
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +35,45 @@ def switch(D):
 UNIT = {1: ("英吋", 0.0254), 2: ("英呎", 0.3048), 4: ("公釐", 0.001), 5: ("公分", 0.01), 6: ("公尺", 1.0)}
 
 
-NUM = re.compile(r"(?i)[A-Z]{0,2}[-.]?\d{0,3}'{0,2}|[-+±φ\d.,×x*@%/:()\s]+m{0,2}[²³]?")  # 軸號、尺寸、標高，不會是圖名
+NUM = re.compile(
+    r"""(?i)[A-Z]{0,2}[-.]?\d{0,3}'{0,2}|(?:STA|EL|WL|GL|CH)[.: ]*[-+]?\d[\d.+]*|[-+±φØ⌀\d.,×x*@%/:()\s"”]+m{0,2}[²³]?"""
+)  # 軸號、尺寸、標高、樁號，不會是圖名
+
+
+FEET = re.compile(
+    r"""(?i)(?<![a-z\d.])\d[\d,]*(?:\.\d+)?\s*(?:ft|feet|foot|lf|l\.f|sf|s\.f|sq\.?\s?ft|cfs|gpm|psi|ksi|kips?|acres?)\b|\d\s*'\s*-?\s*\d+[\s\d/]*"|\d\s*"\s*=\s*\d+\s*'|\d\d'\s+[a-z]{3}|(?<!["\d.])\d*(?:\.\d+|\d/\d+)\s*(?:"|''|”|in\b)"""
+)  # 50 FT、12'-6"、1"=40'、50' BUFFER、0.3125"、3/8"。單獨的 1' 是軸號，不算
+SAYS = re.compile(  # 圖上自己寫的單位
+    r"(?i)(?:units?|dimensions?|單位)[^\n]{0,24}?(?<![a-z])(mm|millimet\w+|公釐|毫米|cm|centimet\w+|公分|厘米|m|met(?:er|re)s?|公尺|米|inch(?:es)?|feet|ft)(?![a-z])"
+)
+SAID = {
+    "mm": 4,
+    "mi": 4,
+    "公釐": 4,
+    "毫米": 4,
+    "cm": 5,
+    "ce": 5,
+    "公分": 5,
+    "厘米": 5,
+    "m": 6,
+    "me": 6,
+    "公尺": 6,
+    "米": 6,
+    "in": 1,
+    "fe": 2,
+    "ft": 2,
+}
+METER = re.compile(
+    r"(?i)(?<![a-z\d.])\d[\d,]*(?:\.\d+)?\s*(?:mm|cm|km|m|m2|m3|m²|m³|㎡|cms|ha|kgf|mpa)(?![a-z])|公尺|公分|公釐|公頃|厘米|毫米|平方米"
+)
+
+
+def imperial(doc, texts):
+    """圖上的字用的是不是英制：回傳寫英制的例子，不是就空的。檔頭寫英呎的，圖上沒有公制的字就算；別的要字講得清楚。"""
+    head = doc.header.get("$INSUNITS", 0)
+    ft = list(dict.fromkeys(m[0].strip() for t in texts if (m := FEET.search(t))))
+    n, m = sum(bool(FEET.search(t)) for t in texts), sum(bool(METER.search(t)) for t in texts)
+    return ft[:3] if n and n > 2 * m and (n > 2 or head in (1, 2)) else []
 
 
 def by_name(s):
@@ -64,12 +103,33 @@ def shown_at(doc):
     return P.most_common(1)[0][0] if P else 0
 
 
+def plotted(head, E, H=(), texts=()):
+    """整張照紙的大小畫的嗎：全部的線用公釐（檔案寫英吋的用英吋）看，剛好是一張紙或它的圖框，又擺在原點旁邊，字也是印出來看得到的大小。
+    鑽孔柱狀圖、零件圖、程式出的剖面常這樣畫，量到的是紙上的長度。檔案寫公尺的也有寫錯的；圖上有寫 1:1000 的不算，那真的是公尺。回傳紙的名稱，不是就空的。"""
+    if head not in (1, 4, 5, 6) or not len(E):
+        return ""
+    if head > 4 and any(re.search(rf"1\s*[:：/]\s*{1000 if head == 6 else 10}(?!\d)", t) for t in texts):
+        return ""
+    P = E.reshape(-1, 2) * (25.4 if head == 1 else 1)
+    (x0, y0), (x1, y1) = P.min(0), P.max(0)
+    w, h = max(x1 - x0, y1 - y0), min(x1 - x0, y1 - y0)
+    h_ = float(np.median(H)) * (25.4 if head == 1 else 1) if len(H) else 2.5
+    if max(abs(x0), abs(y0)) > 40 or not 1.2 <= h_ <= 9:
+        return ""
+    for name, (a, b) in (pages.INCH if head == 1 else pages.PAPER).items():
+        if abs(a - w) < 0.01 * a and abs(b - h) < 0.01 * b or 4 <= a - w <= 45 and 4 <= b - h <= 30:
+            return name
+    return ""
+
+
 def units(doc, B, E, shown=0):
     """幾種線索各投票。字高、標註長度、門寬是真實世界的尺寸，比檔頭可靠。E 是全部的線段。回傳（單位, 檔頭, 線索, 坐標像哪一種國家坐標）。"""
     head = doc.header.get("$INSUNITS", 0)
     clue = []
     vote = Counter()
-    scale = {u: s for u, (_, s) in UNIT.items() if u > 2}
+    said = imperial(doc, [t[4] for t in B.txt])
+    size = {u: s for u, (_, s) in UNIT.items()}
+    scale = {u: s for u, s in size.items() if (u <= 2) == bool(said)}  # 圖上寫的是哪一種，就只從那一種裡面挑
     if head in UNIT:
         vote[head] += 1
         clue.append(f"檔案寫的單位是{UNIT[head][0]}")
@@ -80,18 +140,31 @@ def units(doc, B, E, shown=0):
     ):
         vote[head] += 9
         clue.append("尺寸用呎吋標，或圖紙的比例要用英吋算才是整數")
+    if said:
+        vote[head] += 9 * (head in scale)
+        clue.append(f"圖上的字是英制，像「{'」「'.join(said)}」")
     H = np.array([t[3] for t in B.txt if t[3] > 0])
     if len(H) >= 5:
         h = float(np.median(H))
         far = {u: abs(math.log10(h * s / 0.25)) for u, s in scale.items()}
         u = min(far, key=far.get)
-        vote[u] += 2
+        vote[u] += 2 if far[u] < 0.4 else 0.5  # 換哪一種單位都不像房子或工程圖上的字，就先信檔案寫的
         S = shown or shown_at(doc)
         mm = h * S if S else h * scale[u] * 10
         clue.append(
             f"字高多半是 {h:g}，是{UNIT[u][0]}的話，1:{1000 * scale[u] / S if S else 100:.4g} 印出來是 {mm:.1f} mm，"
-            + ("合理" if (1.5 <= mm <= 8 if S else far[u] < 0.4) else "偏小或偏大，但換成別的單位更不合理")
+            + ("合理" if (1.5 <= mm <= 8 if S else far[u] < 0.4) else "偏小或偏大，這一條不太能信")
         )
+    if page := plotted(head, E, H, [t[4] for t in B.txt]):
+        vote[1 if head == 1 else 4] += 3 if head in (1, 4) else 6  # 真的公尺要 1:1000 才會剛好一張紙，圖上又沒寫
+        clue.append(
+            f"全部的線用{'英吋' if head == 1 else '公釐'}看剛好是一張 {page}，擺在原點旁邊，像整張照紙的大小畫的"
+        )
+    for t in B.txt:  # 說明寫的單位跟檔案寫的一樣才算；「高程單位公尺」講的不是圖
+        if (m := SAYS.search(t[4])) and SAID.get(m[1].lower(), SAID.get(m[1].lower()[:2])) == head:
+            vote[head] += 4
+            clue.append(f"圖上寫「{' '.join(t[4].split())[:24]}」")
+            break
     D = np.array(
         [
             abs(v)
@@ -123,7 +196,7 @@ def units(doc, B, E, shown=0):
     c = np.median(E[:, :2], 0)
     grid = ""
     for u in (6, 5, 4):
-        e, n = c * scale[u]
+        e, n = c * size[u]
         if not grid and (grid := domain.grid(_D, e, n)):
             vote[u] += 3
             clue.append(f"坐標換成{UNIT[u][0]}剛好落在{grid}的範圍（E {e:,.0f}、N {n:,.0f}）")
@@ -165,6 +238,15 @@ def frames(E, lo, hi):
                 R.append((a, y0, b, y1))
                 break
     size = lambda r: (r[2] - r[0]) * (r[3] - r[1])
+    sheet = lambda r: (
+        1.36 < max(r[2] - r[0], r[3] - r[1]) / min(r[2] - r[0], r[3] - r[1]) < 1.47
+    )  # A 系列的紙扣掉圖框的邊
+    for r, s in [
+        (r, s) for r in R for s in R if not sheet(r) and not sheet(s)
+    ]:  # 圖框裡用一條直線隔出圖簽欄，左右是同一張
+        t = 0.01 * (r[3] - r[1])
+        if abs(r[2] - s[0]) < t and abs(r[1] - s[1]) < t and abs(r[3] - s[3]) < t:
+            R += [u for u in [(r[0], r[1], s[2], r[3])] if sheet(u)]
     common = lambda r, s: max(0, min(r[2], s[2]) - max(r[0], s[0])) * max(0, min(r[3], s[3]) - max(r[1], s[1]))
     mid = (E[:, :2] + E[:, 2:]) / 2
 
@@ -182,7 +264,7 @@ def frames(E, lo, hi):
             continue
         kids = [s for s in R if s != r and common(r, s) > 0.98 * size(s) and s[3] - s[1] > 0.5 * (r[3] - r[1])]
         kids = [k for k in kids if not any(q != k and common(k, q) > 0.98 * size(k) for q in kids)]
-        if len(kids) > 1 and sum(map(size, kids)) > 0.6 * size(r):
+        if len(kids) > 1 and sum(map(size, kids)) > 0.6 * size(r) and (not sheet(r) or any(map(sheet, kids))):
             continue  # 裡面被好幾張並排的圖佔滿，不是一張圖
         if not any(common(r, k) > 0.5 * size(r) for k in keep):
             keep.append(r)

@@ -70,7 +70,11 @@ E = {  # 名字: (哪一套, 畫圖程式改哪裡, 需求改哪裡, 錯在哪, 
     ),
     "底9": (
         A,
-        [('"A0": (24.20, 23.80)', '"A0": (24.60, 23.80)'), ('"B0": (24.20, 23.80)', '"B0": (24.60, 23.80)')],
+        [
+            ('"A0": (24.20, 23.80)', '"A0": (24.60, 23.80)'),
+            ('"B0": (24.20, 23.80)', '"B0": (24.60, 23.80)'),
+            ("最多 {(NODE['A0'][0] - GL0)*100:.0f} cm", "最多 15 cm"),  # 改了設計，說明忘了跟著改
+        ],
         [("| A0 西北角 | 24.20 |", "| A0 西北角 | 24.60 |"), ("| B0 西北角 | 24.20 |", "| B0 西北角 | 24.60 |")],
         "溝頂比建物旁地面高 55 cm，雨水流不進溝",
         "比建物旁的地面高",
@@ -233,7 +237,15 @@ E = {  # 名字: (哪一套, 畫圖程式改哪裡, 需求改哪裡, 錯在哪, 
         "滿出",
     ),
 }
-SAME = {A: 5, B: 0, C: 0, D: 4, F: 6, G: 5, H: 5}  # 沒改的圖，放水說「圖上沒提」的件數。多了是誤報，少了是漏報
+SAME = {
+    A: 0,
+    B: 0,
+    C: 1,
+    D: 4,
+    F: 6,
+    G: 5,
+    H: 5,
+}  # 沒改的圖，放水說「圖上沒提」或寫的數字對不上的件數。多了是誤報，少了是漏報。C 那一件是可疑的測值，圖上有標
 
 
 def one(k):
@@ -256,7 +268,7 @@ def one(k):
     code = (
         "import json, runpy, sys; sys.argv = ['draw.py']; runpy.run_path('draw.py', run_name='__main__')\n"
         f"sys.path.insert(0, {str(R / 'tools')!r}); import pour\n"
-        "print('放水' + json.dumps([x for x in pour.report(pour.trial('output.dxf', need=pour.beside('output.dxf')))[0] if '圖上沒提' in x[1]], ensure_ascii=False))"
+        "print('放水' + json.dumps([x for x in pour.report(pour.trial('output.dxf', need=pour.beside('output.dxf')))[0] if '圖上沒提' in x[1] or '對不上' in x[1]], ensure_ascii=False))"
     )
     # -O：畫圖程式自己會擋住不合理的設計，考試時要讓它畫得出來
     p = subprocess.run([sys.executable, "-O", "-c", code], cwd=d, capture_output=True, text=True, timeout=200)

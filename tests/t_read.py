@@ -296,6 +296,16 @@ say("圍不起來" in lost(lambda: R.inside("150,20")), "圍不起來就說圍�
 
 # 同一個名字在平面圖、縱斷面、詳圖都會寫。真的一套圖：B2 寫在九處，只有一處一模一樣，剛好在縱斷面上
 Q = rd.Reader(Path(__file__).resolve().parents[1] / "cases/04_site_drainage/opus56/output.dxf")
+tag = lambda kind, layer, x, y: (
+    "#"
+    + Q.rows(  # 圖重畫後編號會變，照種類、圖層和位置找
+        "kind = ? and layer = ? and abs(x - ?) < 0.02 and abs(y - ?) < 0.02", kind, layer, x, y
+    )[0]["handle"]
+)
+b2, bed = (
+    tag("TEXT", "G-TEXT", 423.986, 268.74),
+    tag("TEXT", "G-TEXT", 423.986, 263.46),
+)  # 縱斷面資料列的「B2」和「22.72」
 h = Q.find("陰井", near="B2", limit=50)["hits"]
 say(
     any("B2\n設計地面" in c["text"] for c in h[:4])
@@ -313,7 +323,7 @@ h = next(c for c in Q.find("陰井 B2")["hits"] if "設計地面" in c["text"])
 say("聚合線 2.4 m［C-DRAN］" in h["points_at"][0], "箭頭在陰井裡面，剛好有剖面線穿過：指的是陰井", h["points_at"])
 say(Q.what("B2")["row"]["id"] == h["id"], "問 B2 是什麼：先答引線那一個，不是縱斷面上的兩個字")
 say(
-    Q.measure("#26D", "#DB").get("apart") and "沒有意義" in rd.say(Q, "measure", Q.measure("#26D", "#DB")),
+    Q.measure(b2, "#DB").get("apart") and "沒有意義" in rd.say(Q, "measure", Q.measure(b2, "#DB")),
     "兩個東西不在同一張圖上：說這個距離沒有意義",
 )
 g = next(c for c in Q.rows("space = 'Model' and layer like 'C-DRAN%' and n > 0") if "D-02" in Q.where(c))
@@ -350,9 +360,12 @@ say(
     "B1" not in str([q["text"] for q in Q.measure("地下室")["said"] if "福祿數" in q["text"]]),
     "B1 是陰井的時候，不當成地下室",
 )
-m = Q.measure("#285", "#26D")
+m = Q.measure(bed, b2)
 say(near(m["dy_m"], 4.62, 1e-3) and near(m["real"]["dy_m"], 0.77, 1e-3), "縱斷面上直的 4.62，實際是 0.77", m)
-say("畫成" not in Q.where(Q.place("#5EF")["rows"][0]), "同一張圖上的標準斷面沒有放大，不要說它有")
+say(
+    "畫成" not in Q.where(Q.place(tag("DIMENSION", "G-DIMS", 479.61, 239.74))["rows"][0]),
+    "同一張圖上的標準斷面沒有放大，不要說它有",
+)
 say(
     [
         len(rd.Reader(Path(rd.__file__).resolve().parents[1] / "cases" / c / "output.dxf").warps())

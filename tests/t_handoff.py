@@ -108,11 +108,17 @@ r = check(R / "cases/02_channel/opus56_r2/output.dxf")
 want("不是水保配置圖就不查", swc(R / "cases/02_channel/opus56_r2/output.dxf") == ([], []))
 bad, odd = swc(D)
 want(
-    "水保案的圖名不是統一圖名：提醒，四張都列",
-    not bad and len(odd) == 1 and all(f"D-0{i}" in odd[0] for i in (1, 2, 3, 4)),
+    "水保案的圖名不是統一圖名：提醒，每一張都列",
+    not bad and all(f"D-0{i}" in odd[0] for i in (1, 2, 3, 4, 5, 6)),
     (bad, odd),
 )
+want(
+    "一種都對不上：也說格式要哪些圖，不會因為圖名不一樣就不查",
+    len(odd) == 2 and "對得上圖名的有 0 種" in odd[1] and "排水系統配置圖" in odd[1],
+    odd,
+)
 d = ezdxf.readfile(D)
+[d.layouts.delete(n) for n in d.layout_names_in_taborder()[5:]]
 for a, b in zip(
     d.layout_names_in_taborder()[1:],
     ("D-01 水土保持設施配置圖", "D-02 永久性滯洪池設計圖", "D-03 永久性沉砂池設計圖", "D-04 排水系統設計圖"),
@@ -122,7 +128,7 @@ d.saveas(T / "e.dxf")
 r, odd = swc(T / "e.dxf")
 want(
     "改成統一圖名就不報；設計圖裡有 1:300 的縱斷面，比規定的 1/200 小，要報",
-    len(r) == 1 and "D-04" in r[0] and "1:300" in r[0] and not odd,
+    len(r) == 1 and "D-04" in r[0] and "1:300" in r[0] and not any("圖名要改" in x for x in odd),
     r,
 )
 data, warn = review_page.build(

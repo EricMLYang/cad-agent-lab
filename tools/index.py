@@ -13,8 +13,9 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from han import trad
 
-VERSION = 27
+VERSION = 34
 CAP = 100e6
 CACHE = Path(os.environ.get("CAD_CACHE") or Path(__file__).resolve().parents[1] / ".cache")
 SCHEMA = {
@@ -55,11 +56,11 @@ WORD = ("TEXT", "MTEXT", "ATTRIB", "ATTDEF")
 
 
 def norm(s):
-    """找字用：全形變半形、小寫、去空白，%%c 這種代碼換成符號。英文字、數字中間的空白留一格：全拿掉的話 BEDROOM 會黏住後面的 FLOOR，就找不到了。"""
+    """找字用：全形變半形、小寫、去空白，%%c 這種代碼換成符號，簡體換成繁體。英文字、數字中間的空白留一格：全拿掉的話 BEDROOM 會黏住後面的 FLOOR，就找不到了。"""
     s = re.sub("%%[cC]", "φ", s)
     s = re.sub("%%[dD]", "°", s)
     s = re.sub("%%[pP]", "±", s)
-    s = unicodedata.normalize("NFKC", s).lower()
+    s = trad(unicodedata.normalize("NFKC", s)).lower()
     s = s.translate(str.maketrans("∅⌀ø∮−–—", "φφφφ---")).strip()
     return re.sub(r"(?<=[a-z0-9])\s+(?=[a-z0-9])|(\s+)", lambda m: "" if m[1] else " ", s)
 
@@ -723,7 +724,7 @@ def tidy(keep):
             pass
         if old(st, 600):
             f.unlink(missing_ok=True)
-    for f, st in mine(r"[0-9a-f]{20}\.\d+\.tmp"):  # 建到一半被中斷的
+    for f, st in mine(r"[0-9a-f]{20}\.\d+(?:\.\d+)?\.tmp"):  # 建到一半被中斷的
         if old(st, 3600):
             f.unlink(missing_ok=True)
     n = 0
@@ -856,7 +857,7 @@ def build(p, log=None):
             take(R, np.concatenate(out) if out else np.zeros((0, 4)))
             X[name] = (f, where, ins, Q.meta)
     S = np.concatenate(S) if S else np.zeros((0, 4))
-    tmp = db.with_suffix(f".{os.getpid()}.tmp")
+    tmp = db.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.unlink(missing_ok=True)
     c = sqlite3.connect(tmp)
     c.executescript(
@@ -987,11 +988,14 @@ def scan(I, rows, S, head):
         C = Counter(round(v["scale"] * s["mm"], 6) for s in sheets for v in s["views"])
         u, _, clue, grid = bm.units(Doc, B, E, C.most_common(1)[0][0] if C else 0)
         parts, far, lost = bm.sheets(E, B.txt) if len(E) >= 20 else ([], 0, 0)
+        said = Doc.header.get("$INSUNITS", 0)
+        page = bm.plotted(said, E, [t[3] for t in B.txt if t[3] > 0], [t[4] for t in B.txt])
+        page = page if u == (1 if said == 1 else 4) and not C else ""
     else:
-        u, clue, grid, parts, far = head.header.get("$INSUNITS", 0), [], False, [], 0
+        u, clue, grid, parts, far, page = head.header.get("$INSUNITS", 0), [], False, [], 0, ""
     name, k = bm.UNIT.get(u, ("不知道", 1))
     said = bm.UNIT.get(head.header.get("$INSUNITS", 0), ("",))[0]  # 檔案自己寫的單位，可能跟判斷的不一樣
-    out |= {"unit": name, "unit_said": said, "k": k, "why_unit": clue, "grid": grid, "far": far}
+    out |= {"unit": name, "unit_said": said, "k": k, "why_unit": clue, "grid": grid, "far": far, "page": page}
     seen = []  # 圖紙上的視窗看到模型的哪裡
     for v in (v for s in sheets for v in s["views"]):
         h = v["view_height"] / 2
@@ -1002,15 +1006,20 @@ def scan(I, rows, S, head):
     for i, (_, (x0, y0), (x1, y1), T, framed) in enumerate(parts, 1):
         t = [r for r in W if x0 <= r["x"] <= x1 and y0 <= r["y"] <= y1]
         g = pages.guess(
-            (x1 - x0) * k, (y1 - y0) * k, [r["text"] for r in t], [r["h"] * k for r in t if r.get("h")], framed
+            (x1 - x0) * k,
+            (y1 - y0) * k,
+            [r["text"] for r in t],
+            [r["h"] * k for r in t if r.get("h")],
+            framed,
+            u in (1, 2),
         )
         part = [
             (min(x1, q[2]) - max(x0, q[0])) * (min(y1, q[3]) - max(y0, q[1]))
             for q in seen
             if q[0] < x1 and q[2] > x0 and q[1] < y1 and q[3] > y0
         ]
-        if sheets and sheets[0]["space"] != "Model" and (not g["paper"] or sum(part) > 0.2 * (x1 - x0) * (y1 - y0)):
-            continue  # 有排圖紙的檔，只補視窗沒照到的圖框
+        if seen and (not g["paper"] or sum(part) > 0.2 * (x1 - x0) * (y1 - y0)):
+            continue  # 圖紙的視窗有照到模型的檔，只補視窗沒照到的圖框
         sheets.append(
             {
                 "name": f"第 {i} 塊",
@@ -1022,6 +1031,8 @@ def scan(I, rows, S, head):
             }
         )
     out["sheets"] = sheets
+    if u == 4 and not page and (F := [s for s in sheets if s["space"] == "Model"]) and all(s["scale"] == 1 for s in F):
+        out["page"] = F[0]["paper"]  # 好幾張並排，每一張都是照紙的大小畫的
     out["grid_rows"] = bubbles(rows, S)
     K, T = defaultdict(Counter), defaultdict(list)
     for r in rows:

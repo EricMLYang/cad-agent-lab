@@ -15,8 +15,10 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from han import trad
+
 NAME = "審查紀錄.json"
-squash = lambda s: re.sub(r"[\s*`|　]+", "", unicodedata.normalize("NFKC", s)).replace("−", "-")
+squash = lambda s: re.sub(r"[\s*`|　]+", "", trad(unicodedata.normalize("NFKC", s))).replace("−", "-")
 
 
 class Wrong(Exception):

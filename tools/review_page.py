@@ -26,6 +26,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from han import trad
 import ezdxf
 from ezdxf import bbox
 from ezdxf.addons.drawing import RenderContext, config
@@ -38,7 +39,7 @@ from records import Dxf, spread
 from ezdxf.path import Command
 from ezdxf.render import hatching
 from ezdxf.tools.text import fast_plain_mtext
-import domain, ezdxf_fix, pages
+import domain, ezdxf_fix, form, pages
 
 HERE = Path(__file__).resolve().parent
 ORDER = ["決定", "改動", "核對", "意見"]
@@ -579,7 +580,7 @@ def named(R):
     got = [r["text"] for r in T if r["kind"] == "ATTRIB" and like.fullmatch(r["name"] or "")]
     for r in T:
         t = r["text"].strip()
-        if m := re.match(rf"(?:{like.pattern})\s*[:：]?\s*(.*)", t, re.I | re.S):
+        if m := re.match(rf"(?:{like.pattern})\s*[:：]?\s*(.*)", trad(t), re.I | re.S):
             side = [
                 q
                 for q in T
@@ -588,8 +589,8 @@ def named(R):
                 and 0 < q["x0"] - r["x0"] < 40 * r["h"]
                 and abs(q["y"] - r["y"]) < 2 * r["h"]
             ]
-            got += [m[1]] if m[1] else [min(side, key=lambda q: q["x0"])["text"]] if side and r["h"] else []
-    got = got or [t for r in T if re.fullmatch(r"\S{3,24}(?:工程|開發案|計[畫劃])", t := r["text"].strip())]
+            got += [t[m.start(1) :]] if m[1] else [min(side, key=lambda q: q["x0"])["text"]] if side and r["h"] else []
+    got = got or [t for r in T if re.fullmatch(r"\S{3,24}(?:工程|開發案|計[畫劃])", trad(t := r["text"].strip()))]
     return " ".join(Counter(got).most_common(1)[0][0].split()) if got else ""
 
 
@@ -698,7 +699,7 @@ def usual(D, spec, V, words, again, done, base=(), sheets=()):
         F = [re.sub(r"[，；]?物件 ?#[^；。）]*", "", s) for s in said[:6]] if by != "放水" else []
         if by == "該附的圖":
             F += [f"現在有 {len(sheets)} 張：{'、'.join(s['n'][:24] for s in sheets[:12])}"] if sheets else []
-            F += [] if V.get("sheets") else ["程式沒有查少了哪一張：沒有人選過這是哪一種案子"]
+            F += [f"程式沒有查少了哪一張：{V['sheets']}"] if V.get("sheets") else []
         out.append(q | {"facts": [*q.get("facts", []), *F, *why(q)]})
     for q in out:
         done.pop(q["kind"], None)
@@ -717,12 +718,12 @@ def where(q, sheets, views, ents, text):
     see = q.get("see") or q.get("when") or ""
     see = see if isinstance(see, str) else see[-1]
     if see and not P:
-        P = [[si, None, []] for si, s in enumerate(sheets) if q.get("see") and re.search(see, s["n"], re.I)]
+        P = [[si, None, []] for si, s in enumerate(sheets) if q.get("see") and re.search(see, trad(s["n"]), re.I)]
         for si, (vs, B) in enumerate(() if P else views):
             off = lambda b: (
                 not any(v[0] <= (b[0] + b[2]) / 2 <= v[2] and v[1] <= (b[1] + b[3]) / 2 <= v[3] for v, _ in vs)
             )
-            T = ((" ".join(text.get(ents[i][0], "").split()), i) for i in B)
+            T = ((trad(" ".join(text.get(ents[i][0], "").split())), i) for i in B)
             if L := [(off(B[i]), len(t) - len(m[0]), i) for t, i in T if (m := re.search(see, t, re.I))]:
                 hi.append(min(L)[2])
                 P.append(spot(si, B[hi[-1]]))
@@ -1046,6 +1047,24 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
             f"底圖 {names} 跟上次有人看的時候不同。先跑 python cad.py rebase 舊底圖 新底圖 --ours {Path(path).name}，把改了哪裡寫進 review.json"
         )
     water = flood(V["water"], ask, g, warn, done) if V["water"].get("scenes") else None
+    forms = [
+        [
+            form.head(f).split("：", 1),
+            f["cite"],
+            [
+                [
+                    r["n"],
+                    r["part"],
+                    r["q"],
+                    r["state"],
+                    r["say"],
+                    next(filter(None, (seat(g, h.lstrip("#")) for h in r["at"])), None),
+                ]
+                for r in f["rows"]
+            ],
+        ]
+        for f in V.get("forms", [])
+    ]
     if "why" in V["water"]:
         warn.append(V["water"]["why"].replace("**", ""))
     if nums["no"]:
@@ -1125,11 +1144,12 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         "nums": nums,
         "water": water,
         "dry": V["water"].get("dry"),
+        "forms": forms,
         "mark": next(
             (
                 m[0]
                 for r in R.rows("text like '%初稿%'")
-                if (m := re.search(r"初稿[，,、 ]*未經[^\s。]{2,12}審核", r["text"]))
+                if (m := re.search(r"初稿[，,、 ]*未經[^\s。]{2,12}審核", trad(r["text"])))
             ),
             "",
         ),
@@ -1139,6 +1159,13 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         "notes": md(notes),
         "_bound": {q["id"]: sorted(b) for q, b in zip(qs, bound)},
     }, warn
+
+
+def seat(g, h):
+    """這個物件是第幾個、在哪一張圖上最大：[第幾個, 第幾張]。哪一張都沒有就是 None。"""
+    i = g.eidx.get(g.up.get(h, h), g.eidx.get(h.split(".")[0]))
+    S = [((b[2] - b[0]) * (b[3] - b[1]), si) for si, (_, B) in enumerate(g.views) if (b := B.get(i))]
+    return [i, max(S)[1]] if S else None
 
 
 def flood(W, ask, g, warn, done):
@@ -1173,11 +1200,9 @@ def flood(W, ask, g, warn, done):
 
     def spot(h, nums=()):
         """這個物件是第幾個、在哪一張圖上最大。一大段說明，再加上寫著那個數字的那一行在哪。"""
-        i = g.eidx.get(g.up.get(h, h), g.eidx.get(h.split(".")[0]))
-        S = [((b[2] - b[0]) * (b[3] - b[1]), si) for si, (_, B) in enumerate(g.views) if (b := B.get(i))]
-        if not S:
+        if not (q := seat(g, h)):
             return None
-        si = max(S)[1]
+        i, si = q
         P = g.pieces.get((i, si), [])
         wide = lambda t: sum(1 if ord(c) > 0x2E7F else 0.55 for c in t)
         for n in filter(None, (getattr(h, "raw", ""), *nums)) if len(P) > 1 else ():
@@ -1572,7 +1597,7 @@ def tell(out, d, warn, short=False):
 
 def one(job):
     """一張圖一頁。一次做好幾張的時候，每張在自己的程序裡做；一張做不出來，別張照做。"""
-    path, kw, short = job
+    path, kw, short, domain.SET = job
     try:
         return True, tell(*make(path, **kw), short)
     except (Stop, ValueError, FileNotFoundError, ezdxf.DXFError) as e:
@@ -1599,8 +1624,12 @@ def main(argv=None):
     a = a.parse_args(argv)
     from read import ours
     from records import spread
+    from verify import team
 
-    F = [f for d in a.dxf for f in (ours(d) if Path(d).is_dir() else [Path(d)])]
+    F, sets = [], {}
+    for d in a.dxf:
+        G = ours(d) if Path(d).is_dir() else [Path(d)]
+        F, sets = F + G, sets | team(G)  # 同一個資料夾的是一套圖
     if not F:
         print(f"{'、'.join(a.dxf)} 裡面沒有圖", file=sys.stderr)
         return 1
@@ -1608,7 +1637,7 @@ def main(argv=None):
         print("--items、--out、--title 只能用在一張圖", file=sys.stderr)
         return 2
     kw = {k: getattr(a, k) for k in ("items", "brief", "notes", "title", "need", "since", "out")}
-    R = spread(one, [(str(f), kw, len(F) > 1) for f in F])
+    R = spread(one, [(str(f), kw, len(F) > 1, sets.get(f, ([], []))) for f in F])
     for ok, t in R:
         print(t, file=sys.stdout if ok else sys.stderr)
     return int(not all(ok for ok, _ in R))

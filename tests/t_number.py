@@ -48,8 +48,10 @@ def settext(d, h, a, b):
 
 
 def swap(d, a, b):
-    """改模型裡第一個寫著 a 的字（圖重畫後物件編號會變，所以照內容找）。"""
-    e = next(e for e in d.modelspace().query("TEXT MTEXT") if a in (e.text if e.dxftype() == "MTEXT" else e.dxf.text))
+    """改第一個寫著 a 的字，先找模型裡的（圖重畫後物件編號會變，所以照內容找）。"""
+    e = next(
+        e for l in d.layouts for e in l.query("TEXT MTEXT") if a in (e.text if e.dxftype() == "MTEXT" else e.dxf.text)
+    )
     settext(d, e.dxf.handle, a, b)
 
 
@@ -88,7 +90,7 @@ T = [
         ],
         "標高|EL",
     ),
-    ("算式算錯", H, HN, lambda d: settext(d, "D18", "178.9", "187.9"), "算式"),
+    ("算式算錯", H, HN, lambda d: swap(d, "= 178.9", "= 187.9"), "算式"),
     ("比較不成立", D, DN, lambda d: settext(d, "857", "60 m³ ≥ 55", "50 m³ ≥ 55"), "不成立|算式"),
     ("提到沒有的圖號", D, DN, lambda d: settext(d, "884", "D-02", "D-05"), "D-05"),
     (

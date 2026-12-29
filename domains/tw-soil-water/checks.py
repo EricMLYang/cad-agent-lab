@@ -10,7 +10,9 @@ ID = "tw-soil-water"
 
 
 def ours(S):
-    return any("水土保持設施配置" in t.replace("\n", "") for t in (*S.doc.layout_names(), *(q[3] for q in S.txt)))
+    return any(
+        "水土保持設施配置" in domain.same(t).replace("\n", "") for t in (*S.doc.layout_names(), *(q[3] for q in S.txt))
+    )
 
 
 def layers(S, T, count):
@@ -19,12 +21,13 @@ def layers(S, T, count):
         return []
     texts = [q[3] for q in S.txt] + S.doc.layout_names()
     n = Counter(layer_of(e) for l in S.doc.layouts for e in l)
+    own = {domain.same(l.dxf.name): l.dxf.name for l in S.doc.layers}  # 簡體寫的圖層名也算
     must = ["計畫範圍", "排水設施"] + ["滯洪沉砂池"] * any(re.search("滯洪.{0,3}池|沉砂池", t) for t in texts)
     out = []
     for x in (x for x in S.D.draws if x["pack"] == ID):
-        name, aci = x["layer"], x["color"]
+        name, aci = own.get(x["layer"], x["layer"]), x["color"]
         if name not in S.doc.layers or not n[name]:
-            out += [f"水保配置圖：沒有「{name}」圖層，或上面沒有東西"] * (name in must)
+            out += [f"水保配置圖：沒有「{name}」圖層，或上面沒有東西"] * (x["layer"] in must)
             continue
         l = S.doc.layers.get(name)
         if l.color != aci and l.dxf.get("true_color") != int(x["rgb"], 16):
@@ -38,12 +41,12 @@ def layers(S, T, count):
 
 def names(S, T, count):
     """圖名要用統一圖名，比例不能比規定的小。圖名只提醒：是不是要送水保計畫，程式不知道。"""
-    if not any("水土保持設施配置" in n for n in S.doc.layout_names()):
+    if not any("水土保持設施配置" in domain.same(n) for n in S.doc.layout_names()):
         return []
     want = {x["name"]: x.get("scale", 0) for x in S.D.sheets if x["pack"] == ID}
     odd, out = [], []
     for n in S.doc.layout_names_in_taborder()[1:]:
-        hit = [k for k in want if k in n.replace(" ", "")]
+        hit = [k for k in want if k in domain.same(n).replace(" ", "")]
         top = max([want[k] for k in hit], default=0)
         sc = sorted({round(1000 / s) for _, s, _ in vports(S.doc.paperspace(n))})
         if not hit:
@@ -52,4 +55,9 @@ def names(S, T, count):
             out.append(f"{n}：有 1:{sc[-1]} 的圖，水保計畫規定不能小於 1/{top}")
     if odd:
         count.odd.append(f"送水土保持計畫的話，圖名要改成格式裡的統一圖名：{'、'.join(odd)}")
+    said = domain.same(" ".join(S.doc.layout_names())).replace(" ", "")
+    if lack := [k for k in want if k not in said]:
+        count.odd.append(
+            f"送水土保持計畫的話，格式列了 {len(want)} 種圖，這套對得上圖名的有 {len(want) - len(lack)} 種。沒有的（沒有那種設施就不用附）：{'、'.join(lack)}"
+        )
     return out

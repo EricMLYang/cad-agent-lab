@@ -15,6 +15,8 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from han import trad
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -30,6 +32,10 @@ def usual():
 
 
 DEFAULT = usual()
+SET = (
+    [],
+    [],
+)  # 整個資料夾一起查的時候：(這一張認不出來的話跟著別張用哪幾包, 同一套的其他檔)。平面圖和縱斷面分兩個檔，是同一套圖
 OLD = 180  # 超過這麼多天沒對過出處就提醒
 KEYS = {
     "id",
@@ -58,8 +64,11 @@ KEYS = {
     "joins",
     "domains",
     "detect",
+    "maybe",
     "walls",
     "pour",
+    "limit",
+    "form",
 }
 
 
@@ -130,7 +139,7 @@ SHAPE = {
     "表": (dict, "use need codes pour"),
     "一串": (
         list,
-        "words layer sheet rule ask draw source severe checks needs inside joins domains read landmarks grid",
+        "words layer sheet rule limit form ask draw source severe checks needs inside joins domains read landmarks grid",
     ),
     "一段字": (str, "mine walls brief title name scope"),
 }
@@ -195,8 +204,9 @@ class Domain:
             (n, (s.use.get(n, "參考"), L[n]["layer"], L[n]["text"])) for n in sorted(L, key=rank.get)
         )  # 後加的包自己的類別先認：游泳池的「池壁」不能被共通的「牆」搶走
         s.groups = [list(dict.fromkeys(g)) for g in every("words")]
-        s.sheets, s.draws, s.rules, s.asks = (
-            [{**x, "pack": p["id"]} for p, _ in s.packs for x in p.get(k, [])] for k in ("sheet", "draw", "rule", "ask")
+        s.sheets, s.draws, s.rules, s.asks, s.limits, s.forms = (
+            [{**x, "pack": p["id"]} for p, _ in s.packs for x in p.get(k, [])]
+            for k in ("sheet", "draw", "rule", "ask", "limit", "form")
         )
         s.severe = list(dict.fromkeys(every("severe")))
         s.sources = {(p["id"], x["id"]): x for p, _ in s.packs for x in p.get("source", [])}
@@ -242,10 +252,19 @@ class Domain:
         return list(out)
 
     # ---- 查規定 ----
-    def lacking(s, names):
-        """該附而找不到的圖，一句一句。條件和出處一樣的併在一起。"""
-        groups = OrderedDict()
-        for x in s.missing(names):
+    def excused(s, names, lines):
+        """沒附的圖裡，圖上寫了為什麼沒附的：[(圖名, 圖上那句)]。"""
+        W = [l.strip() for l in map(trad, lines) if NONE.search(l)]
+        return [
+            (x["name"], w)
+            for x in s.missing(names)
+            if (w := next((l for l in W if re.search(x["like"], l) or x["name"][:4] in l), None))
+        ]
+
+    def lacking(s, names, lines=()):
+        """該附而找不到的圖，一句一句。條件和出處一樣的併在一起。lines 是圖上的每一行字，寫了為什麼沒附的不算。"""
+        groups, told = OrderedDict(), {n for n, _ in s.excused(names, lines)}
+        for x in (x for x in s.missing(names) if x["name"] not in told):
             name = x["name"] + (f"（{x['at']}）" if x.get("at") else "")
             groups.setdefault((x.get("when", ""), s.cite({**x, "at": ""})), []).append(name)
         return [
@@ -335,6 +354,17 @@ class Domain:
         ]
         out += [
             {
+                "what": "最低標準",
+                "say": f"{r['name']}：{r['test']}" + (f"。{r['fail']}" if r.get("fail") else ""),
+                "when": "，".join(filter(None, (r.get("pick"), r.get("road"), r.get("given"), r.get("when")))),
+                "from": s.cite(r),
+                "check": "程式",
+            }
+            for r in s.limits
+            if hit(r["name"], r["test"], r.get("about", ""), r.get("road", ""))
+        ]
+        out += [
+            {
                 "what": "該附的圖",
                 "say": r["name"]
                 + (f"：{r['shows']}" if r.get("shows") else "")
@@ -376,10 +406,15 @@ class Domain:
         ]
         return out
 
+    @property
+    def due(s):
+        """查得出有沒有附的圖：寫了 like 的才認得出來。一種都沒有，就是沒有清單可以對，不能說都有。"""
+        return [r for r in s.sheets if r.get("like")]
+
     def missing(s, names):
-        """照圖名看，該附的圖有沒有少。only 只查寫了 like 的；認不出來的不敢說少，只列出來讓人對。"""
-        t = " ".join(names)
-        return [r for r in s.sheets if r.get("like") and not re.search(r["like"], t)]
+        """照圖名看，該附的圖有沒有少。"""
+        t = trad(" ".join(names))
+        return [r for r in s.due if not re.search(r["like"], t, re.I)]
 
     def stale(s, today=None):
         t = today or datetime.date.today()
@@ -423,12 +458,13 @@ def edge(w):
 
 def sense(names):
     """看圖名就知道要用的包：包裡寫 detect = '水土保持設施配置'，圖名或圖上的字有，就算。"""
-    t = "\n".join(names)
+    t = trad("\n".join(dict.fromkeys(names)))
     return [i for i, f in available().items() if (d := read(f).get("detect")) and re.search(d, t)]
 
 
 def same(s):
-    return unicodedata.normalize("NFKC", s)  # 看起來一樣、內碼不同的字（從 PDF 貼來的「路」、全形英數）換成一般的字再比
+    """看起來一樣、內碼不同的字（從 PDF 貼來的「路」、全形英數）換成一般的字，簡體換成繁體，再比。"""
+    return trad(unicodedata.normalize("NFKC", s))
 
 
 def by_name(KIND, s):
@@ -481,13 +517,26 @@ def load(ids=None, near=None):
     return Domain([i.strip() for i in ids.split(",")] if isinstance(ids, str) else ids, near)
 
 
-def fit(near, names):
-    """這張圖該用哪幾包：有人指定就照指定的；沒指定就用預設的，再加上看圖名、圖上的字認得出來的。names 可以給函式，用到才去讀。"""
+def fit(near, names, layers=()):
+    """這張圖該用哪幾包：有人指定就照指定的；沒指定就看圖名、圖上的字認。認不出來的，圖上有預設那一包 maybe 裡的字才先拿來用，
+    不然只用共通的：一張機械零件圖，不要拿排水的規定去查。names 可以給函式，用到才去讀。"""
     D = load(near=near)
-    seen = [] if D.picked else sense(names() if callable(names) else names)
-    more = [i for i in seen if i not in D.ids]
-    if more:
-        return load([*(i for i in D.ids if not i.startswith("case:")), *more])
+    names = [] if D.picked else list(names() if callable(names) else names)
+    seen = sense(names) or [i for i in SET[0] if not D.picked]
+    if any(i not in D.ids for i in seen):  # 認出是別的專業，預設的專業就不要了；認出來的那一包要用的會自己帶進來
+        guess = [i for i in D.ids if i in DEFAULT and i not in seen and read(available()[i]).get("detect")]
+        return load([*(i for i in D.ids if not i.startswith("case:") and i not in guess), *seen])
+    layers = (
+        [] if D.picked or seen else list(layers() if callable(layers) else layers)
+    )  # 圖上沒有字的，看圖層：C-DRAN 就是排水
+    if (names or layers) and not seen and not D.picked:
+        T, P = (
+            trad("\n".join(dict.fromkeys([*names, *layers]))),
+            {i: read(available()[i]) for i in D.ids if i in DEFAULT},
+        )
+        far = [i for i, p in P.items() if p.get("detect") and not re.search(p.get("maybe", ""), T, re.I)]
+        D = load([i for i in D.ids if not i.startswith("case:") and i not in far]) if far else D
+        D.picked = False
     D.picked = D.picked or bool(seen)  # 圖上的字就認得出是這一種，跟有人選過一樣，「該附的圖」才查得了
     return D
 
@@ -501,6 +550,26 @@ def of(path, doc):
             *doc.layout_names(),
             *(t.replace("\n", "") for l in doc.layouts for e in l.query("TEXT MTEXT") if len(t := say(e)) <= 40),
         ],
+        lambda: {e.dxf.layer for l in doc.layouts for e in l},
+    )
+
+
+NONE = re.compile("沒有|沒附|沒畫|不附|不畫|不另|未附|未畫|免附|免畫|另附|另案|併入")
+
+
+def title(t):
+    """這行字是圖名嗎。「7. 沒有集水分區圖，照計算書」「詳 D-03 剖面圖」是一句話，不是圖名。"""
+    t = re.sub(r"^\s*圖名\s*[:：]?", "", trad(t))
+    if m := re.match(r"\s*[(（]?\d+[.)、）]\s*(?=\D)", t):  # 說明的第幾條。很短、又用「圖」結尾的，還是圖名
+        t = t[m.end() :].strip()
+        if len(t) > 16 or not t.endswith("圖"):
+            return False
+    return (
+        len(t) <= 40
+        and not re.search(
+            r"[。，,；;？?]|(?<!\d)[:：]|[:：](?!\s*\d)|^\s*[詳見依照參如]|[詳見照依如]\s*[A-Za-z]{1,3}-?\d", t
+        )
+        and not NONE.search(t)
     )
 
 
@@ -588,7 +657,10 @@ def faults(f):
     S = {x.get("id") for x in p.get("source", [])} | {"self"}
     if p.get("id") != d.name:
         out.append(f"id「{p.get('id')}」跟資料夾名稱「{d.name}」不一樣")
-    for k in ("rule", "sheet", "draw"):
+    import form, limits
+
+    out += limits.faults(p) + form.faults(p)
+    for k in ("rule", "sheet", "draw", "limit", "form"):
         for x in p.get(k, []):
             n = x.get("say") or x.get("name") or x.get("layer") or "？"
             if x.get("source") not in S:

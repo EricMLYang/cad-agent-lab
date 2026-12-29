@@ -114,8 +114,8 @@ def look():
 
 a = look()
 say(
-    a[0] == ["tw-base", "tw-site-drainage"] and not a[1] and a[4] == 0 and "會淹死人" not in a[6],
-    "沒有指定就用預設的基地排水，不會亂報缺圖",
+    a[0] == ["tw-base"] and not a[1] and a[4] == 0 and "會淹死人" not in a[6],
+    "認不出是哪一種圖，只做共通的檢查，不會拿排水的規定去查，也不會亂報缺圖",
     a,
 )
 (C / "case.toml").write_text(
@@ -129,7 +129,7 @@ say(
     and b[4] == 1
     and b[5] == "池壁"
     and b[6] == ["會淹死人"]
-    and b[7] == ["深水區有標嗎？"],
+    and b[7] == ["哪裡一看就不像你們會交的圖？", "深水區有標嗎？"],
     "放一個 case.toml 就整組換過去：缺的圖、叫法、圖層、嚴重錯、題目",
     b,
 )
@@ -153,8 +153,9 @@ del os.environ["CAD_DOMAIN"]
 say(
     domain.fit(C / "a.dxf", ["P-01 泳池平面圖"]).ids[-1] == "xx-pool"
     and domain.fit(C / "a.dxf", ["D-01 水土保持設施配置平面圖"]).ids[-1] == "tw-soil-water"
-    and domain.fit(C / "a.dxf", ["A-01"]).ids == ["tw-base", "tw-site-drainage"],
-    "沒指定的，看圖名認得出來就自動加上",
+    and domain.fit(C / "a.dxf", ["A-01"]).ids == ["tw-base"]
+    and domain.fit(C / "a.dxf", ["A-01", "陰井 B2"]).ids == ["tw-base", "tw-site-drainage"],
+    "沒指定的，看圖名認得出來就自動加上；只有陰井、溝這種字的，先當成排水的圖；都沒有就只用共通的",
 )
 say(
     domain.fit(C / "a.dxf", ["D-01 基地排水平面圖"]).picked and not domain.fit(C / "a.dxf", ["A-01"]).picked,

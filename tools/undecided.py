@@ -5,6 +5,7 @@
 
 import re
 from collections import Counter
+from han import trad
 
 HEAD = re.compile(r"待\S{0,6}(?:決定|確認|釐清|核定|答覆)|疑義|未決")
 SKIP = re.compile(r"^(?:其他|其餘)?(?:項目)?(?:見|看|詳) ?\S{1,8}。?$|^三角形編號")
@@ -12,7 +13,7 @@ SKIP = re.compile(r"^(?:其他|其餘)?(?:項目)?(?:見|看|詳) ?\S{1,8}。?$|
 
 def heading(t):
     """這行字是不是那一欄的標題。說明裡的「級數待確認。」是一句話，不是標題。"""
-    t = t.strip()
+    t = trad(t.strip())
     return bool(len(t) <= 40 and "。" not in t and not re.match(r"\d{1,2}[.、]|[①-⑳※]", t) and HEAD.search(t))
 
 
@@ -43,7 +44,7 @@ def boxes(R):
 
 
 def grams(t):
-    W = re.sub(r"[^\u4e00-\u9fff]", "", t)
+    W = re.sub(r"[^\u4e00-\u9fff]", "", trad(t))
     return {W[i : i + 2] for i in range(len(W) - 1)}
 
 
@@ -122,7 +123,7 @@ def ask(t):
         (
             i
             for i in range(len(S) - 1, 0, -1)
-            if re.search(r"[？?]|請|要不要|是否|能不能|夠不夠|會不會|沒有(?:指定|資料|給|檢核)|未指定|未查", S[i])
+            if re.search(r"[？?]|請|要不要|是否|能不能|夠不夠|會不會|沒有(?:指定|資料|給|檢核)|未指定|未查", trad(S[i]))
         ),
         0,
     )

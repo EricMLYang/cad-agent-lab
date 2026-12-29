@@ -18,7 +18,7 @@ TOPO = np.loadtxt(DATA/"topo.csv", delimiter=",", skiprows=1)
 BND = [tuple(map(float, r)) for r in np.loadtxt(DATA/"boundary.csv", delimiter=",", skiprows=1)]
 TIN = Delaunay(TOPO[:, :2]); _g = LinearNDInterpolator(TIN, TOPO[:, 2])
 G = lambda x, y: float(_g(x, y))
-DATE = "2026-12-27"
+DATE = "2026-12-29"
 
 # ───────── 需求給的尺寸（brief.md）─────────
 PX0, PY0, PX1, PY1, PZ = 14., 22., 46., 42., 106.0            # 平台
@@ -132,7 +132,7 @@ for n, c, lw, lt in [("C-TOPO", 8, 13, 0), ("C-TOPO-MAJR", 33, 30, 0), ("C-TOPO-
     if c == 2: c = 26
     doc.layers.add(n, color=c, lineweight=lw, linetype=lt or "Continuous")
 doc.layers.get("G-VPRT").dxf.plot = 0
-for sc in (200, 100, 20):
+for sc in (200, 100, 20, 50, 250):
     k = sc/1000
     doc.dimstyles.new(f"D{sc}", dxfattribs=dict(dimtxsty="TJH", dimtxt=2.5 if sc != 20 else 2.5, dimasz=2.0, dimexe=1.2, dimexo=1.0, dimgap=.7, dimscale=k, dimdec=2, dimtad=1, dimzin=0, dimdsep=ord("."), dimtih=0, dimtoh=0, dimlunit=2, dimtix=0, dimclrt=256, dimclrd=256, dimclre=256, dimtmove=2, dimtofl=1, dimtfill=1))
 
@@ -155,7 +155,7 @@ def mt(s, p, h, layer="G-TEXT", att=1, rot=0, sp=msp, mask=False, ls=1.0):
     if mask: m.set_bg_color("canvas", scale=1.15)
     return m
 def hatch(poly, pat, scale, angle=0, holes=(), layer="G-HATC", sp=msp):
-    h = sp.add_hatch(color=256, dxfattribs={"layer": layer}); h.set_pattern_fill(pat, color=256, scale=scale, angle=angle) if pat != "SOLID" else h.set_solid_fill()
+    h = sp.add_hatch(color=256, dxfattribs={"layer": layer}); h.set_pattern_fill(pat, color=256, scale=scale, angle=angle) if pat != "SOLID" else h.set_solid_fill(color=256)
     p = h.paths.add_polyline_path([tuple(v[:2]) for v in poly.get_points("xy")], is_closed=True, flags=1); h.associate(p, [poly])
     for q in holes:
         p = h.paths.add_polyline_path([tuple(v[:2]) for v in q.get_points("xy")], is_closed=True, flags=16); h.associate(p, [q])
@@ -574,6 +574,107 @@ YO = manning(Q25, OW, (BXZ-STZ)/LO.length)
 mt(f"溝頂齊地面；地面較高的地方溝牆加高，淨深不小於標準斷面。\n水深用全部洪峰 {Q25} cms 走單側的保守算法（n = {MAN}）：最緩段 0.7%：水深 {YH[0]:.2f} m、流速 {YH[1]:.1f} m/s；\n最陡段：水深 {VH[0]:.2f} m、流速 {VH[1]:.1f} m/s；放流溝：水深 {YO[0]:.2f} m、流速 {YO[1]:.1f} m/s。", (10, yb2-10.5), 2.3, sp=L4)
 y = note(L4, "說明", ["1. 本張是補充圖，需求沒有列；用來交代每段溝的底高和坡度。", "2. 圖線：虛線＝現況地面，粗線＝設計溝底，細線＝溝頂。縱向放大 2 倍。", f"3. 截水溝外緣到坡頂淨距 {CLRN[0]:.2f}～{CLRN[1]:.2f} m。", f"4. 分水點放在 x = {XS:.0f}：北側地面在 x = 20 附近最低、往東升高，溝要逆著地面往東流，所以 E1 和 W2 溝深約 {G(50.4, YN(50.4))-109.37:.2f}、{G(10.1, YN(10.1))-108.8:.2f} m，比 0.40 m 深。", "5. 溝底高指溝的流水面；集水井內淨 0.80 × 0.80 m，井底另低 0.30 m 沉泥。", "6. W8 到西入池口、E7 到北入池口的溝頂高出現況地面，兩側要回填。", "7. 支溝由 x = 29.7 往東流入 E7，底高 " + f"{SPUR[0][2]:.2f}～{SPUR[1][2]:.2f}。"], COLX, yb3-14, COLW)
 y = note(L4, "待設計者決定", [f"1. 側溝陡、流速到 {VH[1]:.1f} m/s：要不要階梯溝、跌水或加糙，請決定。", f"2. 放流口流速約 {YO[1]:.1f} m/s，防沖刷形式和尺寸未指定。", "3. 兩側的流量分配沒有資料，請依集水分區確認。", DEC[4][0:0]+"其他項目見 D-01。"], COLX, y-2, COLW); print("D-04 右欄剩", round(y-54, 1))
+
+# ───────── D-05 入流工、出流工（X = 位移 + 沿水流的距離，Y = 高程）─────────
+def snap(f, u, z0, z1, k):
+    """折斷線：後面還有，沒有畫。"""
+    m = (z0+z1)/2; pl([f(u, z0-2*k), f(u, m-1.5*k), f(u-1.5*k, m-.5*k), f(u+1.5*k, m+.5*k), f(u, m+1.5*k), f(u, z1+2*k)], "C-STRC-THIN")
+def inlet(x0, n, end, uo, g, otop, name):
+    """入流工縱剖面：集水井 → 短溝 → 池牆開孔 → 池內。u 從集水井外壁量起。"""
+    f = lambda u, z: (x0+u, z); k = .05; uc = CBT+CBI/2; ui = uo+TW; o = ui+2.2; e = CBT+CBI; w = e+CBT; zc = n[2]-CBS
+    bed = lambda u: float(np.interp(u, (uc, ui), (n[2], end[2]))); top = lambda u: max(g(u), bed(u)+DH, otop)
+    strc([f(*p) for p in [(uo-TOE, ZB-TS), (o, ZB-TS), (o, ZB), (ui, ZB), (ui, end[2]), (uo, bed(uo)), (uo, ZB), (uo-TOE, ZB)]], s=.03); strc([f(*p) for p in [(uo, otop), (uo, ZT), (ui, ZT), (ui, otop)]], s=.03)
+    strc([f(*p) for p in [(uo-TOE, ZB-TS-PC), (o, ZB-TS-PC), (o, ZB-TS), (uo-TOE, ZB-TS)]], "ANSI37", .02, "C-STRC-THIN")
+    strc([f(*p) for p in [(0, top(0)), (0, zc-CBT), (w, zc-CBT), (w, bed(w)-DT), (uo, bed(uo)-DT), (uo, bed(uo)), (e, bed(e)), (e, zc), (CBT, zc), (CBT, top(0))]], layer="C-STRC-THIN", s=.03)
+    pl([f(u, top(u)) for u in np.linspace(CBT, uo, 12)], "C-STRC-THIN"); ln(f(e, bed(e)), f(e, top(e)), "C-STRC-THIN"); pl([f(u, g(u)) for u in np.linspace(-.9, uo, 18)], "C-EXST")
+    q = pl([f(ui, ZB), f(o, ZB), f(o, ZS), f(ui, ZS)], "C-STRC-THIN", True); hatch(q, "DOTS", .05); snap(f, o, ZB-TS-PC, ZT-.2, k)
+    y, v = manning(Q25, DW, (bed(uc)-bed(ui))/(ui-uc)); back = ZW > bed(ui)
+    ln(f(CBT if back else ui, ZW), f(o, ZW), "C-WATR"); ins("WATER", f(ui+.25, ZW), k, "G-TEXT", EL=f"滯洪滿水位 EL.{ZW:.2f}")
+    if not back: ln(f(e, bed(e)+y), f(ui, bed(ui)+y), "C-WATR")
+    ins("LEVEL", f(ui+.35, ZS), k, "G-TEXT", EL=f"沉砂面 EL.{ZS:.2f}"); ins("LEVEL_L", f(uo+TW/2, ZT), k, "G-TEXT", EL=f"池頂 EL.{ZT:.2f}")
+    dimchain([ZB-TS-PC, ZB-TS, ZB, ZS, end[2], otop, ZT], f(o, 0)[0], f(o+.35, 0)[0], 50, vert=True); dimchain([f(u, 0)[0] for u in (0, CBT, e, w, uo)], zc-CBT, zc-CBT-.25, 50)
+    lead(f"{name} 寬 {DW:.2f} m\n溝底 EL.{end[2]:.2f}\n孔頂 EL.{otop:.2f}", f(uo+TW/2, bed(uo+TW/2)), f(ui+.4, ZT+.72), 50); lead(f"{SHORT(n[3])} 集水井（暫擬）\n井底 EL.{zc:.2f}", f(uc, zc), f(.12, ZT+.72), 50, right=True); lead("現況地盤線", f(-.6, g(-.6)), f(-1.35, g(-.6)+.42), 50, right=True)
+    ins("FLOW_ARROW", f((w+uo)/2, bed((w+uo)/2)+.05), k*.8, "排水設施", math.degrees(math.atan((bed(uo)-bed(w))/(uo-w))))
+    return x0-1.55, x0+o+.8, y, v
+WI = inlet(500., ROUTE_W[-2], ROUTE_W[-1], OX0-(28.5-CBI/2-CBT), lambda u: G(28.5-CBI/2-CBT+u, 12.8), INW_TOP, "西入池口"); NI = inlet(515., ROUTE_E[-2], ROUTE_E[-1], YJ+CBI/2+CBT-OY1, lambda u: G(36, YJ+CBI/2+CBT-u), INN_TOP, "北入池口")
+# 出流工：池牆 → 消能井 → 沿放流溝展開到野溪
+f6 = lambda x, z: (530.+x-44.0, z); g6 = lambda s, z: f6(BXX-BXT+s, z); cO = chain(OUT); LB = LO.project(XB); gO = lambda s: G(*LO.interpolate(s).coords[0]); bO = lambda s: bed_at(OUT, s); tO = lambda s: max(gO(s), bO(s)+OH)
+strc([f6(*p) for p in [(44., ZB-TS), (SX1, ZB-TS), (SX1, ZB), (OX1, ZB), (OX1, OZ), (IX1, OZ), (IX1, ZB), (44., ZB)]]); strc([f6(*p) for p in [(IX1, OZ+OD), (OX1, OZ+OD), (OX1, WZ), (IX1, WZ)]]); strc([f6(*p) for p in [(44., ZB-TS-PC), (SX1, ZB-TS-PC), (SX1, ZB-TS), (44., ZB-TS)]], "ANSI37", .04, "C-STRC-THIN")
+strc([f6(OX1, ZB), f6(OX1, BXZ), g6(0, BXZ), g6(cO[1], bO(cO[1])), g6(cO[2], STZ), g6(cO[2], STZ-OT), g6(cO[1], bO(cO[1])-OT), f6(BXX, BXZ-BXS+.05), f6(BXX, bxs), f6(SX1, bxs), f6(SX1, ZB)], layer="C-STRC-THIN")
+pl([g6(0, BXZ), f6(BXX, bO(BXT)), f6(BXX, BXTOP), g6(0, BXTOP)], "C-STRC-THIN", True); ln(f6(OX1, BXTOP), g6(0, BXTOP), "C-STRC-THIN"); pl([f6(IX1, WZ), f6(IX1, ZT), f6(OX1, ZT), f6(OX1, WZ)], "C-STRC-THIN"); snap(f6, 44., ZB-TS-PC, ZT-.4, .1)
+pl([g6(s, tO(s)) for s in np.linspace(BXT, cO[2], 60)], "C-STRC-THIN"); pl([f6(x, G(x, CY)) for x in np.linspace(OX1, BXX, 6)]+[g6(s, gO(s)) for s in np.linspace(BXT, cO[2], 60)], "C-EXST"); pl([g6(cO[2], gO(cO[2])), g6(cO[2], STZ), g6(cO[2]+1, STZ), g6(cO[2]+1, G(STX+1, 3.0))], "C-EXST")
+pl([g6(s, bO(s)+YO[0]) for s in (.6, cO[1], cO[2])], "C-WATR"); ln(f6(44., ZW), f6(IX1, ZW), "C-WATR"); ln(g6(LB, 98.7), g6(LB, 101.9), "計畫範圍"); mt("計畫範圍", g6(LB, 102.1), .25, att=5, mask=True)
+dimchain([ZB-TS-PC, ZB-TS, ZB, OZ, OZ+OD, WZ, ZT], f6(44., 0)[0], f6(43.5, 0)[0], 100, vert=True); dimchain([f6(x, 0)[0] for x in (IX1, OX1, BXX-BXT, BXX)], bxs, 99.1, 100); dimchain([g6(0, 0)[0], g6(LB, 0)[0], g6(cO[2], 0)[0]], 98.2, 97.7, 100)
+lead(f"溢洪口 堰頂 EL.{WZ:.2f}，寬 {WW:.2f} m", f6(45.2, WZ), f6(46.6, 103.5), 100); lead(f"排放孔口 φ{OD:.2f} m，孔底 EL.{OZ:.2f}", f6(45.25, OZ+.03), f6(46.9, 102.85), 100); lead(f"出口消能井（暫擬）井底 EL.{BXZ:.2f}、井頂 EL.{BXTOP:.2f}", f6(46.75, BXTOP-.1), f6(47.6, 102.2), 100)
+lead(f"放流溝 淨寬 {OW:.2f} m，i={(BXZ-STZ)/LO.length:.1%}\n{Q25} cms 時水深 {YO[0]:.2f} m、流速 {YO[1]:.1f} m/s", g6(1.6, bO(1.6)+YO[0]), g6(2.6, 98.95), 100, right=True); lead(f"既有野溪（示意）\n溝底 EL.{STZ:.2f}", g6(cO[2]+.6, STZ), g6(cO[2]+2.0, 100.5), 100, right=True); lead("現況地盤線", g6(8.2, gO(8.2)), g6(8.8, 101.35), 100, right=True)
+for z, d in ((102.0, -.5), (98.6, .25)): pl([f6(46.05, z), f6(46.05, z+d)], "G-SECT")
+# C-C：剖在消能井，往西看池牆（左南右北）
+f7 = lambda y, z: (580.+y-CY, z); hb = BXW/2
+strc([f7(CY+a, z) for a, z in [(-hb-BXT, bxs), (hb+BXT, bxs), (hb+BXT, BXTOP), (hb, BXTOP), (hb, BXZ), (-hb, BXZ), (-hb, BXTOP), (-hb-BXT, BXTOP)]], layer="C-STRC-THIN", s=.03); circ(f7(CY, OZ+OD/2), OD/2, "C-STRC-THIN"); pl([f7(CY, OZ-.2), f7(CY, WZ+.2)], "C-CNTR")
+pl([f7(CY+a, z) for a, z in [(-hb-BXT-.2, ZT), (-WW/2, ZT), (-WW/2, WZ), (WW/2, WZ), (WW/2, ZT), (hb+BXT+.2, ZT)]], "C-STRC-THIN"); [snap(f7, CY+a, BXTOP, ZT, .05) for a in (-hb-BXT-.2, hb+BXT+.2)]
+dimchain([f7(CY+a, 0)[0] for a in (-hb-BXT, -hb, hb, hb+BXT)], bxs, bxs-.25, 50); dim(f7(CY-WW/2, ZT), f7(CY+WW/2, ZT), f7(CY, ZT+.2), 50); dimchain([bxs, BXZ, BXTOP, WZ, ZT], f7(CY+hb+BXT+.2, 0)[0], f7(CY+hb+BXT+.8, 0)[0], 50, vert=True)
+lead(f"溢洪口\n堰頂 EL.{WZ:.2f}", f7(CY-.9, WZ), f7(CY-1.1, 101.85), 50, right=True); lead(f"排放孔口\nφ{OD:.2f} m\n孔底 EL.{OZ:.2f}", f7(CY+OD/2*.7, OZ+OD/2*1.7), f7(CY+.36, 101.45), 50); ins("LEVEL", f7(CY-1.35, BXZ), .05, "G-TEXT", EL=f"井底 EL.{BXZ:.2f}")
+
+# ───────── D-06 鄰地銜接剖面（X = 位移 + 水平距離，Y = 高程；沒有放大）─────────
+def across(x0, pt, a, b, no, ends, name):
+    """a、b 是剖面線兩端的坐標。沒有測點的地方不畫。回傳兩側的 (方位, 地界地面, 界外地面, 界外多遠, 整地邊離地界)。"""
+    line = LineString([a, b]); S = [(s, G(*line.interpolate(s).coords[0])) for s in np.arange(0, line.length+.01, .25)]; S = [(s, z) for s, z in S if z == z]; f = lambda s, z: (x0+s, z); g = lambda s: float(np.interp(s, *zip(*S)))
+    pl([f(s, z) for s, z in S], "C-EXST"); B0, B1 = sorted(line.project(p) for p in line.intersection(SITE.exterior).geoms); D0, D1 = sorted(line.project(p) for p in line.intersection(DAYP.exterior).geoms); P0, P1 = sorted(line.project(p) for p in line.intersection(box(PX0, PY0, PX1, PY1).exterior).geoms)
+    pl([f(D0, g(D0)), f(P0, PZ), f(P1, PZ), f(D1, g(D1))], "C-GRAD", lineweight=50); mt(f"整地平台 EL.{PZ:.2f}", f(P0+(P1-P0)*.3, PZ+(-.95 if g(P0+(P1-P0)*.3) > PZ+.5 else .95)), .625, att=5, mask=True)
+    for r, l, nm in ((ROUTE_W, LW, "西側"), (ROUTE_E, LE, "東側")):
+        c = line.intersection(l)
+        for p in polys(c) if c.geom_type == "Polygon" else getattr(c, "geoms", [c]) if not c.is_empty else []:
+            if p.geom_type != "Point": continue
+            s, z = line.project(p), bed_at(r, l.project(p)); t = max(g(s), z+DH); h = DW/2; strc([f(s+u, q) for u, q in [(-h-DT, z-DT), (h+DT, z-DT), (h+DT, t), (h, t), (h, z), (-h, z), (-h, t), (-h-DT, t)]], "SOLID", 1); lead(f"{'截水溝' if p.y > PY1 else nm+'排水溝'}\n溝底 EL.{z:.2f}", f(s, z), f(s+(1.5 if s < line.length/2 else -1.5), g(s)+(-5.2 if p.y > PY1 else -3.2 if p.y < PY0 else 3.4)), 250)
+    c = line.intersection(POOL_O)
+    if not c.is_empty:
+        q0, q1 = sorted(line.project(Point(p)) for p in c.coords); strc([f(*p) for p in [(q0-TOE, ZB-TS), (q1+TOE, ZB-TS), (q1+TOE, ZB), (q1, ZB), (q1, ZT), (q1-TW, ZT), (q1-TW, ZB), (q0+TW, ZB), (q0+TW, ZT), (q0, ZT), (q0, ZB), (q0-TOE, ZB)]], "SOLID", 1); ln(f(q0+TW, ZW), f(q1-TW, ZW), "C-WATR"); lead(f"滯洪沉砂池\n池頂 EL.{ZT:.2f}", f(q0+TW/2, ZT-.2), f(q0+1.5, ZT+4.2), 250)
+    out = []
+    for i, (s, e, d) in enumerate(((B0, S[0][0], D0), (B1, S[-1][0], D1))):
+        sg = -1 if i == 0 else 1; m = min(5., abs(e-s)-.01); u = s+sg*m; ln(f(s, g(s)-3.2), f(s, g(s)+4.2), "計畫範圍"); mt("計畫範圍", f(s, g(s)+4.8), .625, att=5, mask=True); out.append((ends[i], g(s), g(u), m, abs(d-s)))
+        mt(f"{ends[i]}側鄰地", f(s+sg*2.6, g(s)+2.9), .625, att=5, mask=True); ln(f(u, g(u)-.5), f(u, g(u)+.5), "C-STRC-THIN")
+        dim(f(s, g(s)-3.2), f(d, g(d)-.3), f(s, min(g(s), g(d))-(2.9 if i == 0 else 4.2)), 250)
+    lead("現況地盤線", f((P0+P1)/2+5, g((P0+P1)/2+5)), f((P0+P1)/2+7.5, max(PZ, g((P0+P1)/2+5))+2.2), 250); ends_ = (f(S[0][0], 0)[0], f(S[-1][0], 0)[0]); return out, ends_, (min(z for _, z in S), max(z for _, z in S))
+A1, E1, Z1 = across(600., None, (40., 63.), (40., -5.), "1", ("北", "南"), "1-1"); A2, E2, Z2 = across(700., None, (-5., 27.), (69., 27.), "2", ("西", "東"), "2-2")
+print("鄰地", [(n, round(a, 2), round(b, 2), round(m, 1), round(d, 2)) for n, a, b, m, d in A1+A2], E1, E2, Z1, Z2)
+
+# D-05
+L5 = sheet("D-05", "入流工、出流工、池體積曲線圖", "如圖示"); CP = lambda x, y: (6+150+(x-(530.+13.4))*10, 225+32+(y-100.65)*10)
+vp(L5, 6, 225, 300, 64, 100, 530.+13.4, 100.65); vtitle(L5, "出流工縱剖面圖", "S = 1:100（消能井以後沿放流溝展開）", 12, 217)
+for z, d in ((102.0, 3.2), (98.6, -3.2)): e = ins("SECT_MARK", (CP(576.05-44., z)[0], CP(0, z)[1]+d), 1, "G-SECT", 180, sp=L5, NO="C"); [q.dxf.set("rotation", 0) for q in e.attribs]
+px = 6
+for (x0, x1, *_), nm in ((WI, "西入流工縱剖面圖"), (NI, "北入流工縱剖面圖")): vp(L5, px, 112, (x1-x0)*20, 100, 50, (x0+x1)/2, 101.5); vtitle(L5, nm, "S = 1:50", px+20, 104); px += (x1-x0)*20+6
+vp(L5, 172, 14, 118, 82, 50, 580.2, 101.42); vtitle(L5, "C-C 剖面圖", "S = 1:50（剖在消能井，往西看）", 180, 8)
+# 體積-深度-面積：畫在圖紙上。直的是水位，橫的同一把尺量體積和面積
+cx0, cy0, cw, ch = 24., 28., 122., 68.; vmax = 280.; px5 = lambda v: cx0+v*cw/vmax; py5 = lambda z: cy0+(z-ZB)*ch/(ZT-ZB); V5 = lambda z: AREA*max(z-ZS, 0)
+pl([(cx0, cy0), (cx0+cw, cy0), (cx0+cw, cy0+ch), (cx0, cy0+ch)], "G-TABL", True, L5)
+for v in range(0, 281, 40): ln((px5(v), cy0), (px5(v), cy0+ch), "G-HATC", L5); tx(str(v), (px5(v), cy0-3.2), 2.2, al=TA.MIDDLE_CENTER, sp=L5)
+for z in np.arange(ZB, ZT+.01, .5): ln((cx0, py5(z)), (cx0+cw, py5(z)), "G-HATC", L5); tx(f"{z:.2f}", (cx0-1.5, py5(z)), 2.2, al=TA.MIDDLE_RIGHT, sp=L5)
+pl([(px5(0), py5(ZS)), (px5(VDET), py5(ZW))], "C-STRC", sp=L5); pl([(px5(VDET), py5(ZW)), (px5(V5(ZT)) if V5(ZT) < vmax else px5(vmax), py5(ZS+min(V5(ZT), vmax)/AREA))], "C-STRC-HIDN", sp=L5); ln((px5(AREA), cy0), (px5(AREA), cy0+ch), "C-STRC-HIDN", L5); ln((cx0, py5(ZW)), (cx0+cw, py5(ZW)), "C-WATR", L5)
+ZN = ZS+VREQ/AREA; pl([(px5(VREQ), cy0), (px5(VREQ), py5(ZN)), (cx0, py5(ZN))], "C-CNTR", sp=L5)
+for t, p, at in ((f"滯洪體積（到滿水位 {VDET:.1f} m³）", (px5(60), py5(101.45)), 4), (f"面積 {AREA:.1f} m²", (px5(AREA)+1.5, py5(100.25)), 4), (f"需要 {VREQ:.0f} m³", (px5(VREQ)-1.5, py5(100.75)), 6), (f"滿水位 EL.{ZW:.2f}", (px5(4), py5(ZW)-2.8), 4), (f"需要的水位 EL.{ZN:.2f}", (px5(4), py5(ZN)+2.6), 4), (f"沉砂 {VSAND:.1f} m³，不算滯洪", (px5(4), py5(ZB+SAND/2)), 4)): mt(t, p, 2.2, att=at, sp=L5, mask="now")
+tx("體積（m³）、面積（m²）", (cx0+cw/2, cy0-7.5), 2.4, al=TA.MIDDLE_CENTER, sp=L5); tx("水位 EL.（m）", (cx0-14, cy0+ch/2), 2.4, al=TA.MIDDLE_CENTER, rot=90, sp=L5)
+vtitle(L5, "滯洪池體積-深度-面積曲線圖", "", 24, 9)
+lv5 = [ZS, 101.0, 101.5, 102.0, ZW, 102.5, ZT]; q5 = lambda z: 0. if z <= OZ+OD/2 else qo(z); ov = lambda z: CWEIR*WW*(z-WZ)**1.5 if z > WZ else 0.
+y = note(L5, "說明", ["1. 本張是補充圖，需求沒有列。平面位置看 D-02，整座池的剖面看 D-03。", f"2. 西入池口溝底比滿水位高 {(ROUTE_W[-1][2]-ZW)*100:.0f} cm，池子滿了也不會回水；北入池口溝底比滿水位低 {(ZW-zi)*100:.0f} cm，水會回到 E7 集水井。", f"3. 西入池口的水深用全部洪峰 {Q25} cms 走這一側算：{WI[2]:.2f} m、流速 {WI[3]:.1f} m/s。", f"4. 出流工縱剖面畫到既有野溪，放流溝全長 {LO.length:.1f} m，最後 {LOUTSIDE:.1f} m 在計畫範圍外。", "5. 集水井、消能井、入池口開孔的尺寸是製圖暫擬。鋼筋沒有畫，結構要另外設計。"], COLX, 288, COLW)
+y = note(L5, "待設計者決定", [f"1. 入池的水從溝底跌到沉砂面，西邊 {ROUTE_W[-1][2]-ZS:.2f} m、北邊 {zi-ZS:.2f} m。池底怎麼防沖沒有指定。", f"2. 溢洪時水從堰頂跌到消能井底 {WZ-BXZ:.2f} m。消能井的大小是暫擬的，消能沒有檢核。", f"3. 需要 {VREQ:.0f} m³ 的水位是 EL.{ZN:.2f}，比堰頂高 {(ZN-WZ)*100:.0f} cm，還沒蓄滿就溢流了。看 D-01 第 1 項。", f"4. 孔口沒有攔污柵，孔底和沉砂面同高。看 D-01 第 3 項。", "其他項目見 D-01。"], COLX, y-2, COLW)
+tx("滯洪池水位、體積和出流", (COLX, y-5), 3, sp=L5)
+y = table(L5, COLX, y-8, (17, 14, 16, 16, 19, 19), [("水位 EL.", "水深 m", "面積 m²", "體積 m³", "孔口 cms", "溢洪口 cms")]+[(f"{z:.2f}", f"{z-ZS:.2f}", f"{AREA:.1f}", f"{V5(z):.1f}", f"{q5(z):.3f}", f"{ov(z):.3f}" if ov(z) else "—") for z in lv5], 2.2, 4.6)
+y = note(L5, "", [f"水深、體積從沉砂面 EL.{ZS:.2f} 算起。孔口係數 {CO:.2f}、堰係數 {CWEIR:.2f} 是製圖假設；孔口用自由出流算。"], COLX, y+3, COLW); print("D-05 右欄剩", round(y-54, 1))
+# D-06
+L6 = sheet("D-06", "鄰地銜接剖面圖", "1:250")
+def neigh(E, z0, z1, ytop, t, sc): h = (z1-z0)*4; vp(L6, 6, ytop-h, 300, h, 250, (E[0]+E[1])/2, (z0+z1)/2); vtitle(L6, t, sc, 40, ytop-h-7); return ytop-h-7
+y6 = neigh(E1, Z1[0]-4.6, Z1[1]+4.2, 290, "1-1 鄰地銜接剖面圖", "S = 1:250（x = 40，往東看）"); y7 = neigh(E2, Z2[0]-5.6, Z2[1]+6.0, y6-6, "2-2 鄰地銜接剖面圖", "S = 1:250（y = 27，往北看）"); print("D-06 兩個標題", round(y6, 1), round(y7, 1))
+flow6 = lambda a, b: "往基地流" if b > a+.005 else "往鄰地流" if b < a-.005 else "平的"
+table(L6, 40, y7-8, (20, 34, 34, 34, 34, 40), [("方位", "計畫範圍線上 EL.", "範圍外 EL.", "量到範圍外 m", "高差 m", "地面水")]+[(n, f"{a:.2f}", f"{b:.2f}", f"{m:.1f}", f"{b-a:+.2f}", flow6(a, b)) for n, a, b, m, d in A1+A2], 2.3, 5)
+y = note(L6, "說明", ["1. 本張是補充圖，需求沒有列。剖面線的位置：1-1 在 x = 40，2-2 在 y = 27，看 D-01。", "2. 現況地盤線由測點三角網內插，只畫到有測點的地方。橫、縱比例一樣，沒有放大。", f"3. 整地的坡頂、坡趾都在計畫範圍內，離範圍線最近 {DAYP.exterior.distance(SITE.exterior):.1f} m。範圍線上沒有動土，跟鄰地照原來的地面銜接，沒有高差。", "4. 溝、池的細部看 D-02～D-05。"], COLX, 288, COLW)
+up6 = [q for q in A1+A2 if q[2] > q[1]+.005]
+y = note(L6, "待設計者決定", [f"1. {'、'.join(q[0] for q in up6)}側鄰地比較高，外面的地面水會流進基地。測量只到範圍外 {min(q[3] for q in up6):.0f} m 左右，看不出上面還有多大一片。{Q25} cms 的洪峰有沒有算到這些水，請確認。", "2. 鄰地的使用情形、既有排水和地上物沒有資料，圖上沒畫。", "其他項目見 D-01。"], COLX, y-2, COLW); print("D-06 右欄剩", round(y-54, 1))
+
+# D-01 補剖面線的記號（畫在圖紙上，跟平面圖對齊）
+to1 = lambda x, y: ((FX0+CX)/2+(x-30.9)*5, (FY0+FY1)/2+(y-29.5)*5)
+for (x, y), r, no, (dx, dy) in (((40, 55.7), 0, "1", (0, -1)), ((40, 2.6), 0, "1", (0, 1)), ((2.9, 27), 90, "2", (1, 0)), ((55.7, 27), 90, "2", (-1, 0))):
+    p = to1(x, y); e = ins("SECT_MARK", p, 1, "G-SECT", r, sp=L1, NO=no); [q.dxf.set("rotation", 0) for q in e.attribs]; pl([(p[0]+dx*3.2, p[1]+dy*3.2), (p[0]+dx*9, p[1]+dy*9)], "G-SECT", sp=L1)
 
 for _, f, a, k in sorted(LATE, key=lambda v: v[0]): f(*a, **k)
 if "Layout1" in doc.layout_names(): doc.layouts.delete("Layout1")

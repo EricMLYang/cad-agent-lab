@@ -7,6 +7,7 @@
     with edit("work/案子/圖.dxf", "跌水往下游移 20 公尺", only=["圖層:C-*"]) as doc: ...   # doc 是 ezdxf 的圖"""
 
 import argparse, fnmatch, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -494,19 +495,37 @@ def workcopy(path):
 
 
 def modern(p):
-    """R13、R14 的 DXF 沒辦法只改一處，存檔一定整份換成 R2000 的格式。先換好存一版，後面每次改了什麼才對得清楚。回傳要說的話。"""
+    """R13、R14 的 DXF 沒辦法只改一處，存檔一定整份換成 R2000 的格式；很舊的 R12 和有些程式匯出的檔，物件沒有編號，也講不清楚改了哪一個。
+    先換好存一版，後面每次改了什麼才對得清楚。回傳要說的話。"""
     src = Dxf(Path(p).read_bytes(), str(p))
     v = re.search(rb"\$ACADVER\s+1\s+(AC101[24])\b", src.data[:4000])
-    if not v:
+    bare = not v and not src.ids and any(u.sec == "ENTITIES" and u.kind not in ("SECTION", "ENDSEC") for u in src.units)
+    if not v and not bare:
         return ""
     with tempfile.TemporaryDirectory() as t:
-        parse(src.sealed()).saveas(Path(t, "a.dxf"))
+        d = parse(src.sealed())
+        if bare:  # R12 存檔會把編號重排、單位丟掉，R2000 才留得住
+            d.dxfversion = max(d.dxfversion, "AC1015")
+        d.saveas(Path(t, "a.dxf"))
         b = Path(t, "a.dxf").read_bytes()
-    c = dd.compare(src, Dxf(b))
+    c = {} if bare else dd.compare(src, Dxf(b))
     V = Vault(Path(p).parent, make=True)
     V.save("開始改之前", by="自動", check=False)
     write(p, b)
-    n = V.save(f"{Path(p).name} 換成 R2000 的格式", by="自動", check=False)["v"]
+    n = V.save(f"{Path(p).name} {'每個物件加上編號' if bare else '換成 R2000 的格式'}", by="自動", check=False)["v"]
+    if bare:  # 沒有編號可以一個對一個，比種類和數量
+        N = [
+            Counter(u.kind for u in d.units if u.sec in ("ENTITIES", "BLOCKS") and u.kind not in ("SECTION", "ENDSEC"))
+            for d in (src, Dxf(b))
+        ]
+        miss = "、".join(
+            f"{k} 原本 {N[0][k]} 個、現在 {N[1][k]} 個"
+            for k in N[0]
+            if N[0][k] != N[1][k] and k not in ("BLOCK", "ENDBLK")
+        )
+        return f"這個檔的物件沒有編號，說不清楚改了哪一個，已經換成 R2000 的格式、每個都加上編號，存成 v{n}。" + (
+            f"**加完數量不一樣**：{miss}" if miss else "每一種物件的數量都跟原來一樣"
+        )
     bad = "、".join(
         f"{t} {len(c[k])} 個" for k, t in (("changed", "變了"), ("deleted", "少了"), ("added", "多了")) if c[k]
     )

@@ -13,6 +13,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from han import trad
+
 G = 9.81
 MM = {"mm": 0.001, "公釐": 0.001, "cm": 0.01, "公分": 0.01, "m": 1, "公尺": 1}
 
@@ -122,7 +124,7 @@ def circle(d, y):
 
 # ---------------- 圖上的字 → 數字 ----------------
 SEP = r"[\s,、。:;=()/]*"
-NUM = r"(?:[\d.,x×*+\-()\s]*=\s*)?(-?\d+(?:\.\d+)?)\s*(mm|cms|cm|m3|m2|m|公釐|公分|公尺|%)?(?![\d.])"
+NUM = r"(?:[\d.,x×*+\-()\s]*=\s*)?(-?\d+(?:\.\d+)?)\s*(mm|cms|cm|m3|m2|m|公釐|公分|公尺|%|公頃|ha)?(?![\d.])"
 
 
 def norm(s):
@@ -153,7 +155,9 @@ SANE = {  # 各種數字的合理範圍，單位公尺、cms、m³、%。差太�
     "放流管坡度": (0.001, 100),
     "洪峰 線流量 允許放流": (0.0001, 10000),
     "需要體積 寫的體積 有效面積": (0.1, 1e7),
+    "基地面積": (30, 1e8),
 }
+COMMA = re.compile(r"(?<![\d.,])\d{1,3}(?:,\d{3})+(?![\d,])")  # 2,520.48 的千分位
 RATIO = re.compile(r"([is]=|坡度=?)(?:1/(\d+(?:\.\d+)?)|(0?\.\d+)(?!\d*%))")  # i=1/100、i=0.01 都換成 i=1%
 
 
@@ -214,6 +218,8 @@ def pattern(p, S=()):
 def size(v, unit, mate, kind):
     """寫的數字 → 公尺。φ300 沒寫單位是公釐，40×30 cm 的 40 用後面那個單位。"""
     x = float(v)
+    if unit in ("公頃", "ha"):
+        return x * 10000
     if kind in ("高程", "照寫") or unit in ("m3", "m2", "cms", "%"):
         return x
     u = unit or (mate if kind == "共用" else None)
@@ -267,11 +273,13 @@ class Water:
             if r["x0"] is not None
         ]
         s.hit = set()  # 認得出來的字
-        s.parts, s.recs = s.scan([(norm(r["text"]), r) for r in s.T])
-        s.need = need
+        s.foot = R.m["unit"] if R.m["unit"] in ("英呎", "英吋") else ""  # 算式和規定都是公制，拿呎當公尺算會差三倍
+        s.parts, s.recs = s.scan([] if s.foot else [(norm(r["text"]), r) for r in s.T])
+        s.need = need = None if s.foot else need
         s.lent = s.borrow(need)
         s.lines = []
-        s.read_tables()
+        if not s.foot:
+            s.read_tables()
         s.clash = [
             (k, C) for k, L in s.parts.items() if len(C := Counter(round(q.v, 4) for q in L)) > 1 and k in ONLY
         ]  # 同一樣東西寫了兩個數字
@@ -302,6 +310,7 @@ class Water:
     def sentence(s, t, r, rules):
         """一段字 → [(名字, 數字)]。同一個數字好幾種寫法都對得上的，用寫得最完整的那一種。"""
         best, recs = {}, []
+        t = COMMA.sub(lambda m: m[0].replace(",", ""), t)
         t = RATIO.sub(lambda m: f"{m[1]}{100 / float(m[2]) if m[2] else 100 * float(m[3]):g}%", t)
         for rx, names in rules:
             for m in rx.finditer(t):
@@ -320,6 +329,8 @@ class Water:
                     lo, hi = next((v for w, v in SANE.items() if k.split("|")[0] in w.split()), HIGH)
                     if k and not lo <= q.v <= hi:  # 「N=2763121」是坐標，不是粗糙係數
                         continue
+                    if k == "基地面積" and U[i] not in (None, "m2", "公頃", "ha"):  # 「基地面積×0.045=113.4 m³」是體積
+                        continue
                     q.soft, q.raw = soft, n
                     rec |= {a: q for a in k.split("|") if a}
                     at = m.start(3 * i + 2)
@@ -331,6 +342,7 @@ class Water:
 
     def borrow(s, need):
         """圖上沒寫、需求文件有寫的，先借來用，會講出來。"""
+        s.brief = ""
         if not need:
             return {}
         import number_check
@@ -338,11 +350,9 @@ class Water:
         class Odd(Counter):
             odd = []
 
-        T = [
-            (norm(x), {"handle": w, "x": 0, "y": 0, "space": w})
-            for w, t, _ in number_check.briefs(need, Odd())
-            for x in re.split(r"\n|。", t)
-        ]
+        B = [(w, t) for w, t, _ in number_check.briefs(need, Odd())]
+        s.brief = "\n".join(t for _, t in B)
+        T = [(norm(x), {"handle": w, "x": 0, "y": 0, "space": w}) for w, t in B for x in re.split(r"\n|。", t)]
         got, _ = s.scan(T)
         return {k: L[0] for k, L in got.items() if k not in s.parts}
 
@@ -352,6 +362,26 @@ class Water:
             return float(s.how["set"][k])
         L = s.parts.get(k)
         return Counter(round(q.v, 5) for q in L).most_common(1)[0][0] if L else s.lent[k].v if k in s.lent else default
+
+    def land(s):
+        """基地面積：(m², 寫在哪, 怎麼來的)。圖上或需求有寫的先用；沒寫，就量地界圍起來多大。底圖的地籍線常常連鄰地也畫，圍起來不只一塊就不猜。"""
+        if (v := s.get("基地面積")) is not None:
+            return v, s.at("基地面積"), "" if "基地面積" in s.parts else "基地面積是需求寫的"
+        L = [l for l, q in s.R.layers().items() if q["is"] == "地界"]
+        P = [
+            r
+            for r in s.R.rows(
+                "closed = 1 and area > 0 and space = 'Model' and vis = 1 and kind in ('LWPOLYLINE', 'POLYLINE')"
+            )
+            if r["layer"] in L
+        ]
+        own = [r for r in P if not r["ref"]]
+        r = max(own, key=lambda r: r["area"]) if own else P[0] if len(P) == 1 else None
+        return (
+            (r["area"] * s.R.k**2, [At(s.R.tag(r).lstrip("#"), "地界")], "基地面積沒有寫，量地界圍起來的")
+            if r
+            else (None, [], "")
+        )
 
     def odd(s, most=6):
         """有高程、孔徑、流量這種數字，但認不出是什麼的字：[(物件, 字)]。缺數字的時候列出來，看一眼就知道是哪一個的別種叫法。"""
@@ -553,13 +583,15 @@ class Water:
                 (abs(q["y0"] - b[1]) if q["y0"] < b[1] else 0, q["text"])
                 for q in s.T
                 if q["space"] == name
-                and "縱斷" in q["text"]
+                and "縱斷" in trad(q["text"])
                 and len(q["text"]) < 40
                 and b[1] - 15 <= q["y0"] <= b[3]
                 and b[0] - 5 <= q["x0"] <= b[2] + 5
             ]
             if C:
-                return re.sub(r"(設計)?(縱斷面?圖?).*", "", min(C)[1].replace("\n", "")).strip(" -－") or ""
+                t = min(C)[1].replace("\n", "")
+                m = re.search("(設計)?縱斷", trad(t))
+                return t[: m.start()].strip(" -－")
         return ""
 
     # ---- 誰接誰 ----
@@ -602,7 +634,7 @@ class Water:
                 s.pool
                 and s.pool["sill"] is not None
                 and (
-                    re.search("放流|出流|排放|尾水", l["name"] or "")
+                    re.search("放流|出流|排放|尾水", trad(l["name"] or ""))
                     or l["nodes"][0]["bed"] < s.pool["sill"]
                     and l["nodes"][-1]["bed"] < s.pool["sill"]
                 )
@@ -725,7 +757,7 @@ NAMES = {  # 領域包 [pour] 可以用的名字。寫別的程式不會用到�
     *ONLY,
     *SHOW,
     *"池長 池寬 寫的體積 孔口係數 堰係數 粗糙係數 放流管粗糙係數 放流管長 放流管坡度 線流量 最小出水高 洩水孔高".split(),
-    *"進池孔寬 進池孔高 進池孔頂 放流井底 放流溝寬 放流溝長 放流口底 接入底 接入頂".split(),
+    *"基地面積 進池孔寬 進池孔高 進池孔頂 放流井底 放流溝寬 放流溝長 放流口底 接入底 接入頂".split(),
 }
 USED = {*ONLY, "孔口係數", "堰係數", "粗糙係數", "洪峰", "線流量", "溝寬", "放流溝寬", "最小出水高"}
 
@@ -963,6 +995,10 @@ class Trial:
 
     def __init__(s, W):
         s.W, s.F, s.scenes = W, Flow(W), []
+        s.V, s.each = (
+            {},
+            [],
+        )  # 算出來、要拿去跟規定比的：整池的 {量: (數字, 算式, 在哪)}，和每條溝的 [(哪種情況, 第幾條, {量: 數字}, 在哪, 指到哪)]
         s.notes = s.clauses()
         idle = {"洪峰"} if not W.pool and all(l["Qsrc"] for l in W.lines) else set()
         [s.lack(k, f"用需求文件的 {q.v:g}（{q.id}）") for k, q in W.lent.items() if k in USED - set(W.parts) - idle]
@@ -973,6 +1009,7 @@ class Trial:
         s.pool() if s.F.ok else s.channel()
         if W.pool and not s.F.ok:
             s.holds()
+        s.limits()
         if not any(c["facts"] for c in s.scenes):  # 一件都算不出來，就是沒有跑，不要問「水是這樣走的嗎」
             s.scenes = []
         for c in s.scenes:  # 圖上沒講的排前面，同一種的排在一起
@@ -986,8 +1023,9 @@ class Trial:
 
         return [(norm(p), r, no, p) for r in s.W.T if len(r["text"]) >= 12 for no, p in clauses(r["text"])]
 
-    def told(s, *groups, num=()):
-        """圖上哪一條講了這件事：每一組至少要有一個詞，而且寫在同一條裡。num 是 [(數字, 容許差)]，至少要寫到其中一個，免得一句不相干的話把嚴重的事蓋掉。"""
+    def told(s, *groups, num=(), most=None):
+        """圖上哪一條講了這件事：每一組至少要有一個詞，而且寫在同一條裡。num 是 [(數字, 容許差)]，至少要寫到其中一個，免得一句不相干的話把嚴重的事蓋掉。
+        most 是差最多多少公尺：那一條沒寫差多少也算講了；寫了又對不上（圖上寫最多 15 cm，現在差 55 cm），off 就是它寫的。"""
         for t, r, no, p in s.notes:
             V = (
                 [float(a) / (100 if u else 1) for a, u in re.findall(r"(\d+(?:\.\d+)?)(cm(?!s)|公分)?", t)]
@@ -998,16 +1036,23 @@ class Trial:
                 not num or any(abs(v - n) <= e for v in V for n, e in num)
             ):
                 P = s.W.R.printed(r)
-                return {"id": r["handle"], "sheet": P[0][0] if P else r["space"], "no": no, "text": p}
+                q = {"id": r["handle"], "sheet": P[0][0] if P else r["space"], "no": no, "text": p}
+                L = (
+                    re.findall(r"(?:最多|高出?|差)[^\d。；]{0,4}(\d+(?:\.\d+)?)\s*(cm|公分|m|公尺)(?![\d²³])", p)
+                    if most
+                    else []
+                )
+                far = [f"{a} {u}" for a, u in L if abs(float(a) * (0.01 if u in ("cm", "公分") else 1) - most) > 0.011]
+                return {**q, "off": "、".join(far)} if L and len(far) == len(L) else q
 
     def scene(s, key, name, ask, **state):
         s.scenes.append({"key": key, "name": name, "ask": ask, "facts": [], "skip": [], **state})
 
-    def fact(s, k, ok, say, calc="", src=(), pin=None, told=None, see=None, **at):
+    def fact(s, k, ok, say, calc="", src=(), pin=None, told=None, see=None, rule=None, scene=None, **at):
         """at 是看這一條的時候，水要停在哪裡（跟這種情況原本的不一樣才寫）。see 是要看的那一塊 (空間, 範圍)，沒畫的東西只能看圖才知道。"""
         D = s.W.R.D
-        rule = next(({"say": r["say"], "cite": D.cite(r)} for r in D.rules if r.get("pour") == k), None)
-        s.scenes[-1]["facts"].append(
+        rule = rule or next(({"say": r["say"], "cite": D.cite(r)} for r in D.rules if r.get("pour") == k), None)
+        (scene or s.scenes[-1])["facts"].append(
             {
                 "k": k,
                 "ok": ok,
@@ -1015,19 +1060,20 @@ class Trial:
                 "calc": calc,
                 "src": mix(src),
                 "pin": pin,
-                "told": None if ok else told,
+                "told": None if ok or (told or {}).get("off") else told,
+                "off": None if ok or not (told or {}).get("off") else told,  # 圖上講過，但寫的數字對不上
                 "rule": rule,
                 "at": at,
                 "see": see,
             }
         )
 
-    def lack(s, what, so, skip=False):
+    def lack(s, what, so, skip=False, scene=None):
         """圖上少了什麼。skip 是這種情況有一樣因此沒有算：要寫在那種情況裡，不能讓人以為過了。"""
         if (what, so) not in s.W.lack:
             s.W.lack.append((what, so))
         if skip:
-            s.scenes[-1]["skip"].append(f"{so}。圖上找不到{what}")
+            (scene or s.scenes[-1])["skip"].append(f"{so}。圖上找不到{what}")
 
     def holds(s):
         """孔口讀不到，放水跑不了，但裝得下多少還是算得出來。"""
@@ -1059,6 +1105,7 @@ class Trial:
         A, full, need = p["area"], p["full"], p["need"]
         V = A * (full - base)
         src, calc = [*W.at("有效面積"), *W.at("池長"), *W.at("滿水位")], f"{A:g}×({full:.2f}－{base:.2f})＝{V:.1f}"
+        s.V["體積"] = V, calc, src
         if need:
             ok = V >= need * 0.9995
             s.fact(
@@ -1083,6 +1130,95 @@ class Trial:
                 pin,
                 s.told(["體積", "m3"], ["差", "不同", "不一樣", "不符"], num=[(V, 0.6), (abs(V - wrote), 0.15)]),
             )
+
+    # ---- 規定的最低標準 ----
+    def limits(s):
+        """圖上算出來的量，跟領域包 [[limit]] 寫的規定比。"""
+        import limits as lm
+
+        W, D = s.W, s.W.R.D
+        if not D.limits or not (s.V or s.each):
+            return
+        hay = trad("\n".join([W.brief, *(r["text"] for r in W.T)]))
+        unsure = lambda r: bool(r.get("given")) and not (r.get("sign") and re.search(r["sign"], hay))
+        near = lambda r: [(r["want"], 0.01 * r["want"]), (r["gap"], 0.02 * r["gap"] + 0.05 * (r["k"] == "體積"))]
+        seen = lambda r: s.told(lm.TALK[r["k"]], ["規定", "標準", "法規", "最低", "最小", "辦法", "手冊"], num=near(r))
+        whole = [x for x in D.limits if lm.split(x["test"])[0] not in lm.DITCH]
+        full = next((c for c in s.scenes if c["key"] == "池滿"), None)
+        area, where, how = W.land() if whole and full and s.V else (None, [], "")
+        V = {"基地面積": area, "洪峰": s.F.peak, **{k: v[0] for k, v in s.V.items()}}
+        if full and s.V:
+            R, miss = lm.weigh(whole, V)
+            for k, names in miss.items():
+                s.lack(k, f"規定的最低標準沒有比：{'、'.join(dict.fromkeys(names))}", skip=True, scene=full)
+            src = lambda r: [
+                *s.V.get(r["k"], ("", "", []))[2][:3],
+                *(where if "基地面積" in lm.names(r["test"].split("=", 1)[1]) else []),
+            ]
+            for r in (r for r in R if not r.get("pick")):
+                soft = r.get("fail") and not (r.get("least") and r["have"] < r["least"] * r["want"])
+                ok = r["ok"] or (None if unsure(r) or soft else False)
+                more = [] if r["ok"] else [f"{r['given']}才適用，圖上看不出來" if unsure(r) else "", r.get("fail", "")]
+                say = "。".join(filter(None, [f"{r['name']}：{lm.line(r)}", *more, how]))
+                s.fact(
+                    "最低標準",
+                    ok,
+                    say,
+                    r["calc"],
+                    src(r),
+                    {"pool": "full"},
+                    seen(r),
+                    rule={"say": lm.rule(r), "cite": D.cite(r)},
+                    scene=full,
+                )
+            G = OrderedDict()
+            [G.setdefault(r["pick"], OrderedDict()).setdefault(r["road"], []).append(r) for r in R if r.get("pick")]
+            for pick, roads in G.items():
+                good = next((k for k, L in roads.items() if all(r["ok"] for r in L)), None)
+                if good:
+                    L = roads[good]
+                    say = f"{pick}：照「{good}」走得通。" + "；".join(f"{r['name']}{lm.line(r)}" for r in L)
+                else:
+                    L = [r for Q in roads.values() for r in Q if not r["ok"]]
+                    one = (
+                        L[0] if len({r["k"] for r in L}) == 1 else None
+                    )  # 每一條路比的都是同一個量，圖上的數字說一次就好
+                    say = (
+                        f"{pick}，每一條路都還不夠{f'（圖上的{one["k"]}是 {lm.show(one["k"], one["have"])}）' if one else ''}："
+                        + "；".join(
+                            f"{r['road']}，{r['name']}{lm.line(r, not one)}"
+                            + (f"（{r['fail']}）" if r.get("fail") else "")
+                            for r in L
+                        )
+                    )
+                s.fact(
+                    "最低標準",
+                    True if good else None,
+                    say + (f"。{how}" if how else ""),
+                    "；".join(r["calc"] for r in L if r["calc"]),
+                    [h for r in L for h in src(r)],
+                    {"pool": "full"},
+                    None if good else next((t for r in L if (t := seen(r))), None),
+                    rule={"say": "；".join(map(lm.rule, L)), "cite": "；".join(dict.fromkeys(map(D.cite, L)))},
+                    scene=full,
+                )
+        for c, name, U, src, pin in s.each:
+            for r in lm.weigh([x for x in D.limits if x not in whole], V | U)[0]:
+                ok = r["ok"] or (None if unsure(r) or r.get("fail") else False)
+                say = f"{name} 的{r['name']}：{lm.line(r)}" + (
+                    f"。{r['fail']}" if not r["ok"] and r.get("fail") else ""
+                )
+                s.fact(
+                    "溝的標準",
+                    ok,
+                    say,
+                    r["calc"],
+                    src,
+                    pin,
+                    seen(r),
+                    rule={"say": lm.rule(r), "cite": D.cite(r)},
+                    scene=c,
+                )
 
     # ---- 溝都一樣要看的 ----
     def bends(s):
@@ -1121,6 +1257,9 @@ class Trial:
             more = f"。過 {l['Q']:g} cms，水最深 {far(deep)}，最快 {v:.1f} m/s；最滿的地方在 {s.near(l, a)}"
             src, pin = [*l["Qsrc"], *s.W.at(l["bk"])], {"line": i, "s": a}
             calc = f"溝頂 {w + d:.2f}－水位 {w:.2f}"
+            slow = min(l["Q"] / (l["b"] * (q[3] - q[1])) for q in P)
+            U = {"最快流速": v, "最慢流速": slow, "水深": deep, "出水高": d, "溝寬": l["b"]}
+            s.each.append((s.scenes[-1], l["name"], U, src, pin))
             if d < 0:
                 s.fact("溝滿出來", False, f"{l['name']} 會滿出來，高過溝頂 {far(d)}{more}", calc, src, pin)
             elif need and d < need - 0.005:
@@ -1210,7 +1349,7 @@ class Trial:
                 + "、".join(f"{a:.0f}～{b:.0f} m" for a, b in runs),
                 [*(s.W.at("建物地面") if home else ()), *src],
                 {"line": i, "s": runs[0][0], "s1": runs[0][1]},
-                s.told(*words),
+                s.told(*words, most=d),
             )
         return bool(runs)
 
@@ -1342,6 +1481,7 @@ class Trial:
         back = f"。放流井水位 {el(wet)} 淹過孔口中心，所以比自由出流的 {free:.4f} 少" if q < free * 0.985 else ""
         src = [*W.at("孔口直徑"), *W.at("孔口底"), *W.at("滿水位"), *W.at("允許放流")]
         calc = f"{W.C:g}×{circle(p['d'], p['d']):.5f}×√(2×9.81×{full - max(wet, p['sill'] + p['d'] / 2):.2f})＝{q:.4f}"
+        s.V["放流量"] = q, calc, src[:-1] if p["allow"] else src
         if p["allow"]:
             ok = q <= p["allow"] * 1.0005
             s.fact(
@@ -1672,7 +1812,7 @@ class Trial:
     def behind(s):
         """洩水孔在水面下，洪水會倒灌到牆後。"""
         W, F, h = s.W, s.F, s.W.get("洩水孔高")
-        if h is None and not any("洩水孔" in r["text"] for r in s.W.T):
+        if h is None and not any("洩水孔" in trad(r["text"]) for r in s.W.T):
             return
         s.scene("牆後", "牆後面的水", "洩水孔會不會倒灌？", q=1)
         if h is None:
@@ -1792,6 +1932,10 @@ def place(q):
     return f"{short(q['sheet'])}{' 第 ' + q['no'] + ' 項' if q['no'] else ''}"
 
 
+def gap(f):
+    return f"**{place(f['off'])}寫的是 {f['off']['off']}，對不上**" if f.get("off") else "**圖上沒提**"
+
+
 def report(t):
     """給 check 的：[(過不過, 說明)]，和審圖頁要的一包。"""
     W, F = t.W, [f for c in t.scenes for f in c["facts"]]
@@ -1803,7 +1947,7 @@ def report(t):
     out = [
         (
             f["ok"],
-            f"{f['say']}{ids(f)}。**圖上沒提**"
+            f"{f['say']}{ids(f)}。{gap(f)}"
             + (f"。{f['rule']['cite'].rsplit('，', 1)[0]}：{f['rule']['say']}" if f["rule"] else ""),
         )
         for f in new
@@ -1888,12 +2032,14 @@ def wet(W):
     """要不要交代放水沒有跑：讀到了水理的數字、有人選了這一包，或圖上有字會讓審圖頁問水的題（條件用領域包同一條）。"""
     import domain
 
-    T, K = "\n".join(r["text"] for r in W.T), [q for q in W.R.D.asks if q.get("by") == "放水" and q.get("when")]
+    T, K = trad("\n".join(r["text"] for r in W.T)), [q for q in W.R.D.asks if q.get("by") == "放水" and q.get("when")]
     return bool(set(W.parts) - {"建物地面"}) or W.R.D.picked or any(domain.wants(q, T) for q in K)
 
 
 def dry(W):
     """放水沒有跑的原因，給看圖的人的一句話。"""
+    if W.foot:
+        return f"的單位是{W.foot}，放水的算式、係數和規定都是公制的，沒有算"
     if not W.pool:
         return "找不到溝的縱斷面資料列（溝底、樁號），也找不到池底"
     return "有池子，但找不到" + "、".join(
@@ -1903,6 +2049,8 @@ def dry(W):
 
 def lost(W):
     """給 agent 的：缺什麼、補哪一行。"""
+    if W.foot:
+        return f"**放水沒有跑**：圖上{dry(W)}"
     have = "、".join(list(W.parts)[:6])
     return (
         f"**放水沒有跑**：圖上{dry(W)}"
@@ -2026,7 +2174,7 @@ def say(t):
                 out.append(
                     f"      圖上有寫：{place(f['told'])}（#{f['told']['id']}）"
                     if f["told"]
-                    else "      **圖上沒提**"
+                    else f"      {gap(f)}"
                     + (f"。數字在 {'、'.join('#' + h for h in list(dict.fromkeys(f['src']))[:5])}" if f["src"] else "")
                 )
         out += [f"   －　{q}" for q in c["skip"]] + [""]

@@ -195,7 +195,7 @@ many = {
     "known": [],
     "ok": [],
     "water": {},
-    "sheets": True,
+    "sheets": "",
     "fix": [{"n": i, "say": f"第 {i} 個"} for i in range(1, 101)],
     "look": [{"n": 101, "say": "一個"}],
 }

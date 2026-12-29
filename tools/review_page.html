@@ -369,7 +369,7 @@ function pour(){ // 右邊（手機在下面）的那一欄：這種情況問什
  const R=D.water,i=w.i,c=R.scenes[i],B=blocks(i),n=R.scenes.length,open=B.flatMap(b=>b.Q).filter(q=>!done(q)).length,last=i===n-1,rest=D.items.filter(q=>!q.w&&!done(q)).length;
  const after=()=>{const b=B.findIndex(b=>b.Q.some(q=>!done(q)));flow(i,b)}, head=t=>t.split('。')[0], more=t=>t.split('。').slice(1).join('。');
  const row=(b,k)=>{const on=w.g===k,F=b.J.map(j=>c.facts[j]),way=!F.length,ok=!way&&F.every(f=>f.ok===true),fin=b.Q.length&&b.Q.every(done);
-  const tags=f=>f.ok===true?null:f.told?el('small',{textContent:'圖上有寫'}):el('small',{className:'new',textContent:'圖上沒提'});
+  const tags=f=>f.ok===true?null:f.told?el('small',{textContent:'圖上有寫'}):el('small',{className:'new',textContent:f.off?`圖上寫的是 ${f.off.off}，對不上`:'圖上沒提'});
   const top=el('button',{className:'fx','aria-expanded':on,onclick:()=>flow(i,on?-1:k)},el('b',{style:`background:${ok&&!b.Q.length?'#e3f1e8;color:#17683a':fin?'#17683a':way||ok?'#0f5cad':TONE(F.find(f=>f.ok!==true)||F[0])}`,textContent:ok&&!b.Q.length||fin?'✓':k+1}),el('span',{},...way?[b.Q[0].q]:F.flatMap((f,q)=>[q?el('br'):null,head(f.say)])),way?null:tags(F[0]));
   if(!on)return top;const most=F.length>1?6:4,srcs=[...new Map(Array.from({length:most},(_,n)=>F.map(f=>f.src[n])).flat().filter(Boolean).map(s=>[s.join(),s])).values()].slice(0,most),why=new Map;for(const f of F){const m=more(f.say);why.set(m,[...(why.get(m)||[]),f.calc].filter(Boolean))}
   return el('div',{className:'fo'},top,...[...why].filter(([m,c])=>m||c.length).map(([m,c])=>el('p',{},m,...c.map(t=>el('small',{textContent:t})))),
@@ -436,6 +436,7 @@ function home(){ // 一眼看完：要你決定什麼、程式查過什麼、什
   P.length?fold('上次確認過、沒有再動',`${P.length} 件，不用再答`,...P.map(row)):null,
   el('h3',{textContent:'程式查過什麼'}),
   bad.length||D.look.length?fold('程式發現、還沒解決的',`${bad.length+D.look.length} 項`,...bad.map(c=>ck(0,c[1])),...D.look.map(t=>ck(0,t))):null,D.known.length?fold('程式發現、但決定不改的',`${D.known.length} 項，看看理由對不對`,...D.known.map(([t,w])=>ck(0,`${t}　**不改：**${w}`.replaceAll('**','')))):null,fold('程式查過沒問題的',`${good.length} 項`,...good.map(c=>ck(1,c[1]))),
+  ...D.forms.length?[el('h3',{},'審查單位的檢查表',el('small',{textContent:'程式照圖對的，寫得對不對還是要人看'})),...D.forms.map(([[t,s],c,R])=>fold(t,s,...R.flatMap(([n,p,q,a,w,h],k)=>[k&&R[k-1][0]===n?null:el('h4',{textContent:`${n}、${p}`}),el('div',{className:'ck'+(/不合|沒找到/.test(a)?' no':'')},el('b',{textContent:a,style:/有|不合|沒找到/.test(a)?'':'color:inherit;opacity:.6'}),el('span',{},`${q}　`,el('small',{textContent:w}),h?el('button',{className:'lnk',textContent:'看圖',onclick:()=>{close();jump(h)}}):''))]).filter(Boolean),el('p',{className:'li',textContent:`出處：${c}`})))]:[],
   el('h3',{textContent:'還沒有人查過的'}),
   fold('圖上沒有程式對過的數字',`${D.nums.no.length} 個`,el('p',{textContent:`圖上帶數字的字和尺寸：程式跟別處或要求對過 ${D.nums.ok.length} 個，CAD 自己量的 ${D.nums.dim.length} 個，剩下 ${D.nums.no.length} 個沒有。對過是指跟別的地方一致，不保證設計對。`}),el('button',{textContent:'在圖上標出來',onclick:()=>{nums=true;close();if(alone()||D.items[cur].sheet!=null)whole();req()}})),
   fold('要開 AutoCAD 才知道的',D.real&&D.real.autocad?'開過了':'還沒開過',...limitsList()),

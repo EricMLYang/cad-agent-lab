@@ -15,19 +15,22 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 KNOWN = "已知不改.json"
-NAMES = {"handoff": "交接", "number": "數字", "clash": "碰撞", "water": "放水", "real": "真的 CAD"}
-KINDS = ("handoff", "number", "clash", "water")
+NAMES = {"handoff": "交接", "number": "數字", "clash": "碰撞", "water": "放水", "form": "檢查表", "real": "真的 CAD"}
+KINDS = ("handoff", "number", "clash", "water", "form")
 
 
 def one(job):
     """跑一種檢查，回傳 ([(過不過, 說明)], 附帶的東西：每個數字有沒有對過、審圖頁要的水面線…)；過不過是 None 的，要人看一下。跑不完就是沒查，不算過。"""
-    kind, path, need, table = job
+    import domain
+
+    kind, path, need, table, *more = job
+    domain.SET = more[0] if more else ([], [])
     try:
         if kind == "handoff":
             from handoff_check import check, told
 
-            q = check(path)
-            return told(q), {"sheets": q["sheets_missing"] is not None}
+            q = check(path, domain.SET[1])
+            return told(q), {"sheets": q["sheets_why"]}
         if kind == "number":
             import number_check as nc
 
@@ -48,6 +51,10 @@ def one(job):
             import pour
 
             return pour.report(pour.trial(path, need=need))
+        if kind == "form":
+            import form
+
+            return form.report(path)
         if kind == "clash":
             import clash_check as cc
 
@@ -108,6 +115,10 @@ def items(job):
                 import number_check
 
                 out += number_check.check(path, need)[0]
+            elif kind == "form":
+                import form
+
+                out += form.each(path)
             else:  # 放水發現的，圖上沒提的都算
                 out += [
                     s for ok, s in one((kind, path, need, table))[0] if ok is False or ok is None and kind == "water"
@@ -198,8 +209,23 @@ def run(path, need=None, table=None, real=False):
     return r
 
 
-def runs(paths, need=None, table=None, real=False):
+def team(F):
+    """同一個資料夾的圖是一套：{檔: (這一張認不出來就跟著用哪幾包, 其他的檔)}。讀不了的不算。"""
+    from read import Reader
+
+    D = {}
+    for f in F if len(F) > 1 else ():
+        try:
+            D[f] = Reader(f, quiet=True).D
+        except Exception:
+            continue
+    lend = list(dict.fromkeys(i for d in D.values() if d.picked for i in d.ids if not i.startswith("case:")))
+    return {f: ([] if D[f].picked else lend, [str(x) for x in D if x != f]) for f in D}
+
+
+def runs(paths, need=None, table=None, real=False, sets=None):
     """一次查好幾個檔，所有的檢查一起排隊跑。有一個檔讀不了，它那一格放的是錯誤，其他照查。"""
+    import domain
     from index import Index
     from records import sniff, spread
 
@@ -217,7 +243,7 @@ def runs(paths, need=None, table=None, real=False):
 
                 dwg.text(b, p.name)  # 先轉好，下面幾種檢查才不會各轉一次
             Index.open(p)  # 索引先建好，幾種檢查共用
-            jobs += [(k, str(p), n, m) for k in K]
+            jobs += [(k, str(p), n, m, (sets or {}).get(p, domain.SET)) for k in K]
             out.append((p, n))
         except Exception as e:
             out.append(e)
@@ -242,7 +268,8 @@ def report(path, need, R, K, sec):
         "pass": not pick(False),
         "cover": R["number"][1],
         "water": R["water"][1],
-        "sheets": R["handoff"][1].get("sheets", True),
+        "sheets": R["handoff"][1].get("sheets", ""),
+        "forms": R["form"][1].get("forms", []),
     }
     for i, x in enumerate((*r["fix"], *r["look"]), 1):
         x["n"] = i
@@ -259,10 +286,18 @@ def whole(folder, need=None, table=None, real=False):
     if not F:
         raise FileNotFoundError(f"{folder} 裡沒有我們畫的圖（對方的原檔、底圖、交出去的不算）")
     t = time.time()
+    F = [p.resolve() for p in F]
     R = [
         {"file": str(p), "error": str(r), "pass": False} if isinstance(r, Exception) else r
-        for p, r in zip(F, runs(F, need, table, real))
+        for p, r in zip(F, runs(F, need, table, real, team(F)))
     ]
+    told = set()
+    for r in R:  # 該附的圖整套一起算，說一次就好
+        r["look"] = [
+            x
+            for x in r.get("look", ())
+            if not (x["say"].startswith("該附的圖") and (x["say"] in told or told.add(x["say"])))
+        ]
     n, odd = number_check.across(F, spread(number_check.told_by, [str(p) for p in F])) if len(F) > 1 else (0, [])
     return {
         "folder": str(Path(folder).resolve()),
@@ -338,11 +373,7 @@ def say(r, all_=False):
         + f"、過了 {n('ok')} 項（{r['sec']} 秒）"
         + ("" if r["need"] else "。沒有找到需求資料夾，沒有拿需求的數字來對")
         + ("。" + r["water"]["why"] if "why" in r["water"] else "")
-        + (
-            ""
-            if r["sheets"]
-            else "。沒有人選過用哪幾包領域知識，「該附的圖」沒有查（加 --domain 包的名稱，或寫進 case.toml 的 domains）"
-        )
+        + (f"。規定「該附的圖」沒有查：{r['sheets']}" if r["sheets"] else "")
     ]
     for k, t in (("fix", "要改"), ("look", "看一下")):
         L += few([f"  {x['n']:>2} {t}　{x['say']}" for x in r[k]], all_)
