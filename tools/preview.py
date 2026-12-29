@@ -2,7 +2,7 @@
 --pdf 整套合成一個檔，--pdf-each 一張一個檔，紙張都是實際大小。
 線寬、虛線和文字遮罩照出圖的樣子畫。預覽時字型換成這台電腦有的中文字型，不會改到 DXF。"""
 
-import argparse, sys, io
+import argparse, io, json, sys
 from pathlib import Path
 import matplotlib
 from PIL import Image
@@ -31,10 +31,7 @@ def ready(path, got=None):
 def draw(doc, name):
     """一張圖紙畫成 matplotlib 的圖，大小跟紙一樣。"""
     lay = doc.paperspace(name)
-    w, h = lay.dxf.paper_width, lay.dxf.paper_height
-    if lay.dxf.plot_rotation in (1, 3):
-        w, h = h, w
-    w, h = (w, h) if w > 10 else (420, 297)
+    x, y, w, h = pages.paper(lay.dxf)
     fig = plt.figure(figsize=(w / 25.4, h / 25.4))
     ax = fig.add_axes([0, 0, 1, 1])
     for k in ("_update_patch_lim", "_update_line_limits", "update_datalim"):
@@ -50,8 +47,8 @@ def draw(doc, name):
     Masked(RenderContext(doc), pipe, cfg).draw_layout(lay, finalize=False)
     ax.set_aspect("equal")
     ax.autoscale(False)
-    ax.set_xlim(0, w)
-    ax.set_ylim(0, h)
+    ax.set_xlim(x, x + w)
+    ax.set_ylim(y, y + h)
     ax.axis("off")
     return fig
 
@@ -73,7 +70,9 @@ def one(job):
     doc, _ = ready(path)
     made = []
     if isinstance(names, list):
-        with backend_pdf.PdfPages(out) as book:
+        with backend_pdf.PdfPages(
+            out, metadata={"Keywords": json.dumps({"sheets": names})}
+        ) as book:  # 別人在 PDF 上加註解寄回來，才知道哪一頁是哪一張
             for n in names:
                 fig = draw(doc, n)
                 book.savefig(fig, facecolor="white")

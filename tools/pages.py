@@ -196,6 +196,15 @@ def mm(d):
     return (25.4 if d.get("plot_paper_units", 1) == 0 else 1) * (a / b if fixed else 1)
 
 
+def paper(d):
+    """一張紙在圖紙坐標裡的位置：(左, 下, 寬, 高)，公釐。0,0 是印表機印得到的範圍的左下角，不是紙角；轉了 90 度出圖的，邊界也跟著轉。"""
+    w, h, turn = d.paper_width, d.paper_height, d.get("plot_rotation", 0)
+    l, b, r, t = (d.get(f"{k}_margin", 0) for k in ("left", "bottom", "right", "top"))
+    x, y = {1: (b, r), 2: (r, t), 3: (t, l)}.get(turn, (l, b))
+    w, h = (h, w) if turn in (1, 3) else (w, h)
+    return (-x, -y, w, h) if w > 10 else (0, 0, 420, 297)
+
+
 def metric(lay):
     """圖紙一格不是一公釐的，換成公釐，後面算字高、比例才不會錯。只在記憶體裡。"""
     k = mm(lay.dxf)

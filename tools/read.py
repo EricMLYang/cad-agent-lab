@@ -1166,7 +1166,7 @@ class Reader:
     def again(s, r, skip=()):
         """同樣的代號或數字，還寫在哪裡。改一個的時候，這些多半要一起看。"""
         T = [
-            t for t in dict.fromkeys(re.findall(r"[a-z]{1,4}-?\d+[a-z]?|\d+\.\d+|φ\d+", norm(r["text"]))) if len(t) >= 2
+            t for t in dict.fromkeys(re.findall(r"[a-z]{1,4}-?\d+[a-z]?|\d+\.\d+|φ\d+(?!\.?\d)", norm(r["text"]))) if len(t) >= 2
         ][:4]
         out = []
         for t in T:
@@ -1816,7 +1816,8 @@ class Reader:
         )
         rows = [[told(cells.get((i, j), [])) for j in range(len(X) - 1)] for i in range(len(Y) - 1)]
         keep = [j for j in range(len(X) - 1) if any(r[j] for r in rows)]
-        rows = [[r[j] for j in keep] for r in rows if any(r)]
+        line = [i for i, r in enumerate(rows) if any(r)]
+        rows = [[rows[i][j] for j in keep] for i in line]
         if len(rows) < 2 or len(keep) < 2:
             return None
         up = s.rows(
@@ -1830,7 +1831,11 @@ class Reader:
         return {
             "title": up[0]["text"] if up else "",
             "rows": rows,
-            "cells": {f"{i},{j}": [q[3] for q in v] for (i, j), v in cells.items()},
+            "cells": {  # 空的列和欄拿掉了，編號要跟著 rows 走
+                f"{line.index(i)},{keep.index(j)}": [q[3] for q in v]
+                for (i, j), v in cells.items()
+                if i in line and j in keep
+            },
             "box": list(map(float, box)),
             "space": sp,
         }
@@ -2677,7 +2682,7 @@ def files(folder):
 
 
 def ours(folder):
-    """案子裡我們自己的圖：對方的原檔、交出去的、判讀底圖和範本時產生的不算，掛在別張圖底下的底圖也不算。"""
+    """案子裡我們自己的圖：對方的原檔、交出去的、判讀底圖和範本時產生的不算，掛在別張圖底下的底圖、別人圈過寄回來的也不算。"""
     import domain
 
     folder = Path(folder).resolve()
@@ -2689,6 +2694,12 @@ def ours(folder):
         if not no & set(p.relative_to(folder).parts) and not (need and p.is_relative_to(need.resolve()))
     ]
     under = set()
+    for f in folder.rglob("*_交辦.json"):  # 收進交辦單的檔，是意見，不是我們的圖
+        try:
+            back = {x["name"] for x in json.loads(f.read_text(encoding="utf-8"))["files"]}
+        except (ValueError, KeyError, TypeError, OSError):
+            continue
+        F = [p for p in F if p.name not in back or p.parent != f.parent]
     for p in F:
         try:
             under |= {Path(x["path"].replace("\\", "/")).stem.lower() for x in Reader(p, quiet=True).m["xref"].values()}

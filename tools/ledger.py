@@ -342,7 +342,7 @@ class Ledger:
                 {
                     **{
                         k: it[k]
-                        for k in ("id", "type", "kind", "q", "facts", "from", "calc", "answers", "cite")
+                        for k in ("id", "type", "kind", "q", "facts", "from", "calc", "answers", "cite", "told")
                         if it.get(k)
                     },
                     "sheet": on(it, data["sheets"]),
@@ -488,6 +488,23 @@ class Ledger:
 END = "還沒回答|試改過的數字|放水沒有算的|另外標出來的|核可[：:]"  # 回覆裡題目後面的那幾段
 
 
+def nums(key, s, n):
+    """「圈 12.5,30,88,41」後面的幾個數字。逗號可能被改成全形。"""
+    m = re.search(key + r"(-?[\d.]+(?:\s*[,，]\s*-?[\d.]+){%d})" % (n - 1), s)
+    return [float(v) for v in re.split(r"\s*[,，]\s*", m[1])] if m else []
+
+
+def order(say):
+    """標記上寫的：改成、刪掉、加，還是一般的意見。"""
+    if m := re.match(r"改成「(.*?)」(?:（原本「(.*)」）)?\s*$", say):
+        return {"say": say, "kind": "改", "to": m[1], "was": m[2] or ""}
+    if m := re.match(r"刪掉(?:：(.*))?$", say):
+        return {"say": say, "kind": "刪"}
+    if m := re.match(r"在這裡加：(.*)$", say):
+        return {"say": m[1], "kind": "加"}
+    return {"say": say}
+
+
 def parse(text):
     """審圖頁複製出來的文字。經過 LINE 或信箱，空白和換行會變，只認結構。"""
     m = re.search(r"版本\s*([0-9a-f]{8})(?:-([0-9a-f]{6}))?", text)
@@ -505,10 +522,12 @@ def parse(text):
         {
             "free": "看題目前" in (q[1] or ""),
             "sheet": (re.match(r"[^，,）]+", q[2]) or [""])[0],
-            "handle": (re.search(r"物件\s*#?([0-9A-Fa-f]+)", q[2]) or ["", ""])[1],
+            "handle": (re.search(r"物件\s*#?([0-9A-Fa-f]+(?:\.\d+)?)", q[2]) or ["", ""])[1],
             "at": [float(v) for v in re.findall(r"[xy]\s*(-?[\d.]+)", q[2])],
+            "ring": nums(r"圈\s*", q[2], 4),
+            "paper": nums(r"紙\s*", q[2], 2),
             "what": q[3].strip(),
-            "say": " ".join(q[4].split()),
+            **order(" ".join(q[4].split())),
         }
         for q in re.finditer(
             r"標\d+(〔[^〕]*〕)?（([^）]*)）([^\n]*)\n\s*(?:→|->|＞)\s*(.*?)(?=\n\s*標\d+|\Z)", pins, re.S
@@ -617,7 +636,10 @@ def after(dxf, p, r):
             for x in (n("要改") if t["要改"] else "", f"標出來的 {len(t['標出來的'])} 處" if t["標出來的"] else "")
             if x
         )
-        out.append(f"{k}：每一條都要回，照改，或不改和理由")
+        out.append(
+            f"{k}：每一條都要回，照改，或不改和理由"
+            + (f"。改完跑 python cad.py marks {dxf} 對一次" if t["標出來的"] else "")
+        )
     if t["看不出來"]:
         out.append(f"{n('看不出來')}：{who}看不出來。在 review.json 補上根據（cite、from、calc），再問一次")
     if t["沒回答"]:
@@ -755,17 +777,29 @@ def main_reply(argv=None):
     except (Wrong, FileNotFoundError) as e:
         print(str(e), file=sys.stderr)
         return 2
+    import marks
+
+    told, M = marks.answer(a.dxf, p, r), None  # 交辦那幾題的回答，和他這次標在圖上的，都進交辦單
+    if r["pins"]:
+        M, new, more = marks.take(a.dxf, [text], by=r["by"])
+        M.save()
     todo = after(a.dxf, p, r)
     if a.json:
         now = hashlib.sha256(Path(a.dxf).read_bytes()).hexdigest()[:8]
         print(
             json.dumps(
-                {"by": r["by"], "ver": r["ver"], "now": now, "ok": r["ok"], **tasks(p, r), "next": todo},
+                {"by": r["by"], "ver": r["ver"], "now": now, "ok": r["ok"], **tasks(p, r), "next": todo}
+                | ({"told": told} if told else {})
+                | ({"marks": new} if M else {}),
                 ensure_ascii=False,
             )
         )
         return 0
     print(say(p, r))
+    if told:
+        print("\n交辦的\n" + "\n".join("  " + x for x in told))
+    if M:
+        print("\n標出來的收進" + marks.tell(M, None, new, more))
     print("\n接下來\n" + "\n".join("  " + x for x in todo) + f"\n記在 {L.f}")
     return 0
 

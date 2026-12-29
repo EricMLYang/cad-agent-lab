@@ -42,7 +42,7 @@ from ezdxf.tools.text import fast_plain_mtext
 import domain, ezdxf_fix, form, pages
 
 HERE = Path(__file__).resolve().parent
-ORDER = ["決定", "改動", "核對", "意見"]
+ORDER = ["交辦", "決定", "改動", "核對", "意見"]
 PLAIN = [["沒問題", 0], ["有問題", 1], ["看不出來", 0]]  # 先問只有人能決定的
 CHECKS = {
     "沒問題",
@@ -521,10 +521,7 @@ def drawn_from(path):
     seen = set(drawn)
     for name in papers:
         lay = doc.paperspace(name)
-        w, h = lay.dxf.paper_width, lay.dxf.paper_height
-        w, h = (h, w) if lay.dxf.plot_rotation in (1, 3) else (w, h)
-        w, h = (w, h) if w > 10 else (420, 297)
-        x0, y0 = (-lay.dxf.left_margin, -lay.dxf.bottom_margin) if lay.dxf.plot_rotation == 0 else (0, 0)
+        x0, y0, w, h = pages.paper(lay.dxf)
         add(name, lay, x0, y0 + h, 100, [0, 0, w * 100, h * 100])
         lost += [e for e in lay if e.dxftype() != "VIEWPORT" and e.dxf.handle not in drawn and why(e, []) == "缺"]
     miss = [(e, why(e, areas)) for e in msp if e.dxf.handle not in drawn] if sheets else []
@@ -739,7 +736,7 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
     """需求資料夾 need 給了，才能核對來源原文和數字。since 是（舊檔的路徑, 說明），會列出跟它比改了什麼。
     others 是同一個資料夾的其他圖（檔名），有的話 review.json 是大家一起用的，不屬於這張的題目跳過，但要說。
     ledger 是審查紀錄，find(版本碼) 找得回舊檔，上次確認過又沒動到的題目就不用再問。"""
-    import dxf_diff, verify
+    import dxf_diff, marks, verify
 
     T = ThreadPoolExecutor(2)
     found = T.submit(verify.run, path, need)
@@ -888,7 +885,11 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
                 "box": box,
                 "open": it["type"] == "意見",
                 "answers": it.get("answers") or PLAIN,
-                **{k: it[k] for k in ("nums", "chg", "spots", "w", "auto", "loose", "whole") if k in it},
+                **{
+                    k: it[k]
+                    for k in ("nums", "chg", "spots", "w", "auto", "loose", "whole", "told", "todo", "tag", "pic")
+                    if it.get(k)
+                },
             }
             | ({"hi": h} if (h := it.get("hi") or lit(it, si, box)) else {})
         )
@@ -928,7 +929,7 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
             else "核對"
         )
         if it["type"] not in ORDER:
-            raise Stop(f"第 {n} 題的 type「{it['type']}」不對，要寫 {'、'.join(ORDER)}")
+            raise Stop(f"第 {n} 題的 type「{it['type']}」不對，要寫 {'、'.join(ORDER[1:])}")
         if si is None and any(it.get(k) for k in ("cite", "handles", "box")):
             raise Stop(f"第 {n} 題有引用或位置，但沒寫是哪張圖紙（sheet）")
         if gone := [c for c in it.get("cite", []) if not quoted(c, [text.get(ents[i][0], "") for i in views[si][1]])]:
@@ -1002,6 +1003,7 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
     if wrong:  # 一次講完，不要改一題跑一次
         raise Stop((f"有 {len(wrong)} 題對不起來：\n" if len(wrong) > 1 else "") + "\n".join(wrong))
     old, asked = [], ("", ())
+    J, Q, did, seen_at, n_loose = marks.List(path), [], None, {}, 0  # 有人交代過要改什麼
     seen = (
         next((p for p in reversed(ledger.pages) if since and p["ver"] == side.result()[0].ver), None)
         if ledger
@@ -1010,11 +1012,18 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
     if since:
         was, (A, B) = side.result()[0], (Dxf.open(since[0]), Dxf.open(path))
         diff = dxf_diff.compare(A, B)
-        old, more = changes(g, was, diff)
+        if J.items and J.base.startswith(was.ver):
+            did = marks.check(path, J, R, diff)
+            Q = marks.asks(J, did)
+        old, more, seen_at = changes(g, was, diff, {q["told"]: q["hits"] for q in Q if q.get("hits")})
+        if did:  # 有人交代過，這些卻不在交辦單上
+            for q in more:
+                q[0]["facts"] = [*q[0].get("facts", []), "沒有人交代這一處，是我們自己動的"]
+            n_loose = len(more)
         more += [fit(0, it) for it in leftover(A, B, diff, path, eidx, views, warn)]
         ask += more
         hot = {*diff["changed"], *diff["deleted"], *diff["added"], *diff["renumbered"]}
-        since = {"say": since[1], "n": len(more), "ver": was.ver}
+        since = {"say": since[1], "n": len(more) + sum(bool(q.get("hits")) for q in Q), "ver": was.ver}
         if not diff["settings"] and len(hot) <= max(8, 0.05 * len(ents)):  # 改得多的，整張圖要重新看過
             asked = (was.ver, hot)
         # 自己沒有動，但別的改了以後跟它對不起來的數字
@@ -1035,6 +1044,10 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
                     },
                 )
             )
+    if J.items and not Q:
+        did = marks.check(path, J, R)  # 跟收到交辦的那一版比；沒改過就沒有東西好比
+        Q = marks.asks(J, did)
+    ask += [asked_for(q, g, sheets, views, eidx, seen_at.get(q["told"]), Path(path).parent) for q in Q]
     if ledger and (seen := ledger.last_refs()) is not None and seen != g.refs:
         names = "、".join(
             Path(k.replace("\\", "/")).name for k in sorted({*seen, *g.refs}) if seen.get(k) != g.refs.get(k)
@@ -1102,7 +1115,15 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         )
     [
         put(*q)  # 放水的照水流過的順序，排最前面
-        for q in sorted(ask, key=lambda q: (q[0].get("w", [99])[0], ORDER.index(q[0]["type"]), not q[0].get("stop")))
+        for q in sorted(
+            ask,
+            key=lambda q: (
+                q[0]["type"] != "交辦",  # 他交代的排最前面，他最想先看這個
+                q[0].get("w", [99])[0],
+                ORDER.index(q[0]["type"]),
+                not (q[0].get("stop") or q[0].get("tag")),
+            ),
+        )
     ]
     past = (
         ledger.past(
@@ -1166,11 +1187,66 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
             "",
         ),
         "since": since,
+        "told": tally(Q),
+        "loose": f"有 {n_loose} 處沒有人交代，但是也動了，列在「改過的地方」" if n_loose else "",
         "old": old,
         "brief": md(brief),
         "notes": md(notes),
         "_bound": {q["id"]: sorted(b) for q, b in zip(qs, bound)},
     }, warn
+
+
+def asked_for(q, g, sheets, views, eidx, seen, folder):
+    """別人交代的一件 → 審圖頁的一題：(題目, 第幾張, 框, 看的物件)。改好的附前後；要他選的，一個選項一處；其他的帶他到程式以為的那個地方。"""
+    si = next((i for i, s in enumerate(sheets) if s["n"] == q["sheet"]), None)
+
+    def at(name, ents, box):
+        """這幾個物件，或圖紙上的這一塊（mm，左下角是 0,0），在頁面上的哪裡。"""
+        i = next((i for i, s in enumerate(sheets) if s["n"] == name), None)
+        E = [eidx.get(g.up.get(h, h), eidx.get(h.split(".")[0])) for h in (e.lstrip("#") for e in ents)]
+        if i is None:
+            i = next((i for i, (_, B) in enumerate(views) for e in E if e in B), None)
+        if i is None:
+            return None
+        b = None
+        for e in E:
+            if c := views[i][1].get(e):
+                b = join(b, c) if b else c
+        if not b and box:
+            r = sheets[i]["r"]
+            b = [r[0] + box[0] * 100, r[3] - box[3] * 100, r[0] + box[2] * 100, r[3] - box[1] * 100]
+        return b and [i, [round(b[0] - 2500), round(b[1] - 2000), round(b[2] + 2500), round(b[3] + 2000)], []]
+
+    it = {k: q[k] for k in ("type", "kind", "told", "q", "facts", "answers", "tag", "todo") if k in q}
+    if q.get("pic") and (f := folder / q["pic"]).is_file() and f.stat().st_size < 9e4:
+        it["pic"] = "data:image/jpeg;base64," + base64.b64encode(f.read_bytes()).decode()
+    P = seen or [x for o in q.get("picks", []) if (x := at(o["sheet"], o["ents"], o.get("box")))]
+    P = P or ([x] if (x := at(q["sheet"], q["ents"], q["box"])) else [])
+    if not P:
+        return it, si, None, ()
+    if len(P) > 1:
+        it["spots"] = P
+    if P[0][2]:
+        it["chg"] = P[0][2]
+    else:
+        E = [eidx.get(g.up.get(h, h)) for h in (e.lstrip("#") for o in (q.get("picks") or [q]) for e in o["ents"])]
+        it["hi"] = sorted({e for e in E if e is not None})[:60]
+    return it, P[0][0], P[0][1], q.get("hits", ())
+
+
+def tally(Q):
+    """「你交代的」那一段旁邊的一句話：幾件改好了、幾件還沒、幾件要他選。"""
+    n = Counter(
+        "沒有照改"
+        if q["answers"][0][0] == "可以不改"
+        else "改好了"
+        if q.get("hits")
+        else "要你說清楚"
+        if q.get("tag")
+        else "還沒改"
+        for q in Q
+    )
+    return "、".join(f"{v} 件{k}" for k, v in n.items())
 
 
 def seat(g, h):
@@ -1294,15 +1370,47 @@ def told(h, c, layers, unit=""):
     ), say
 
 
-def changes(new, was, c):
-    """跟舊版比，改過的地方整理成題目。同一種改字合成一題；其他的，離得近的算一題。舊的線條另外收著，網頁上可以切換改之前、改之後。"""
+def changes(new, was, c, mine=None):
+    """跟舊版比，改過的地方整理成題目。同一種改字合成一題；其他的，離得近的算一題。舊的線條另外收著，網頁上可以切換改之前、改之後。
+    mine 是 {交辦第幾件: [改了哪幾個]}，那幾個不在這裡問，只回傳它們的前後：(舊的線條, 題目, {第幾件: [地方]})。"""
     old, asks = [], []
+    mine, seen = mine or {}, {}
+    own = {h for q in mine.values() for h in q}
     names = {s["n"]: i for i, s in enumerate(was.sheets)}
     hot = {*c["changed"], *c["deleted"], *c["added"]}
     layers = {l.dxf.name: l.description for l in new.doc.layers}
     say = {h: told(h, c, layers, {6: " m", 5: " cm", 4: " mm"}.get(new.doc.units, "")) for h in hot}
     white = {i for i, x in enumerate(was.colors) if x == "#ffffff"}
     G = []
+
+    def spot(si, oi, L, q):
+        """這幾個物件在這張圖上的一處：[第幾張, 框, [舊的線條放第幾個, [新的物件]]]。"""
+        box = L[q[0]]
+        for h in q:
+            box = join(box, L[h])
+        x, y, w, t = (
+            (box[0] + box[2]) / 2,
+            (box[1] + box[3]) / 2,
+            max(box[2] - box[0], 4000) / 2,
+            max(box[3] - box[1], 2500) / 2,
+        )
+        ids = {was.eidx[h] for h in q if h in was.eidx}
+        old.append(
+            [
+                [p[1] if p[1] < 3 else 0, p[3], p[5]]
+                for p in was.sheets[oi]["g"]
+                if p[0] in ids and not (p[1] == 1 and p[2] in white)
+            ]
+            if oi is not None
+            else []
+        )
+        # 太小的，四周也留一點
+        return [
+            si,
+            [round(v) for v in (x - w, y - t, x + w, y + t)],
+            [len(old) - 1, sorted(new.eidx[h] for h in q if h in new.eidx)],
+        ]
+
     for si, sh in enumerate(new.sheets):
         oi = names.get(sh["n"], next((i for n, i in names.items() if pages.short(n) == pages.short(sh["n"])), None))
         L = {}
@@ -1313,6 +1421,10 @@ def changes(new, was, c):
             if (h := was.ents[i][0]) in hot and h not in c["added"]:
                 L[h] = join(L[h], b) if h in L else b
         page = max(1, (sh["r"][2] - sh["r"][0]) * (sh["r"][3] - sh["r"][1]))
+        for n, q in mine.items():
+            if q := [h for h in q if h in L]:
+                seen.setdefault(n, []).append(spot(si, oi, L, q))
+        L = {h: b for h, b in L.items() if h not in own}
         alone = {h for h, b in L.items() if say[h][0] or (b[2] - b[0]) * (b[3] - b[1]) > 0.2 * page}
         N = [[h] for h in alone]
         for h in sorted(set(L) - alone, key=lambda h: L[h]):  # 離 5 mm 以內的算同一塊
@@ -1332,32 +1444,11 @@ def changes(new, was, c):
         if sum(q[0] not in alone for q in N) > 8:
             N = [q for q in N if q[0] in alone] + [[h for q in N if q[0] not in alone for h in q]]  # 太碎就整張一起看
         for q in N:
-            box = L[q[0]]
-            for h in q:
-                box = join(box, L[h])
-            x, y, w, t = (
-                (box[0] + box[2]) / 2,
-                (box[1] + box[3]) / 2,
-                max(box[2] - box[0], 4000) / 2,
-                max(box[3] - box[1], 2500) / 2,
-            )
-            box = [x - w, y - t, x + w, y + t]  # 太小的，四周也留一點
-            ids = {was.eidx[h] for h in q if h in was.eidx}
-            old.append(
-                [
-                    [p[1] if p[1] < 3 else 0, p[3], p[5]]
-                    for p in was.sheets[oi]["g"]
-                    if p[0] in ids and not (p[1] == 1 and p[2] in white)
-                ]
-                if oi is not None
-                else []
-            )
-            spot = [si, [round(v) for v in box], [len(old) - 1, sorted(new.eidx[h] for h in q if h in new.eidx)]]
             k = say[q[0]][0] or frozenset(q)
             same = next((g for g in G if g[0] == k), None)
-            G.append([k, list(q), [spot]]) if same is None else (
+            G.append([k, list(q), [spot(si, oi, L, q)]]) if same is None else (
                 same[1].extend(h for h in q if h not in same[1]),
-                same[2].append(spot),
+                same[2].append(spot(si, oi, L, q)),
             )
     for k, q, spots in G:
         n = {t: sum(h in c[t] for h in q) for t in ("changed", "deleted", "added")}
@@ -1392,7 +1483,7 @@ def changes(new, was, c):
                 q,
             )
         )
-    out = [h for h in hot if not any(h in q for _, q, _ in G)]
+    out = [h for h in hot if h not in own and not any(h in q for _, q, _ in G)]
     note = [f"設定：{x}" for x in c["settings"]] + (
         [f"有 {len(out)} 個改動的物件不在任何一張圖上：" + "、".join(say[h][1] for h in out[:4])] if out else []
     )
@@ -1410,7 +1501,7 @@ def changes(new, was, c):
                 out,
             )
         )
-    return old, asks
+    return old, asks, seen
 
 
 def md(s):
@@ -1474,9 +1565,17 @@ def bases(L):
     ]
 
 
+def beside_it(path, L, t):
+    """舊版放到暫存的地方時，底圖也要在旁邊。用現在的：底圖換過會另外出一題。"""
+    for k in bases(L):
+        if (path.parent / k).is_file() and not Path(t, k).exists():
+            Path(t, k).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(path.parent / k, Path(t, k))
+
+
 def make(path, items=None, brief=None, notes=None, title="", need=None, since=None, out=None):
     """產生審圖頁，回傳 (檔案, 資料, 警告)。沒給的照 beside() 找；since 沒給就跟上一次有人看過或核可過的版本比，寫 "無" 就不比。"""
-    import ledger as led
+    import ledger as led, marks
     from vault import Stop as VStop, Vault
 
     path = Path(path).resolve()
@@ -1511,6 +1610,15 @@ def make(path, items=None, brief=None, notes=None, title="", need=None, since=No
             n = V.rev(since)[0]
             same = code.startswith(hashlib.sha256(V.read(n, name)).hexdigest())
             since = None if same else (V.export(n, name, t), f"v{n}")
+        elif (
+            (J := marks.List(path)).items
+            and J.base != code
+            and any(map(marks.open_, J.items))
+            and (raw := marks.kept(path, J.base))
+        ):
+            Path(t, path.name).write_bytes(raw)
+            beside_it(path, L, t)
+            since = (Path(t, path.name), "收到交辦的那一版")
         else:
             since = None
             seen = next((r for r in reversed(L.replies) if not code.startswith(r["ver"])), None)
@@ -1519,10 +1627,7 @@ def make(path, items=None, brief=None, notes=None, title="", need=None, since=No
                 since = (V.export(n, name, t), f"v{n}，{who}")
             elif seen and (raw := kept.read(seen["ver"])):
                 Path(t, path.name).write_bytes(raw)
-                for k in bases(L):  # 底圖用現在的：底圖換過會另外出一題
-                    if (path.parent / k).is_file() and not Path(t, k).exists():
-                        Path(t, k).parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy(path.parent / k, Path(t, k))
+                beside_it(path, L, t)
                 since = (Path(t, path.name), who)
             elif seen:
                 lost = f"上次看過的那一版（{seen['ver']}，{who}）沒有留底，比不出改了哪裡，每一題都要重看。手上有舊檔就加 --since 舊檔.dxf"

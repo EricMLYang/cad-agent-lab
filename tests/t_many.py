@@ -1,0 +1,295 @@
+"""交辦單的大量考題：每張圖上隨機挑數字和字，自己當成別人用五種方式交代，答案本來就知道。
+    點：審圖頁點一下、改掉一個數字      框：PDF 上框起來寫「改成 …」      圈：CAD 裡畫雲形圈加註記
+    刪：PDF 上劃掉                      話：一句「誰的什麼改成多少」，名字從圖上的引線和表格來
+指對了、改對了才算對；有問、選項裡有對的，算問；**沒有問又指錯，一題都不行**。
+給檔名就只考那幾張：python tests/t_many.py 圖.dxf 圖2.dwg；-v 會把沒對的一題一題印出來。"""
+
+import contextlib, io, json, math, random, re, shutil, sys, tempfile, time, zlib
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+N = 8  # 每張圖每一種講法考幾題
+
+
+def other(raw, rng):
+    """換一個差不多的數字，小數位數一樣。"""
+    d = len(raw.partition(".")[2])
+    v = float(raw)
+    for _ in range(20):
+        w = f"{v * rng.uniform(0.9, 1.1) if abs(v) < 50 else v + rng.uniform(-1, 1):.{d}f}"
+        if w != raw and float(w) > 0:
+            return w
+    return f"{v + 10**-d:.{d}f}"
+
+
+def cases(R, rng):
+    """[(哪一種, 圖名, 物件, 舊的數字, 新的數字, 那句話)]"""
+    import marks, names
+
+    out, seen = [], Counter()
+    rows = []
+    for sh in R.sheets:
+        S = marks.sheet(R, sh)
+        for i, (r, _) in enumerate(S.rows):
+            if (
+                r["text"]
+                and r["kind"] in ("TEXT", "MTEXT", "ATTRIB", "MULTILEADER")
+                and r["vis"]
+                and S.box[i][2] - S.box[i][0] > 1.5
+            ):
+                rows.append((sh["name"], i, r))
+                seen[r["id"]] += 1
+    rng.shuffle(rows)
+    one = [
+        (n, i, r, m[0])
+        for n, i, r in rows
+        if len(m := re.findall(r"(?<![\d.A-Za-z+-])\d+\.\d+(?![\d.])", r["text"])) == 1
+        and len(r["text"]) < 40
+        and seen[r["id"]] == 1
+    ]
+    for kind, L in (("點", one[:N]), ("框", one[N : 2 * N]), ("圈", one[2 * N : 3 * N])):
+        out += [(kind, n, R.tag(r), raw, other(raw, rng), "") for n, i, r, raw in L]
+    out += [
+        ("刪", n, R.tag(r), "", "", "")
+        for n, i, r in [
+            q for q in rows if 2 < len(q[2]["text"]) < 60 and seen[q[2]["id"]] == 1 and q[2]["kind"] != "ATTRIB"
+        ][:N]
+    ]
+    F = [q for q in names.facts(R) if q["who"] and q["sort"] and "." in q["raw"] and float(q["raw"]) > 0]
+    F += [
+        {**q, "who": w}
+        for w, L in list(names.labels(R)[1].items())[:400]
+        if re.search(names.NAME, w)
+        for r in L[:1]
+        for q in names.lane(R, r)
+        if q["sort"] and q.get("bare")
+    ]
+    G = {}
+    for q in F:  # 同一個名字、同一種量，圖上只有一個數字的才好出題，不然誰都答不出來
+        G.setdefault((q["who"], q["sort"]), []).append(q)
+    F = [L[0] for L in G.values() if len({float(q["raw"]) for q in L}) == 1 and float(L[0]["raw"]) > 0]
+    rng.shuffle(F)
+    for q in F[: 2 * N]:
+        what = (
+            q["label"]
+            if len(q["label"]) > 1 and q["label"] != q["who"]
+            else q.get("head")
+            if len(q.get("head") or "") > 1
+            else names.LONG.get(q["sort"], q["sort"])
+        )
+        what = "" if names.sort_of(q["who"]) == q["sort"] else what
+        w = other(q["raw"], rng)
+        out.append(("話", "", q["tag"], q["raw"], w, f"{q['who']}{what}改成 {w}"))
+    return out
+
+
+def judge(kind, q, tag, raw, new, R):
+    """對、問、錯。屬性字的編號和它那個圖塊的編號算同一個。"""
+    if q is None:
+        return "錯", "沒有收到"
+    top = lambda t: next((r["handle"] for r in R.tagged(t.lstrip("#"))), t).split(".")[0]
+    D = [d for d in q.get("do", []) if d[0].lstrip("#") == tag.lstrip("#") or top(d[0]) == top(tag)]
+    if kind == "刪":
+        word = lambda t: next((r["text"] for r in R.tagged(t.lstrip("#"))), "")
+        good = (
+            q["kind"] == "刪"
+            and top(tag) in {top(e) for e in q["ents"]}
+            and {word(e) for e in q["ents"]} == {word(tag)}
+        )
+    else:
+        good = any(
+            re.search(r"\d+(?:\.\d+)?", d[1])
+            and re.search(r"\d+(?:\.\d+)?", d[1])[0] == raw
+            and re.search(r"\d+(?:\.\d+)?", d[2])
+            and abs(float(re.search(r"\d+(?:\.\d+)?", d[2])[0]) - float(new)) < 1e-9
+            for d in D
+        )
+    if q["ask"]:
+        return "問", q["ask"]
+    say = f"{q['kind']} {q.get('do') or q['ents'][:4]}"
+    return ("對", "") if good else ("錯", say)
+
+
+def exam(path, seed=0):
+    import ezdxf
+    import marks
+    from read import Reader
+
+    t0, T = time.time(), Path(tempfile.mkdtemp(prefix="many_"))
+    out = []
+    try:
+        f = T / ("圖" + Path(path).suffix.lower())
+        shutil.copy(path, f)
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(o):
+            R = Reader(f, quiet=True)
+            rng = random.Random(zlib.crc32(Path(path).name.encode()) + seed)
+            C = cases(R, rng)
+            keep = lambda k: [c for c in C if c[0] == k]
+
+            def one(c, what):
+                try:
+                    q = marks.take(f, what, R)[1]
+                    return (
+                        judge(c[0], q[0] if len(q) == 1 else None, *c[2:5], R)
+                        if len(q) == 1
+                        else ("錯", f"收到 {len(q)} 件")
+                    )
+                except Exception as e:
+                    return "當", f"{type(e).__name__}: {e}"
+
+            for c in keep("話"):
+                out.append((*c, *one(c, [c[5]])))
+            for c in keep("點"):
+                r = R.tagged(c[2].lstrip("#"))[0]
+                to = re.sub(rf"(?<![\d.]){re.escape(c[3])}(?![\d.])", c[4], r["text"], count=1)
+                text = f"【審圖回覆】x\n檔案 圖.dxf，版本 1b2c474a-0a1b2c\n看的人：某\n\n另外標出來的：\n標1（{c[1].split()[0]}，x {r['x']:.3f} y {r['y']:.3f}，物件 {c[2]}，圖層 {r['layer']}）文字：{r['text']}\n   → 改成「{to}」（原本「{r['text']}」）\n"
+                out.append((*c, *one(c, [text])))
+            many = lambda K, what: batch(K, what, f, R)
+            if L := keep("框") + keep("刪"):
+                notes(R, L, T / "回來.pdf")
+                out += many(L, T / "回來.pdf")
+            if (L := keep("圈")) and f.suffix == ".dxf" and f.stat().st_size < 12e6:
+                D = ezdxf.readfile(f)
+                D.layers.add("審查意見", color=1) if "審查意見" not in D.layers else None
+                for c in L:
+                    cloud(D, R, c)
+                D.saveas(T / "圈過.dxf")
+                out += many(L, T / "圈過.dxf")
+    except Exception as e:
+        out.append(("開", "", "", "", "", "", "當", f"{type(e).__name__}: {e}"))
+    finally:
+        shutil.rmtree(T, ignore_errors=True)
+    return str(path), out, time.time() - t0
+
+
+def batch(L, what, f, R):
+    """一個檔裡有好幾件：照位置配回是哪一題。"""
+    import marks
+
+    try:
+        Q = marks.take(f, [what], R)[1]
+    except Exception as e:
+        return [(*c, "當", f"{type(e).__name__}: {e}") for c in L]
+    out = []
+    for c in L:
+        S = marks.sheet(R, next(s for s in R.sheets if s["name"] == c[1]))
+        b = next(S.box[i] for i, (r, _) in enumerate(S.rows) if R.tag(r) == c[2])
+        m = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+        near = [q for q in Q if q.get("sheet") == c[1] and q.get("mark") is None and hits(q, m)]
+        q = next((q for q in near if (c[4] and c[4] in q["say"]) or (not c[4] and q.get("strike"))), None)
+        if q is not None:
+            q["mark"] = True
+        out.append((*c, *judge(c[0], q, *c[2:5], R)))
+    return out
+
+
+def hits(q, m):
+    V = q.get("area") or q.get("line") or ([q["point"]] if q.get("point") else [])
+    return (
+        bool(V)
+        and min(p[0] for p in V) - 4 <= m[0] <= max(p[0] for p in V) + 4
+        and min(p[1] for p in V) - 4 <= m[1] <= max(p[1] for p in V) + 4
+    )
+
+
+def notes(R, L, out):
+    """PDF 註解：框起來寫字、劃掉。"""
+    import marks
+    from pypdf import PdfWriter
+    from pypdf.generic import ArrayObject, DictionaryObject, FloatObject, NameObject, NumberObject, TextStringObject
+
+    F = lambda V: ArrayObject([FloatObject(round(float(v), 3)) for v in V])
+    mm = lambda *v: [x * 72 / 25.4 for x in v]
+    w, S = PdfWriter(), [marks.sheet(R, s) for s in R.sheets]
+    for s in S:
+        w.add_blank_page(*mm(*s.size))
+    w.add_metadata({"/Keywords": json.dumps({"sheets": [s["name"] for s in R.sheets]})})
+    for kind, sheet, tag, raw, new, _ in L:
+        k = next(i for i, s in enumerate(R.sheets) if s["name"] == sheet)
+        b = next(S[k].box[i] for i, (r, _) in enumerate(S[k].rows) if R.tag(r) == tag)
+        d = 0 if kind == "刪" else 0.6
+        a = {
+            "/Type": NameObject("/Annot"),
+            "/Subtype": NameObject("/StrikeOut" if kind == "刪" else "/Square"),
+            "/Rect": F(mm(b[0] - d, b[1] - d, b[2] + d, b[3] + d)),
+            "/F": NumberObject(4),
+        }
+        a |= (
+            {"/QuadPoints": F(mm(b[0], b[3], b[2], b[3], b[0], b[1], b[2], b[1]))}
+            if kind == "刪"
+            else {"/Contents": TextStringObject(f"改成 {new}")}
+        )
+        w.pages[k].setdefault(NameObject("/Annots"), ArrayObject()).append(
+            w._add_object(DictionaryObject({NameObject(k_): v for k_, v in a.items()}))
+        )
+    w.write(out)
+
+
+def cloud(D, R, c):
+    """CAD 裡的雲形圈和旁邊的註記，畫在那個字的同一個空間。"""
+    r = R.tagged(c[2].lstrip("#"))[0]
+    lay = D.modelspace() if r["space"] == "Model" else D.paperspace(r["space"])
+    h = max(r["y1"] - r["y0"], 1e-6)
+    x0, y0, x1, y1 = r["x0"] - 0.3 * h, r["y0"] - 0.3 * h, r["x1"] + 0.3 * h, r["y1"] + 0.3 * h
+    P, C = [], [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+    for (a, b), (u, v) in zip(C, C[1:] + C[:1]):
+        m = max(2, round(math.hypot(u - a, v - b) / (0.6 * h)))
+        P += [(a + (u - a) * i / m, b + (v - b) * i / m, 0, 0, 0.5) for i in range(m)]
+    lay.add_lwpolyline(P, close=True, dxfattribs={"layer": "審查意見"})
+    lay.add_text(
+        f"改成 {c[4]}", height=0.8 * h, dxfattribs={"layer": "審查意見", "insert": (x1 + 0.6 * h, y1 + 0.3 * h)}
+    )
+
+
+if __name__ == "__main__":
+    A = [a for a in sys.argv[1:] if not a.startswith("-")]
+    loud = "-v" in sys.argv
+    files = A or [
+        str(ROOT / "cases" / p / "output.dxf")
+        for p in (
+            "01_house/opus56",
+            "02_channel/opus56",
+            "02_channel/gpt63",
+            "03_detention/opus56_r2",
+            "03_detention/gpt63",
+            "04_site_drainage/opus56",
+        )
+    ]
+    total, bad = Counter(), 0
+    with ProcessPoolExecutor(6) as ex:
+        for path, out, sec in ex.map(exam, files):
+            n = Counter((o[0], o[6]) for o in out)
+            total.update(n)
+            if A or loud:
+                print(
+                    f"{Path(path).parent.name}/{Path(path).name}　{sec:.1f} 秒　"
+                    + "　".join(
+                        f"{k} " + "、".join(f"{g}{n[k, g]}" for g in "對問錯當" if n[k, g])
+                        for k in "話點框圈刪開"
+                        if any(n[k, g] for g in "對問錯當")
+                    )
+                )
+                for o in out:
+                    if o[6] in "錯當" or loud and o[6] == "問":
+                        print(f"   {o[6]} {o[0]}｜{o[1][:12]} {o[2]} {o[3]}→{o[4]} {o[5]}｜{o[7][:170]}")
+    asked = sum(v for (k, g), v in total.items())
+    right, wrong = (
+        sum(v for (k, g), v in total.items() if g == "對"),
+        sum(v for (k, g), v in total.items() if g in "錯當"),
+    )
+    print(
+        "　".join(
+            f"{k} " + "、".join(f"{g}{total[k, g]}" for g in "對問錯當" if total[k, g])
+            for k in "話點框圈刪開"
+            if any(total[k, g] for g in "對問錯當")
+        )
+    )
+    print(f"{asked} 題：對 {right}（{right / max(asked, 1):.0%}）、有問 {asked - right - wrong}、指錯或當掉 {wrong}")
+    if not A:
+        good = [asked > 200, right / max(asked, 1) >= 0.9, wrong == 0]
+        print(f"{sum(good)}/{len(good)}")
+        sys.exit(not all(good))

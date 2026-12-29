@@ -15,7 +15,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
 
-VERSION = 34
+VERSION = 36
 CAP = 100e6
 CACHE = Path(os.environ.get("CAD_CACHE") or Path(__file__).resolve().parents[1] / ".cache")
 SCHEMA = {
@@ -732,7 +732,7 @@ def tidy(keep):
         if old(st, 3600):
             f.unlink(missing_ok=True)
     n = 0
-    for f, st in sorted(mine(r"[0-9a-f]{20}\.(db|dxf\.z)"), key=lambda q: -q[1].st_mtime):
+    for f, st in sorted(mine(r"[0-9a-f]{20}\.(db|dxf\.z|see)"), key=lambda q: -q[1].st_mtime):
         lost = f.suffix == ".db" and f.name not in live
         if f != keep and (n + st.st_size > CAP or old(st, 14 * 86400) or lost and old(st, 600)):
             f.unlink(missing_ok=True)
@@ -996,8 +996,16 @@ def scan(I, rows, S, head):
     for n in I.meta["layouts"]:
         if pages.used(n in busy, [1 / v["scale"] for v in views[n] if v["scale"]]):
             mm = pages.mm(head.paperspace(n).dxf)
-            w, h = size(head, n)
-            sheets.append({"name": n, "space": n, "box": [0, 0, w / mm, h / mm], "views": views[n], "mm": mm})
+            x, y, w, h = pages.paper(head.paperspace(n).dxf)
+            sheets.append(
+                {
+                    "name": n,
+                    "space": n,
+                    "box": [x / mm, y / mm, (x + w) / mm, (y + h) / mm],
+                    "views": views[n],
+                    "mm": mm,
+                }
+            )
     if len(E) >= 5:
 
         class Doc:  # 判斷單位只需要檔頭和標註的長度
@@ -1024,6 +1032,10 @@ def scan(I, rows, S, head):
     else:
         u, clue, grid, parts, far, page = head.header.get("$INSUNITS", 0), [], False, [], 0, ""
     saw = bm.UNIT.get(u, ("不知道", 1))[0]
+    if not parts and not sheets and (L := [r for r in M if r.get("x0") is not None]):  # 東西很少的小圖：整個檔就是一張
+        P = np.array([[r["x0"], r["y0"], r["x1"], r["y1"]] for r in L], float)
+        if (hi := P[:, 2:].max(0)).tolist() != (lo := P[:, :2].min(0)).tolist():
+            parts = [(len(L), lo, hi, [], False)]
     if by := forced(I.path):  # 看過圖的人或模型說了算
         u, page = by, ""
         clue = [f"單位是指定的，程式自己看是{saw}"]
@@ -1141,10 +1153,3 @@ def bubbles(rows, S):
                 out.append({"dir": d, "at": round(float(P[i, a]), 4), "ticks": sorted((v, n) for n, v in t.items())})
                 left -= set(k)
     return out
-
-
-def size(head, n):
-    d = head.paperspace(n).dxf
-    w, h = d.paper_width, d.paper_height
-    w, h = (h, w) if d.plot_rotation in (1, 3) else (w, h)
-    return (w, h) if w > 10 else (420, 297)

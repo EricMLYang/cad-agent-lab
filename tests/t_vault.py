@@ -505,6 +505,7 @@ b.build(insert=Vec2(9, 9))
 l1 = b.multileader.dxf.handle
 dm = m.add_linear_dim(base=(0, 5), p1=(0, 0), p2=(4, 0)).render().dimension.dxf.handle
 pp = d.layout("Layout1").add_text("圖紙上的字", height=1).dxf.handle
+d.layout("Layout1").add_text("另一行", height=3, dxfattribs={"insert": (0, 9)})
 d.saveas(H / "a.dxf")
 
 
