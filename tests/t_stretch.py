@@ -1,6 +1,7 @@
 """拉伸：框裡的端點搬、框外的不動；標註重新量、照原本的樣子印；不知道怎麼拉的要停下來，不能做一半。"""
 
 import json, math, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

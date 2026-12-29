@@ -1,6 +1,7 @@
 """回歸題：兩份圖各埋 10 個錯，20 個現在程式都抓得到，改工具不能退步。"""
 
 import subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

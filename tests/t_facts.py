@@ -2,6 +2,7 @@
 也反過來測：只是寫法不同的（CAD 另存會做的事），一個都不能報。"""
 
 import sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))

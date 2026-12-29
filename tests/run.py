@@ -23,8 +23,8 @@ print(f"{len(names) - bad}/{len(names)}")
 def run(job):
     name, cmd = job
     t = time.time()
-    with tempfile.TemporaryDirectory() as c:  # 測試的索引用完就丟，不要留在使用者的 .cache
-        p = subprocess.run(cmd, cwd=R, capture_output=True, text=True, env={**os.environ, "CAD_CACHE": c})
+    with tempfile.TemporaryDirectory() as c:  # 測試的索引和暫存用完就丟，不要留在使用者的電腦
+        p = subprocess.run(cmd, cwd=R, capture_output=True, text=True, env={**os.environ, "CAD_CACHE": c, "TMPDIR": c})
     out = (p.stdout + p.stderr).strip().splitlines()
     last = next((l for l in reversed(p.stdout.splitlines()) if re.fullmatch(r"\d+/\d+", l.strip())), "")
     a, _, b = last.partition("/")

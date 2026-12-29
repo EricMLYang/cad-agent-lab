@@ -19,19 +19,24 @@ import domain, pages
 
 def read(p):
     """讀圖，DXF、DWG 都可以。"""
-    from records import as_text, parse, sniff
+    from records import Dxf, as_text, lame, parse, sniff
 
     b = Path(p).read_bytes()
     sniff(b, Path(p).name)
     if b[:2] == b"AC":
         return parse(as_text(Path(p)))
+    if lame(b):  # 少了標記的，補好再讀
+        return parse(b)
     try:
         if b"\\U+" in b and not b.startswith(b"AutoCAD Binary"):
             from records import sound
 
             return sound(b)  # 舊檔的罕見字
-        del b
-        return ezdxf.readfile(p)
+        d = Dxf.__new__(Dxf)
+        d.data = b
+        code = None if b.startswith(b"AutoCAD Binary") else d.codec  # 檔頭沒寫字碼的，ezdxf 一律當成西歐的
+        del b, d
+        return ezdxf.readfile(p, encoding=code)
     except (ezdxf.DXFStructureError, UnicodeDecodeError):
         return recover.readfile(p)[0]  # 別的軟體存壞的檔
 

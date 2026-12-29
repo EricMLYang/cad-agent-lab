@@ -1,6 +1,7 @@
 """轉圖程式的測試：已知的虛線、線寬和文字遮罩，從 PNG 量回來。1:100 的視窗，模型單位公尺，A3。"""
 
 import re, sys, tempfile, ezdxf, numpy as np
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path

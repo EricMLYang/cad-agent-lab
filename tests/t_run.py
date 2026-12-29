@@ -1,6 +1,7 @@
 """跑題的隔離資料夾：放進去的規則和工具要齊，在裡面真的畫一張圖、跑完每一支檢查，不能靠 repo 裡的檔。"""
 
 import shutil, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

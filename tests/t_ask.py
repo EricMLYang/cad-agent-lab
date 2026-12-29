@@ -1,6 +1,7 @@
 """不用準備就能審：只給圖檔，題目從圖上來；改過以後只問受影響的；一個資料夾好幾張圖也不會弄混。"""
 
 import base64, gzip, json, re, shutil, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 

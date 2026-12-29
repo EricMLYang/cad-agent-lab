@@ -2,6 +2,7 @@
 原檔一個位元組都不能動。"""
 
 import hashlib, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))

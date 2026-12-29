@@ -3,6 +3,7 @@
 **錯是我們自己埋的，圖也是自己畫的**，抓得到不代表別家的圖也抓得到。新 1～新 10 是先寫好答案才跑的，第一次抓到 9 題；其餘 15 題拿來改過程式。"""
 
 import json, os, re, shutil, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 

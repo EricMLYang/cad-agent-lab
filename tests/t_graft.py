@@ -1,6 +1,7 @@
 """改圖存檔：除了這次改的，每一筆都要跟原檔一個位元組都不差；刪掉的東西不能還有人指著它。"""
 
 import re, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))

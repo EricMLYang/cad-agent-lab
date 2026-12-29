@@ -1,6 +1,7 @@
 """改圖之後的提醒：舊的數字和代號還寫在哪裡、現在碰到了什麼。該提醒的要提醒，沒事就不吭聲。"""
 
 import json, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

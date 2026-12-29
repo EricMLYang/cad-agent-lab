@@ -8,6 +8,7 @@
 給檔名就只考那幾張：python tests/t_many.py 圖.dxf 圖2.dwg；-v 會把沒對的一題一題印出來。"""
 
 import contextlib, io, json, math, random, re, shutil, sys, tempfile, time, zlib
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path

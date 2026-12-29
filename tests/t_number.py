@@ -1,6 +1,7 @@
 """每一項檢查都要「有錯抓得到、沒錯不吭聲」。在沒埋錯的圖上改一個地方，看程式說什麼。"""
 
 import os, re, sys, tempfile, ezdxf
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path

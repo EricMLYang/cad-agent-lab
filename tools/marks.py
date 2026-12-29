@@ -243,8 +243,9 @@ MOVE = r"(?:移|挪|搬)(?:動|開|走|過去|過來)?(?:一下|一點|些|$|[�
 VAGUE = r"(?:大|小|長|短|高|低|寬|窄|深|淺|多|少|厚|薄|粗|細|密|疏)一?[點些]|適當|酌予|左右|再看看|怪怪的|看起來不|太[大小長短高低寬窄深淺多少厚薄粗細密疏]|[加放](?:大|寬|高|深|長|厚)(?!\s*(?:到|成|為|至)?\s*\d)"
 
 
-def hear(say):
-    """一句話先聽個大概：改、加、刪、照，舊的和新的是什麼。拿不準的留空，不要硬猜。"""
+def hear(say, known=lambda s: False):
+    """一句話先聽個大概：改、加、刪、照，舊的和新的是什麼。拿不準的留空，不要硬猜。
+    known(一段字) 說圖上是不是本來就這樣寫：「挖深2.0m」是圖上的字，不是要他再加深 2 公尺；「20cm級配」的 20 也不是新的數字。"""
     t = literal.quotes(trad(say))
     o = re.sub(
         r"「[^」]*」", "「」", t
@@ -254,11 +255,9 @@ def hear(say):
     X = rf"「[^」]+」|{FEET}|[φΦ⌀]?{NUM}(?:\s*[%:：/]\s*{NUM})?|[A-Za-z]{{1,3}}-?\d{{1,3}}"
     M = r"\s*(公尺|公分|公釐|cm|mm|m(?![a-z]))?"
     bare = lambda x: x.strip("「」 ")
-    if m := re.search(
-        rf"(加深|挖深|降低|下降|調低|抬高|提高|墊高|升高|調高|加大|放大|加寬|加長|加高|加厚|增加|縮小|縮短|減少|減小|改窄|改短)\s*(?:了|約)?\s*({NUM}){M}",
-        t,
-        re.I,
-    ):
+    step = rf"(加深|挖深|降低|下降|調低|抬高|提高|墊高|升高|調高|加大|放大|加寬|加長|加高|加厚|增加|縮小|縮短|減少|減小|改窄|改短)\s*(?:了|約)?\s*({NUM}){M}"
+    quoted = lambda m: t.rfind("「", 0, m.start()) > t.rfind("」", 0, m.start())
+    if m := next((m for m in re.finditer(step, t, re.I) if not quoted(m) and not known(m[0])), None):
         out |= {
             "kind": "改",
             "step": val(m[2]) * (UNIT[m[3].lower()] if m[3] else 1),
@@ -277,7 +276,12 @@ def hear(say):
         and "step" not in out
         and not re.search(r"移|挪|搬|往[東西南北左右上下]", o)
     ):  # 「進池孔改寬 50 公分」：句子裡只有一個帶單位的數字
-        U = re.findall(rf"([φΦ⌀]?{NUM})\s*(公尺|公分|公釐|cm|mm|m)(?![a-z])", t, re.I)
+        U = [
+            m.groups()
+            for m in re.finditer(rf"([φΦ⌀]?{NUM})\s*(公尺|公分|公釐|cm|mm|m)(?![a-z])", t, re.I)
+            if not quoted(m)
+            and not (re.match(r"[A-Za-z\u4e00-\u9fff]{2}", t[m.end() :]) and known(t[m.start() : m.end() + 2]))
+        ]
         if len(U) == 1:
             out |= {"to": U[0][0], "unit": U[0][1].lower()}
     if out.get("to") and out["kind"] in ("", "加"):
@@ -562,6 +566,13 @@ def places(R, say, old=None, tries=60):
         S = sheet(R, n)
         c = (S.box[I[0]][:2] + S.box[I[0]][2:]) / 2
         if not any(m == n and np.hypot(*(c - e)) < 30 for _, m, _, e in pick):
+            if old.get("kind") in ("照", "刪", "加") and not re.search(
+                r"」\s*(?:的)?(?:旁|附近|[左右上下]|隔壁|後面|前面)", say if old["kind"] != "加" else ""
+            ):  # 整個照著唸的就是它，旁邊剛好也對到幾個字的不算
+                full = {tilde(q) for q in quote if q}
+                I = [
+                    i for i in I if (x := S.rows[i][0]["text"]) and tilde(" ".join(clean(trad(x)).split())) in full
+                ] or I
             pick.append((p, n, I, c))
     return [(p, n, I) for p, n, I, _ in pick]
 
@@ -576,7 +587,8 @@ def homes(R, rows):
 def settle(R, q):
     """q 是收進來的一筆。補上 sheet、box、ents、kind、was、to、do（照這樣換字）、ask。程式猜的，看過的人說了算。"""
     say = q.get("say", "")
-    h = hear(say)
+    tight = lambda s: re.sub(r"\s", "", clean(trad(s))).casefold()
+    h = hear(say, lambda s: any(tight(s) in tight(x) for _, x in literal.lines(R)))
     free = not (q.get("area") or q.get("line") or q.get("point") or q.get("ents") or q.get("like"))
     E = literal.exact(R, say) if say and free else None  # 照著圖上整行字唸的
     part = re.split(LIKEWISE, clean(trad(say)), maxsplit=1) if not E or re.search(LIKEWISE, E["rest"]) else []
@@ -729,6 +741,9 @@ def settle(R, q):
             )
             S = S or sheet(R, q["opts"][0]["sheet"])
     elif q["to"] and (m := re.fullmatch(rf"[φΦ⌀]?({NUM})", clean(q["was"]))) and (L := by_old(R, say, m[1])):
+        as_said = rf"(?<![\d.]){re.escape(m[1])}(?!\d|\.\d)"  # 他說 2.0，圖上一處寫 2.0、一處寫 2：先認寫法一樣的
+        one = [x for x in L if re.search(as_said, clean(x[0].rows[x[1][0]][0]["text"]))]
+        L = one if len(one) == 1 else L
         S, I = L[0]
         q["via"] = re.findall(CODE, clean(trad(say)))  # 靠「離 ZK03 最近」找到的
         if len(L) > 1:
@@ -883,10 +898,10 @@ def settle(R, q):
 
 
 LOOKS = {
-    "字高": r"字高|字.{0,3}(?:大小|高度)|text height|text size",
+    "字高": r"字高|字.{0,3}(?:大小|高度)|字(?:體|樣)?(?:也|都|有點)?(?:太|偏|過|不夠)[大小]|字.{0,30}一樣[大高]|text height|text size",
     "圖層": r"圖層|\blayer",
     "顏色": r"顏色|colou?r",
-    "字型": r"字型|字體|\bfont|text style",
+    "字型": r"字型|字體(?!太|偏|過|不夠|有點|大|小)|\bfont|text style",
 }
 
 
@@ -974,7 +989,7 @@ def swapped(R, say):
     U = list(dict.fromkeys(re.findall(r"(?<![\d.A-Za-z+#-])\d+\.\d+(?![\d.])", clean(trad(say)))))
     if len(U) != 2:
         return None
-    on = [any(literal.within(u, x) for _, x in literal.lines(R)) for u in U]
+    on = [any(re.search(rf"(?<![\d.]){re.escape(u)}(?!\d|\.\d)", x) for _, x in literal.lines(R)) for u in U]
     return None if on[0] == on[1] else (U[0], U[1]) if on[0] else (U[1], U[0])
 
 
@@ -2007,12 +2022,14 @@ def alike(R, his, name):
             if shape(q["text"]) == shape(r["text"])
             and (r["text"] or q["name"] or abs((q["len"] or 0) - (r["len"] or 0)) <= 0.02 * max(r["len"] or 0, 1e-9))
         ]
-        wide = ""
+        wide, more = "", []
         if not txt and h in his["changed"] and r["text"] and any(f in FIELD for f, *_ in D):  # 改的是樣子，不是字
             other = [q for q in P if q["text"] and (q["color"], q["lt"]) == (r["color"], r["lt"]) and q not in same]
             if other and not same:
                 wide = f"圖層 {r['layer']}、字高 {r['h']:g} 的字"
                 same += other
+            else:
+                more = [R.tag(q) for q in other]
         do, put, hit = [], [], []
         D = [(f, a, his["real"].get(h, {}).get(FIELD[f], b)) if f in FIELD else (f, a, b) for f, a, b in D]
         go = recipe(*txt) if txt else None
@@ -2064,12 +2081,13 @@ def alike(R, his, name):
             G[key]["do"] += [x for x in do if x not in G[key]["do"]]
             G[key]["set"] += [x for x in put if x not in G[key]["set"]]
             G[key]["wide"] = G[key]["wide"] or wide
+            G[key]["more"] = [x for x in G[key]["more"] if x not in hit]
             continue
         G[key] = {
             "how": "他改好一處", "file": name, "at": "", "by": "", "time": "", "kind": "刪" if h in his["deleted"] else "照",
             "say": f"其他的照這樣（他改的是 #{k}：{told[:90]}）",
             "ents": hit, "do": do, "set": put, "layer": {n: his["real"][h]["定義"]} if (n := next((x[3] for x in put if x[1] == "layer"), "")) else {}, "like": {"say": f"他改的 #{k}", "ents": ["#" + k]},
-            "wide": wide, "ready": True,
+            "wide": wide, "more": more, "ready": True,
         }  # fmt: skip
     return list(G.values()), alone
 
@@ -2300,6 +2318,8 @@ def take(path, things, R=None, by="", want=None, pair=None):
             }
             q["box"] = [round(float(v), 1) for v in (*b[:, :2].min(0), *b[:, 2:].max(0))] if I else None
             alike_rest(R, q, S, I)
+            if (more := q.pop("more", [])) and not q["ask"] and S:
+                which_ones(R, q, S, more, note)
             continue
         if ref and re.search(LIKE, q["say"]) or ref and len(new) == 1:
             q["like"] = shown(ref[0], q["say"])
@@ -2331,6 +2351,28 @@ def alike_rest(R, q, S, I):
     unsaid(R, q, S, I, None, {})
     if q.get("wide") and not q.get("fixed") and not q["rest"]:
         q["rest"] = [q.get("told") or "其他的"]
+
+
+def which_ones(R, q, S, more, note):
+    """他放大了軸線圈圈裡的 D，說其他的照這樣：是另一個 D，還是 A、B、C、1、2 都要？寫法一樣的只有一兩個，就兩種都列出來讓他選。"""
+    T = [r for e in more for r in R.tagged(e[1:])[:1]]
+    eg = list(dict.fromkeys(clean(r["text"])[:12] for r in T))
+    names = "、".join(eg[:6]) + (" …" if len(eg) > 6 else "")
+    r = next(iter(R.tagged(q["like"]["ents"][0][1:])), None)
+    if len(q["ents"]) - len(q["like"]["ents"]) > 2 or not r:
+        note.append(
+            f"第 {q['n']} 件只算寫法一樣的；同一個圖層、同樣字高、寫法不一樣的還有 {len(T)} 個沒有算進來：{names}"
+        )
+        return
+    at = lambda E: [i for i, (x, _) in enumerate(S.rows) if R.tag(x) in set(E)]
+    few, all_ = q["ents"], [*q["ents"], *more]
+    q["ask"], q["opts"] = "「其他的」是哪些？", [
+        option(R, S.name, at(E) or at(few)) | {"ents": E, "say": say}
+        for E, say in (
+            (few, f"只有寫法一樣的 {len(few)} 個：{clean(r['text'])[:12]}"),
+            (all_, f"同一個圖層、同樣字高的 {len(all_)} 個都要：{clean(r['text'])[:12]}、{names}"),
+        )
+    ]  # fmt: skip
 
 
 def shown(f, say):
@@ -2752,16 +2794,9 @@ def answer(path, p, r, R=None):
             q["yes"] = when
             out.append(f"{n}：懂得對，可以動手" + (f"。他補了一句：{note}" if note else ""))
         elif pick or a["a"] == ALL:
-            E = pick["ents"] if pick else list(dict.fromkeys(e for o in q["opts"] for e in o["ents"]))
-            [q.pop(k, None) for k in ("area", "line", "point", "strike", "box")]
-            if pick and pick.get("to"):
-                q |= {"kind": "改", "was": pick["was"], "to": pick["to"]}
-            q |= {"ents": E, "sheet": pick["sheet"] if pick else q.get("sheet", ""), "fixed": True}
             if note:
                 q["say"] += f"（{note}）"
-            resettle(path, L, q, R)
-            if q["ask"] and pick:  # 他選好了，就不要再問同一句
-                q["ask"], q["opts"] = "", []
+            chose(path, L, q, R, pick)
             q["yes"] = when
             out.append(f"{n}：選了{pick['say'] if pick else '全部'}。{mean(q)}")
         elif note:
@@ -2781,6 +2816,22 @@ def answer(path, p, r, R=None):
             out.append(f"{n}：他說不對，但沒寫要怎樣，**要問清楚**")
     L.save()
     return out
+
+
+def chose(path, L, q, R, pick=None):
+    """要問的，他選了哪一個。沒有給就是全部都要。"""
+    E = pick["ents"] if pick else list(dict.fromkeys(e for o in q["opts"] for e in o["ents"]))
+    if q["how"] == "他改好一處":
+        only_these(R, q, ",".join(E))
+        q["ask"], q["opts"] = "", []
+        return
+    [q.pop(k, None) for k in ("area", "line", "point", "strike", "box")]
+    if pick and pick.get("to"):
+        q |= {"kind": "改", "was": pick["was"], "to": pick["to"]}
+    q |= {"ents": E, "sheet": pick["sheet"] if pick else q.get("sheet", ""), "fixed": True}
+    resettle(path, L, q, R)
+    if q["ask"] and pick:  # 他選好了，就不要再問同一句
+        q["ask"], q["opts"] = "", []
 
 
 def do(path, L, n, by=""):
@@ -2855,7 +2906,12 @@ def main(argv=None):
         help="照片上的這一點是圖上的哪裡：812,440=#2D7。給兩個以上",
     )
     a.add_argument(
-        "--at", nargs=2, action="append", default=[], metavar=("第幾件", "哪裡"), help="改成指這幾個物件或位置"
+        "--at",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("第幾件", "哪裡"),
+        help="改成指這幾個物件或位置；要問的選了哪一個，寫 A、B",
     )
     a.add_argument("--say", nargs=2, action="append", default=[], metavar=("第幾件", "意思"), help="他真正的意思")
     a.add_argument("--no", nargs=2, action="append", default=[], metavar=("第幾件", "理由"), help="這一件不改")
@@ -2889,6 +2945,10 @@ def main(argv=None):
             L, new, note = List(a.dxf), None, []
         for n, w in a.at:
             q = L[int(n)]
+            k = ord(w.strip().upper()[:1] or "0") - 65
+            if len(w.strip()) == 1 and 0 <= k < len(q.get("opts", [])):  # 選了 A、B
+                chose(a.dxf, L, q, R, q["opts"][k])
+                continue
             if q["how"] == "他改好一處":  # 只有這幾個要照那樣改
                 only_these(R, q, w)
                 continue

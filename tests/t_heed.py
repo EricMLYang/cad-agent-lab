@@ -1,6 +1,7 @@
 """他講的每一個字都要有著落：用不到的要說出來，不准直接動手；換單位、「都」、照抄字高、其他的照這樣，要做得對。"""
 
 import contextlib, io, shutil, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -162,6 +163,50 @@ try:
     run(f, "--drop", 1)
     r, o = run(f, T / "改一個.dxf", "其他的照這樣")
     t("拿掉以後可以重收", "跟他改的 #D6A 一樣的還有 9 個" in o, o[-300:])
+
+    # 第八批，拿沒看過的外面的圖抽題，當 agent 用的時候發現的
+    d = ezdxf.new("R2010")
+    d.units = 4
+    m = d.modelspace()
+    for k, x in enumerate(("4cm改性瀝青混凝土 AC-13C", "20cm級配碎石下基層", "道路工程 挖深2.0m", "外寬 W", "尺寸表")):
+        m.add_text(x, height=400, dxfattribs={"insert": (0, 20000 - 900 * k), "layer": "TEXT"})
+    m.add_text("內部測試案件", height=700, dxfattribs={"insert": (0, 12000), "layer": "TEXT"})
+    for k, x in enumerate("ABCD12345D"):
+        m.add_text(x, height=350, dxfattribs={"insert": (3000 * k, 30000), "layer": "GRID"})
+    d.saveas(T / "路.dxf")
+    f = T / "路.dxf"
+    H = {e.dxf.text: "#" + e.dxf.handle for e in m if e.dxftype() == "TEXT"}
+    q = marks.take(
+        f,
+        [
+            "20cm級配碎石下基層那裡現在寫 2.0，我重算過是 1.9，幫我換掉",
+            "「道路工程 挖深2.0m」的 2.0 改成 1.9",
+            "「道路工程 挖深2.0m」要再檢討",
+            "「外寬 W」字太小了，要跟「內部測試案件」一樣大",
+        ],
+    )[1]
+    deep = H["道路工程 挖深2.0m"]
+    t(
+        "圖上寫的「挖深2.0m」不是要他加深",
+        q[0]["do"] == q[1]["do"] == [[deep, "2.0", "1.9"]] and not q[1]["rest"],
+        [(x["do"], x["rest"]) for x in q[:2]],
+    )
+    t("只提到「挖深2.0m」、沒說怎麼改", not q[2]["do"] and q[2]["ask"], q[2])
+    t(
+        "字太小，要跟誰一樣大",
+        q[3].get("set") == [[H["外寬 W"], "height", 400.0, 700.0]] and not q[3]["rest"],
+        q[3].get("set"),
+    )
+    d = ezdxf.readfile(f)
+    one = [e for e in d.modelspace() if e.dxftype() == "TEXT" and e.dxf.text == "D"][0]
+    one.dxf.height = 500
+    d.saveas(T / "路改.dxf")
+    q = marks.take(f, [T / "路改.dxf", "其他的照這樣"])[1][-1]
+    t("其他的是哪些，兩種都列", q["ask"] and [len(o["ents"]) for o in q["opts"]] == [2, 10], (q["ask"], q["opts"]))
+    r, o = run(f, T / "路改.dxf", "其他的照這樣")
+    r, o = run(f, "--at", 1, "B", "--do", 1)
+    h = [e.dxf.height for e in ezdxf.readfile(f).modelspace() if e.dxftype() == "TEXT" and e.dxf.layer == "GRID"]
+    t("選了 B，全部一起放大", h == [500] * 10, (h, o[-300:]))
 finally:
     shutil.rmtree(T, ignore_errors=True)
 print(f"{good}/{n}")

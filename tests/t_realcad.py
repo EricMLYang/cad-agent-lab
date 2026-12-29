@@ -1,6 +1,7 @@
 """真 CAD 那一支：找得到、認得出疊字、只認同一份檔的結果；AutoCAD 的指令檔不能用它不支援的東西。這台電腦有真的 CAD 才真的開一次。"""
 
 import os, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

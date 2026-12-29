@@ -9,7 +9,7 @@
 
 編號就是 CAD 給的 handle。折線的頂點、圖塊的屬性文字沒有主人就沒有意義，跟主人算同一筆。"""
 
-import io, logging, re, threading
+import codecs, io, logging, re, threading
 from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
@@ -17,7 +17,7 @@ from typing import NamedTuple
 logging.getLogger("ezdxf").setLevel(logging.CRITICAL)  # 它的警告跟圖對不對無關，會蓋掉我們要說的
 
 START = re.compile(
-    rb"(?m)^[ \t]*0[ \t]*\r?\n((?:[A-Za-z_]|3D)[^\r\n]*)\r?\n(?:[ \t]*(?:5|105)[ \t]*\r?\n[ \t]*([0-9A-Fa-f]+)[ \t]*\r?\n)?"
+    rb"(?m)^[ \t]*0[ \t]*\r?\n((?:[A-Za-z_]|3D)[^\r\n]*)(?:\r?\n|\Z)(?:[ \t]*(?:5|105)[ \t]*\r?\n[ \t]*([0-9A-Fa-f]+)[ \t]*\r?\n)?"
 )
 HANDLE = re.compile(rb"(?m)^[ \t]*(?:5|105)[ \t]*\r?\n[ \t]*([0-9A-Fa-f]+)[ \t]*\r?$")
 CODE = lambda *k: re.compile(rb"(?m)^[ \t]*(?:" + b"|".join(b"%d" % c for c in k) + rb")[ \t]*\r?\n([^\r\n]*)")
@@ -75,9 +75,88 @@ def remap(raw, fn):
     return b"\n".join(L)
 
 
+def utf8(b):
+    """檔頭寫舊的字碼、裡面其實是 UTF-8 的（很多程式匯出的都這樣）。有中文，又整段照 UTF-8 讀得通，就是。"""
+    m = re.search(rb"[\x80-\xff]", b)
+    try:
+        return bool(m) and bool(codecs.getincrementaldecoder("utf-8")().decode(b[m.start() : m.start() + 400_000]))
+    except UnicodeDecodeError:
+        return False
+
+
 def spell(s):
     """舊版的檔把字碼表沒有的中文寫成 \\U+5916 這種樣子，換回來。ezdxf 不會換。"""
     return re.sub(r"\\U\+([0-9A-Fa-f]{4})", lambda m: chr(int(m[1], 16)), s) if "\\U+" in s else s
+
+
+# 有些程式自己寫的 DXF，R12 沒有的物件少了「這一段是什麼」的標記（代碼 100），CAD 和 ezdxf 都不收
+MARK = {
+    "LWPOLYLINE": "AcDbPolyline",
+    "MTEXT": "AcDbMText",
+    "HATCH": "AcDbHatch",
+    "SPLINE": "AcDbSpline",
+    "ELLIPSE": "AcDbEllipse",
+}
+SHARED = {
+    b"5",
+    b"8",
+    b"6",
+    b"62",
+    b"48",
+    b"60",
+    b"67",
+    b"410",
+    b"370",
+    b"420",
+    b"430",
+    b"440",
+}  # 每一種物件都有的：編號、圖層、顏色…
+
+
+def lame(b):
+    """有沒有少標記的物件。先粗算（圖層剛好叫 HATCH 也會算進去），像是有少再仔細數。"""
+    n = lambda k: sum(1 for _ in re.finditer(rb"(?m)^[ \t]*0[ \t]*\r?\n" + k + rb"[ \t]*\r?$", b))
+    return b[:2] != b"AC" and any(
+        b.count(b"\n" + k.encode()) > (m := b.count(v.encode())) and n(k.encode()) > m for k, v in MARK.items()
+    )
+
+
+def mend(b):
+    """補上少掉的標記。沒有少的原封不動還回來。"""
+    if not lame(b):
+        return b
+    out, D = [], Dxf(b)
+    for u in D.units:
+        raw = b[u.a : u.b]
+        if u.kind in MARK and MARK[u.kind].encode() not in raw and len(L := raw.split(b"\n")) > 3:
+            nl = b"\r\n" if L[0].endswith(b"\r") else b"\n"
+            P = [(L[i], L[i + 1]) for i in range(2, len(L) - 1, 2) if L[i].strip() != b"100"]
+            mine = [p for p in P if p[0].strip() in SHARED]
+            join = lambda Q: b"".join(k + b"\n" + v + b"\n" for k, v in Q)
+            raw = L[0] + b"\n" + L[1] + b"\n" + b"100" + nl + b"AcDbEntity" + nl + join(mine) + b"100" + nl + MARK[u.kind].encode() + nl + join([p for p in P if p not in mine])  # fmt: skip
+        out.append(raw)
+    return D.lead + b"".join(out)
+
+
+def numbered(b):
+    """每個物件都補上編號，回傳 ezdxf 的圖。ezdxf 只有當成 R12 讀的時候才會補，存成新格式之前要先繞這一圈。"""
+    v = re.search(rb"\$ACADVER\s+1\s+(AC\d+)", b[:4000])
+    out, D = [], Dxf(mend(b))
+    for u in D.units:
+        raw = D.data[u.a : u.b]
+        if u.sec in ("ENTITIES", "BLOCKS") and re.search(
+            rb"\n[ \t]*100[ \t]*\r?\nAcDbEntity", raw
+        ):  # R12 的讀法只看第一個標記前面
+            L = raw.split(b"\n")
+            P = [(L[i], L[i + 1]) for i in range(2, len(L) - 1, 2)]
+            k = next(i for i, p in enumerate(P) if p[0].strip() == b"100")
+            n = next((i for i, p in enumerate(P[k + 1 :], k + 1) if p[0].strip() == b"100"), len(P))
+            P[k:k] = [p for p in P[k + 1 : n] if p[0].strip() in SHARED - {b"5"}]
+            raw = b"\n".join(L[:2]) + b"\n" + b"".join(a + b"\n" + c + b"\n" for a, c in P)
+        out.append(raw)
+    d = parse(re.sub(rb"(\$ACADVER\s+1\s+)AC\d+", rb"\1AC1009", D.lead + b"".join(out), count=1))
+    d.dxfversion = max(v[1].decode() if v else "", "AC1015")
+    return d
 
 
 def paired(b):
@@ -174,7 +253,7 @@ class Dxf:
         sniff(b, p.name)
         if b[:2] == b"AC" or b[:22] == b"AutoCAD Binary DXF\r\n\x1a\x00" or b"\nENTITIES" not in b.replace(b"\r", b""):
             b = as_text(p)
-        return cls(b, str(p))
+        return cls(mend(b), str(p))
 
     def top(self):
         """用過最大的編號。"""
@@ -196,7 +275,11 @@ class Dxf:
             v = re.search(rb"\$ACADVER\s+1\s+AC(\d+)", self.data[:4000])
             p = re.search(rb"\$DWGCODEPAGE\s+3\s+(?:ANSI_|DOS)?(\w+)", self.data[:9000])
             self._codec = (
-                "utf-8" if v and int(v[1]) >= 1021 else f"cp{p[1].decode()}" if p and p[1].isdigit() else "cp1252"
+                "utf-8"
+                if v and int(v[1]) >= 1021 or utf8(self.data)
+                else f"cp{p[1].decode()}"
+                if p and p[1].isdigit()
+                else "cp1252"
             )
         return self._codec
 
@@ -357,7 +440,7 @@ def sound(b):
     import ezdxf
 
     d = Dxf.__new__(Dxf)
-    d.data = b[:20000]
+    d.data = b
     return ezdxf.read(io.StringIO(spell(b.decode(d.codec, "surrogateescape").replace("\r\n", "\n"))))
 
 
@@ -366,9 +449,16 @@ def parse(b):
     import ezdxf
     from ezdxf import recover
 
+    b = mend(b)
     try:
         return sound(b)
     except (ezdxf.DXFError, ValueError):
+        if utf8(b):  # 它只看檔頭猜字碼，檔頭沒寫的會變亂碼
+            b = re.sub(
+                r"[^\x00-\x7f]",
+                lambda m: f"\\U+{ord(m[0]):04X}" if ord(m[0]) < 65536 else "?",
+                b.decode("utf-8", "replace"),
+            ).encode()
         return recover.read(io.BytesIO(b))[0]
 
 

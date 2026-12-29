@@ -1,6 +1,7 @@
 """切成一筆一筆：拼回去要一個位元組都不差，每一筆都要認得，值長得像代碼的不能弄混。"""
 
 import sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))

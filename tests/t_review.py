@@ -1,6 +1,7 @@
 """審圖頁和審查紀錄：根據對不起來就不出題；回覆收得準；上次確認過、沒動到的才沿用；核可要有本人的話。"""
 
 import hashlib, json, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

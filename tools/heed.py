@@ -24,8 +24,8 @@ IDLE = """煩請 麻煩 請問 請 謝謝 感謝 拜託 幫我 幫忙 您好 你
 WHY = r"(?:即可|就好|就可以|才對|較妥|為宜)"
 IDLE_EN = "please the a an of to in on at for is are be should must shall change changed revise revised correct corrected update updated replace replaced with from by as text label title note it its this that here and value dimension size delete remove omit erase row column table should read say says now currently instead wrong incorrect thanks thank you".split()
 KEEP = r"(留著|保留|不動|不變|不要動|別動|不用動|維持原樣|維持不變)"  # 「箭頭留著」：沒有動到箭頭就做到了
-ALL = r"全部|全都|通通|統統|一律|所有|每一?[個處張條]|皆|各處|有寫的|有寫到的|一併|一起|兩邊|兩側|兩岸|都一樣|(?<![首])都(?!市|會|是)|\ball\b|\bevery(?:where)?\b|\beach\b|\bboth\b"
-LIKE = r"跟|和|與|同樣|相同|同|像|比照|參照|參考|依照|按照|照這樣|照|一樣|其[他它餘]|剩下|別的|same as|same|like|rest|others?"
+ALL = r"全部|全都|通通|統統|統一|一律|所有|每一?[個處張條]|皆|各處|有寫的|有寫到的|一併|一起|兩邊|兩側|兩岸|都一樣|(?<![首])都(?!市|會|是)|\ball\b|\bevery(?:where)?\b|\beach\b|\bboth\b"
+LIKE = r"跟|和|與|同樣|相同|同|像|比照|參照|參考|依照|按照|照這樣|照|一樣[大小高]?|其[他它餘]|剩下|別的|same as|same|like|rest|others?"
 RX = re.compile("|".join(sorted(map(re.escape, IDLE), key=len, reverse=True)) + "|" + WHY)
 CJK = r"[\u4e00-\u9fff]"
 
@@ -74,6 +74,11 @@ def rest(
         )
     ):
         strike(*m.span())
+    same = lambda s: re.sub("[ΦØø⌀∅]", "φ", s)
+    for x in sorted({re.sub(r"\s", "", same(plain(x))) for x in (*words, *own) if x}, key=len, reverse=True):
+        if len(x) >= 3 and re.search(rf"{CJK}|[A-Za-z]{{3}}", x):  # 照著附近整行字唸的：「φ5 cm × 3 排 那邊」
+            for m in re.finditer(r"\s*".join(map(re.escape, x)), same(t), re.I):
+                strike(*m.span())
     P = [plain(x).casefold() for x in words if x]
     O = [plain(x).casefold() for x in own if x]
     for m in re.finditer(

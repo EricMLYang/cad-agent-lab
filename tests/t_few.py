@@ -1,6 +1,7 @@
 """大檔改圖只讀點名的幾個物件：結果要跟整份讀一樣；做不到的要自己退回整份讀。"""
 
 import os, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

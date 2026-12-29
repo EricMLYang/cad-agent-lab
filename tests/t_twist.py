@@ -1,6 +1,7 @@
 """視窗轉過角度的圖（把斜的基地轉正）。整張模型轉一個角度、視窗再轉回來，印出來跟原本一樣，檢查的結果也要一樣。"""
 
 import math, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import ezdxf, numpy as np

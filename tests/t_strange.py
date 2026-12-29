@@ -2,6 +2,7 @@
 每一條都是拿外面的圖試的時候真的讀錯過的，這裡用小圖重做一次。"""
 
 import os, re, shutil, subprocess, sys, tempfile, zipfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]
@@ -10,6 +11,7 @@ os.environ.setdefault("CAD_CACHE", str(T / "cache"))
 os.environ.pop("CAD_DOMAIN", None)
 sys.path.insert(0, str(R / "tools"))
 import ezdxf, han
+from records import spell
 from read import Reader
 
 r = []
@@ -84,11 +86,6 @@ def part(d, m):
 
 
 say(unit(new(1, "英吋零件", part)) == "英吋", "英吋的小零件", unit(T / "英吋零件/圖.dxf"))
-
-
-def says(d, m):
-    room(1, 0.2)(d, m)
-    m.add_text("UNITS: mm", height=0.2).set_placement((0, -3))
 
 
 # ---- 簡體 ----
@@ -197,6 +194,43 @@ s = s[:i] + re.sub(r"(?m)^ *5\n[0-9A-F]+\n", "", s[i:])
 p.write_text(s, encoding="cp1252", errors="replace")
 c, o = cad("map", p)
 say(c == 0 and "Traceback" not in o, "R12、物件沒有編號的檔讀得了", o[-300:])
+
+# ---- 別的程式自己寫的：版本寫 2000，少了物件標記、沒有編號，中文其實是 UTF-8，最後一行沒有換行 ----
+P = lambda *q: "".join(f"{k}\n{v}\n" for k, v in q)
+layer = lambda n: ((0, "LAYER"), (2, n), (70, 0), (62, 7), (6, "CONTINUOUS"))
+line = lambda *q: (
+    (0, "LWPOLYLINE"),
+    (8, "岸壁"),
+    (62, 1),
+    (90, len(q)),
+    (70, 0),
+    *(z for x, y in q for z in ((10, x), (20, y))),
+)
+text = lambda t, x, y: ((0, "TEXT"), (8, "寸法"), (10, x), (20, y), (40, 2.5), (1, t))
+for ver, name in (("AC1015", "缺標記"), ("AC1021", "沒寫字碼")):
+    s = P((0, "SECTION"), (2, "HEADER"), (9, "$ACADVER"), (1, ver), (9, "$INSUNITS"), (70, 6), (0, "ENDSEC"), (0, "SECTION"), (2, "TABLES"), (0, "TABLE"), (2, "LAYER"), (70, 2), *layer("岸壁"), *layer("寸法"), (0, "ENDTAB"), (0, "ENDSEC"), (0, "SECTION"), (2, "ENTITIES"), *line((0, 0), (60, 0), (60, 30)), *text("擋土牆 EL.3.50", 5, 5), *text("延長 60.0", 5, 10), (0, "ENDSEC"), (0, "EOF"))  # fmt: skip
+    p = T / name / "圖.dxf"
+    p.parent.mkdir()
+    p.write_bytes(s.rstrip("\n").encode())
+    c, o = cad("find", p, "擋土牆")
+    d = cad("sql", p, "select kind, layer, round(len, 1) len, color from obj where kind = 'LWPOLYLINE'")[1]
+    say(
+        c == 0 and "EL.3.50" in o and '"岸壁"' in d and "90.0" in d,
+        f"{name}：讀得到，中文沒有變亂碼",
+        (o[-300:], d[-300:]),
+    )
+    f = T / name / "改.py"
+    f.write_text(
+        "for e in msp.query('TEXT'):\n    if '3.50' in e.dxf.text: e.dxf.text = e.dxf.text.replace('3.50', '3.60')\n"
+    )
+    c, o = cad("edit", p, f, "-m", "改高程")
+    d = ezdxf.readfile(p)  # 改完就是一般的檔，誰都開得了
+    E = list(d.modelspace())
+    say(
+        c in (0, 1) and [spell(e.dxf.text) for e in E if e.dxftype() == "TEXT"] == ["擋土牆 EL.3.60", "延長 60.0"] and {spell(e.dxf.layer) for e in E} == {"岸壁", "寸法"} and all(e.dxf.handle for e in E) and [e.dxf.color for e in E if e.dxftype() == "LWPOLYLINE"] == [1],
+        f"{name}：改得了，改完別的程式也開得了",
+        o[-400:],
+    )  # fmt: skip
 
 print(f"{sum(r)}/{len(r)}")
 sys.exit(sum(r) != len(r))

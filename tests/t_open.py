@@ -2,6 +2,7 @@
 少一條路，就是有一種情況只能照程式的錯做下去。做法可以換，這裡守的是「換了以後照樣驗得過、留得下紀錄」。"""
 
 import json, os, re, shutil, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

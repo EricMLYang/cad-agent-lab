@@ -2,6 +2,7 @@
 講法有三種：出成一題、寫明「沒有算」、說少了哪張圖。只要有講，看的人就不會以為查過了。"""
 
 import shutil, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 

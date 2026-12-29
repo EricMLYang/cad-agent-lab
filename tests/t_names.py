@@ -1,6 +1,7 @@
 """圖上每個數字叫什麼、劃掉的是哪個字、圖塊裡的字怎麼改、表格的格子對不對。圖都是這裡自己畫的，不靠任何領域包。"""
 
 import contextlib, io, shutil, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]

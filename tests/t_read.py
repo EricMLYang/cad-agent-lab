@@ -1,6 +1,7 @@
 """讀圖：攤平後的位置要跟 ezdxf 展開的一樣；問什麼答什麼，答案都是手算得出來的。"""
 
 import json, math, os, shutil, subprocess, sys, tempfile, time
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 T = Path(tempfile.mkdtemp())

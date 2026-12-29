@@ -1,6 +1,7 @@
 """一次跑完的檢查：要改、看一下、過了分得開；已知不改要寫理由，內容一變就失效；檢查自己壞掉也要說，不能當成沒事。"""
 
 import contextlib, io, json, sys, tempfile, ezdxf
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

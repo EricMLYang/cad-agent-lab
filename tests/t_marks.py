@@ -2,6 +2,7 @@
 記號都是這裡自己做的（PDF 註解、雲形圈、紅筆照片），**不是真人寄回來的**。"""
 
 import contextlib, csv, io, json, math, shutil, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

@@ -1,6 +1,7 @@
 """圈出改動的測試：拿三題口說微調的前後版。改過的都要圈到，沒改的圖不要動。"""
 
 import sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import ezdxf

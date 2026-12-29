@@ -1,6 +1,7 @@
 """交付：只交核可過的那一版，一個位元組都不差；沒核可、還有要改的不給交；交出去的檔被改過驗得出來。"""
 
 import subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

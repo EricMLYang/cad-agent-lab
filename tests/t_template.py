@@ -1,6 +1,7 @@
 """套範本的測試：兩份自己編的事務所範本（A3 屬性圖塊；模型空間裡的 A1 散字圖框），畫完只能用範本的圖層、字型和標註樣式，圖簽要填對格。"""
 
 import sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 import ezdxf
 from ezdxf.enums import TextEntityAlignment as TA

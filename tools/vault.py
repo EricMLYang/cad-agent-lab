@@ -17,7 +17,7 @@ import domain
 import dxf_diff as dd
 import graft
 from graft import KEY, alike, forget, own
-from records import LINKS, Dxf, parse, remap, sniff, sound
+from records import LINKS, Dxf, lame, mend, numbered, parse, remap, sniff, sound
 
 CAD = {".dxf", ".dwg"}
 HEAVY = 150e6  # 沒整理的超過這麼多，就讓 git 整理一次
@@ -120,6 +120,15 @@ class Vault:
             return k[0] + 1, C[k[0]]
         raise Stop(f"沒有 {v} 這一版，現在有 v1～v{len(C)}" if C else "還沒有任何版本")
 
+    def drawings(self):
+        """資料夾裡的圖檔。裡面自己有版本的子資料夾是別的案子，不算。"""
+        other = {g.parent for g in self.dir.rglob(".git") if g.parent != self.dir}
+        return [
+            p
+            for p in sorted(self.dir.rglob("*"))
+            if p.suffix.lower() in CAD and ".git" not in p.parts and other.isdisjoint(p.parents)
+        ]
+
     def files(self, v):
         return [f for f in self.git("ls-tree", "-r", "--name-only", self.rev(v)[1]).splitlines()]
 
@@ -214,15 +223,7 @@ class Vault:
         if old and not D:
             return {"v": len(old), "nothing": True}
         r, self.pairs = {}, {}  # pairs：前後兩版和差別，提醒漏改的時候用
-        for f in (
-            D
-            if old
-            else [
-                str(p.relative_to(self.dir))
-                for p in self.dir.rglob("*")
-                if p.suffix.lower() in CAD and ".git" not in p.parts
-            ]
-        ):
+        for f in D if old else [str(p.relative_to(self.dir)) for p in self.drawings()]:
             p = self.dir / f
             if p.suffix.lower() not in CAD:
                 continue
@@ -418,7 +419,7 @@ class Vault:
         """他在審圖頁勾了核可的是哪一版。那個樣子還沒存過就先存。"""
         import ledger as led, xrefs
 
-        for p in (p for p in sorted(self.dir.rglob("*")) if p.suffix.lower() in CAD and ".git" not in p.parts):
+        for p in self.drawings():
             f = str(p.relative_to(self.dir))
             L = led.Ledger(p)
             for r in reversed(L.replies):
@@ -497,15 +498,17 @@ def workcopy(path):
 def modern(p):
     """R13、R14 的 DXF 沒辦法只改一處，存檔一定整份換成 R2000 的格式；很舊的 R12 和有些程式匯出的檔，物件沒有編號，也講不清楚改了哪一個。
     先換好存一版，後面每次改了什麼才對得清楚。回傳要說的話。"""
-    src = Dxf(Path(p).read_bytes(), str(p))
+    raw = Path(p).read_bytes()
+    src = Dxf(mend(raw), str(p))
     v = re.search(rb"\$ACADVER\s+1\s+(AC101[24])\b", src.data[:4000])
-    bare = not v and not src.ids and any(u.sec == "ENTITIES" and u.kind not in ("SECTION", "ENDSEC") for u in src.units)
+    bare = not v and (
+        lame(raw)
+        or any(u.sec == "ENTITIES" and u.kind not in ("SECTION", "ENDSEC") and ":" in u.key for u in src.units)
+    )
     if not v and not bare:
         return ""
     with tempfile.TemporaryDirectory() as t:
-        d = parse(src.sealed())
-        if bare:  # R12 存檔會把編號重排、單位丟掉，R2000 才留得住
-            d.dxfversion = max(d.dxfversion, "AC1015")
+        d = numbered(raw) if bare else parse(src.sealed())  # R12 存檔會把編號重排、單位丟掉，R2000 才留得住
         d.saveas(Path(t, "a.dxf"))
         b = Path(t, "a.dxf").read_bytes()
     c = {} if bare else dd.compare(src, Dxf(b))

@@ -1,6 +1,7 @@
 """地形零件的測試：用算得出答案的面（斜平面、平地）和滯洪池那一題的測點。"""
 
 import io, math, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from contextlib import redirect_stdout
 from pathlib import Path
 import ezdxf, numpy as np

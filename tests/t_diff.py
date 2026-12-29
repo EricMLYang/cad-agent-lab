@@ -1,6 +1,7 @@
 """比對工具的測試：同一檔比自己要全部沒動；圖塊裡、尺寸畫面、圖層設定、單位各改一處都要報；第一輪六次改圖的結果要跟以前一樣。"""
 
 import sys, json, tempfile, ezdxf
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))

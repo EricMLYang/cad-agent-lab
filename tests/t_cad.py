@@ -1,6 +1,7 @@
 """統一入口 cad.py：每個指令都接得到、結束碼對、出錯時圖不動；開案、改、查、審、收回覆、退回，整條走一遍。"""
 
 import argparse, contextlib, hashlib, io, json, os, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 

@@ -2,6 +2,7 @@
 設計錯抓不抓得到在 t_design.py，別家的寫法讀不讀得到在 t_words.py。"""
 
 import json, math, os, re, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

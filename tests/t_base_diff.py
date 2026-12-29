@@ -3,6 +3,7 @@
 import importlib.util, math, sys, tempfile
 from pathlib import Path
 import numpy as np
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from PIL import Image
 
 R = Path(__file__).resolve().parents[1]

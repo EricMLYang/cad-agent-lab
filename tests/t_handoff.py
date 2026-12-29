@@ -1,6 +1,7 @@
 """交接檢查和審圖頁：碰到不認得的物件不能當掉；字被視窗切到要報；現在最好的兩套圖每一項都要是 0；審圖頁不能漏掉物件。"""
 
 import json, sys, tempfile, ezdxf
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

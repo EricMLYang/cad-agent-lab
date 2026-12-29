@@ -1,6 +1,7 @@
 """領域包：換一包，叫法、圖層、該附的圖、檢查、題目都要跟著換；沒有出處的數字不能過關。"""
 
 import datetime, os, shutil, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

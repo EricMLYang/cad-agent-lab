@@ -1,6 +1,7 @@
 """規定的數值和審查單位的檢查表：夠不夠比得對、缺的說得出來、跟這張圖無關的不要吵、查得到出處。"""
 
 import os, re, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

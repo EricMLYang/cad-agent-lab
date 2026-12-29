@@ -2,6 +2,7 @@
 每一條都是拿外面的圖考的時候真的錯過的。最怕的是沒問就改錯地方，所以一半在考「該問的有沒有問」。"""
 
 import contextlib, io, shutil, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

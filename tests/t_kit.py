@@ -1,6 +1,7 @@
 """零件庫的測試：故意排得很擠的一張圖，字不能互相壓、不能被線穿過、不能超出視窗；尺寸、標高、縱斷面的位置要對。"""
 
 import sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 import ezdxf, numpy as np
 

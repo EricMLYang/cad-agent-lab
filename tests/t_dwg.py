@@ -1,6 +1,7 @@
 """DWG 轉檔：轉過去再讀回來要全部一樣；而且比對的程式真的抓得到掉東西。沒裝 .NET 就跳過。"""
 
 import os, shutil, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

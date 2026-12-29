@@ -1,6 +1,7 @@
 """畫面比對：一樣的圖不吭聲；改了什麼說得出來；比對程式漏報的、改在圖塊裡的、換圖層設定的，畫面上都要抓得到。"""
 
 import sys, tempfile, ezdxf
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 

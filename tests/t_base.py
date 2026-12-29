@@ -7,6 +7,7 @@ from pathlib import Path
 R = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(R / "tools"))
 import ezdxf, numpy as np
+import tidy  # noqa: F401  暫存的東西跑完自己收
 import base_clean, base_map, clash_check, domain, xrefs
 from flat import flat
 

@@ -1,6 +1,7 @@
 """別人的圖：畫法跟我們不一樣的地方，讀、查、改都不能看漏，也不能亂報。都是拿真實檔試出來的毛病，這裡用自己畫的小圖重現。"""
 
 import re, shutil, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]

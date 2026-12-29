@@ -1,6 +1,7 @@
 """「字被線穿過」的測試：該報的報，不該報的不報。1:100 視窗，單位公尺。"""
 
 import sys, tempfile, ezdxf
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 from ezdxf.math import Vec2
 from ezdxf.enums import TextEntityAlignment as TA

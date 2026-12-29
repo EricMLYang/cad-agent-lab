@@ -1,6 +1,7 @@
 """圖的版控：存、退、只取消一版、合併別人改的、核可、證明。每一項都用「實際的檔」驗，不是看它自己怎麼說。"""
 
 import hashlib, shutil, subprocess, sys, tempfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
