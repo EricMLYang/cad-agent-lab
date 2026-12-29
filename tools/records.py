@@ -159,6 +159,13 @@ def numbered(b):
     return d
 
 
+def written(d):
+    """ezdxf 的圖寫成位元組。"""
+    o = io.StringIO()
+    d.write(o)
+    return o.getvalue().encode("utf-8" if d.dxfversion >= "AC1021" else d.encoding, "dxfreplace")
+
+
 def paired(b):
     """整份檔是不是一行代碼、一行值。寫錯一行，後面全部對不上，CAD 就打不開。"""
     L = b.split(b"\n")[::2]
@@ -253,7 +260,12 @@ class Dxf:
         sniff(b, p.name)
         if b[:2] == b"AC" or b[:22] == b"AutoCAD Binary DXF\r\n\x1a\x00" or b"\nENTITIES" not in b.replace(b"\r", b""):
             b = as_text(p)
-        return cls(mend(b), str(p))
+        D = cls(mend(b), str(p))
+        if any(u.sec == "ENTITIES" and ":" in u.key and u.kind not in ("SECTION", "ENDSEC") for u in D.units):
+            D = cls(
+                written(numbered(b)), str(p)
+            )  # 物件沒有編號的（很舊的 R12、有些程式匯出的）：當場編好，讀圖、比對、改圖看到的才是同一套
+        return D
 
     def top(self):
         """用過最大的編號。"""

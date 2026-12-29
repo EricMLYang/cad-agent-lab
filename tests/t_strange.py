@@ -1,7 +1,7 @@
 """別人的圖：單位、簡體字、好幾張擠在一個檔、奇怪的圖紙名稱、很舊的格式。該讀對的要讀對，不能用的要說不能用。
 每一條都是拿外面的圖試的時候真的讀錯過的，這裡用小圖重做一次。"""
 
-import os, re, shutil, subprocess, sys, tempfile, zipfile
+import os, re, shutil, subprocess, sys, tempfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 

@@ -24,6 +24,11 @@ TITLES = r"(?:圖\s*名|圖\s*號|圖\s*別|張\s*號|頁\s*次|比\s*例(?:尺)
 ABOUT = r"字|名稱|圖名|標題|標示|寫|叫|title|label|rename|text|name"  # 他講的就是圖上的字
 
 
+WRITE = (
+    r"^(.{0,30}?(?:加註|補註|註明|加寫|補寫|寫上|[加補]上?一?句|[加補]上?一?行字?)\s*[:：])\s*([^「」\n]{2,60}?)\s*$"
+)
+
+
 def quotes(t):
     """直的引號有兩種意思：括住一段字，或是英吋。括住的換成「」，英吋留著。"""
     t = re.sub(r"[“『]", "「", re.sub(r"[”』]", "」", clean(t)))
@@ -45,7 +50,9 @@ def quotes(t):
             out.append(c)
     if at is not None:
         out[at] = '"'
-    return "".join(out)
+    t = "".join(out)
+    # 「加註：需配合既有管線調整」沒有打引號：冒號後面整段都是要寫上去的字，不是要「調整」什麼
+    return t if "「" in t else re.sub(WRITE, r"\1「\2」", t, count=1)
 
 
 def cut(s):
@@ -121,7 +128,14 @@ def raw_of(raw, old, new):
         for d in "，" if c == "，" else unicodedata.normalize("NFKC", c.translate(FLAT)):
             flat.append(d)
             at.append(i)
-    m = re.search(r"\s+".join(map(re.escape, old.split())), "".join(flat)) if old.split() else None
+    m = next(
+        (
+            m
+            for o in dict.fromkeys((old, trad(old)))
+            if o.split() and (m := re.search(r"\s+".join(map(re.escape, o.split())), "".join(flat)))
+        ),
+        None,
+    )
     if not m:
         return old, new
     a = raw[at[m.start()] : at[m.end() - 1] + 1]
@@ -182,6 +196,7 @@ def value(b):
 FIRM = r"應|正為|名|should|->|→|=>"  # 「應為」「修正為」「更名為」：講的是字寫錯了；「改成」可能是東西要改
 SIDE = r"[東西南北左右上下前後內外][側邊方面端角]|位置|旁|對面|附近|[往靠移]"
 MORE = r"\s*(?:並|且|另|其他|其它|其餘|同時|請|也|因|以|才|再|要|不|一起|跟|和|與|這樣|圖上|全部|所有|每|凡|整[套份張]|有寫|通通|統統|一律|兩[邊側岸]|各|麻煩|謝|否則|目前|原本|現在|比較|較|都|該|and\b|please|also|because|the rest|others?\b|same)"
+TASK = r"改|換|刪|拿掉|加|補|移|修正|更正|調整|應|確認|檢討|->|→|=>|[A-Za-z]{1,3}-?\d|change|delete|remove|add|move|revise|verify|check"  # 分號後面有這種字，是另外一件事
 NICE = r"(?:\s*[，,。.；;]?\s*(?:謝謝.*|感謝.*|麻煩了|即可|就好|就可以了?|才對|較妥|為宜|please|thanks?|thank you))+\s*[。.!！]?$"
 
 
@@ -233,9 +248,11 @@ def exact(R, say):
     else:
         q2, y = False, re.sub(NICE, "", y, flags=re.I)
         p = re.search(r"[，；;。](?=.)", y)
-        if p and not re.search(r"[，；;。]", x):
+        if p and (
+            not re.search(r"[，；;。]", x) or difflib.SequenceMatcher(None, x, y).ratio() < 0.5
+        ):  # 舊的那行本來就有逗號、新的又很像，是整句重講
             head, tail = y[: p.start()].strip(), y[p.end() :]
-            if p[0] in "；;" or re.match(MORE, tail, re.I):
+            if re.match(MORE, tail, re.I) or p[0] in "；;" and re.search(TASK, tail, re.I):
                 y, rest = head, rest + " " + tail
             else:  # 「REV B，2026/01」：逗號後面是新的字，還是在說別的
                 opts = [(x, head), (x, y)]
@@ -247,7 +264,10 @@ def exact(R, say):
             and not re.search(r"(?:^|[\s.])[A-Z]{1,5}\.$", y)
         ):
             y = y[:-1]  # 整句是英文，最後那一點是句點
-    if not y or plain(y) or y == x or re.search(LIKEWISE, y):
+    number = (
+        plain(y) and q1 and q2 and not re.search(r"\d", x)
+    )  # 「FAN」改成「4200 mm」：兩邊都引了，可是字換成數字很怪，要問
+    if not y or plain(y) and not number or y == x or re.search(LIKEWISE, y):
         return None
     val_ = (
         value(y) and not re.search(r"\d", x) and not (q1 and q2)
@@ -260,7 +280,7 @@ def exact(R, say):
         else:
             old = part
     upper = lambda w: bool(re.search("[A-Z]{2,}", w)) and w == w.upper()
-    sure = not opts and (
+    sure = not (opts or number) and (
         q1
         and q2
         or bool(G)

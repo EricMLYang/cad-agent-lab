@@ -1003,7 +1003,7 @@ def lines(c, most=30):
     W, S = c["where"], c["say"]
 
     def q(k, i, bare=False):
-        kind, layer, text = S[k][i].split(" ", 2)
+        kind, layer, text = [*S[k][i].split(" ", 2), "", ""][:3]
         text = re.sub(r"\s+", " ", re.sub(r"\\\\[Pn]|\\n", " ", text.strip("'\""))).strip()[:60]
         return f"{ZH.get(kind, kind)}" + (f"「{text}」" if text and not bare else "") + f"［{layer}］"
 

@@ -55,7 +55,13 @@ for ver in ("R12", "R2000", "R2004", "R2010", "R2018"):
         want = {e.dxf.handle for l in g.layouts for e in l} | {
             e.dxf.handle for b in g.blocks if not b.is_any_layout for e in b
         }
-        ok = d.patch() == d.data == f.read_bytes() and paired(d.data) and want <= keys
+        raw = Dxf(f.read_bytes())
+        ok = raw.patch() == raw.data and paired(d.data) and want <= keys
+        ok &= (
+            d.data == raw.data
+            if ver != "R12"
+            else not any(":" in k for k in keys) and [u[:4] for u in d.units] == [u[:4] for u in Dxf.open(f).units]
+        )
         body = [e.dxf.handle for e in g.modelspace().query("LINE INSERT TEXT")]
         q = parse(d.pick(body[:3]))
         ok2 = {e.dxf.handle for e in q.modelspace()} == set(body[:3])
@@ -65,7 +71,8 @@ for ver in ("R12", "R2000", "R2004", "R2010", "R2018"):
         r.append(ok and ok2 and ok3 and "Model" not in paper)
         print(
             "OK " if r[-1] else "錯 ",
-            f"{ver}{'，CRLF' if crlf else ''}：拼回去一樣、每筆都認得、挑得出來、圖塊的關係對",
+            f"{ver}{'，CRLF' if crlf else ''}：拼回去一樣、每筆都認得、挑得出來、圖塊的關係對"
+            + "；沒有編號的當場編好，每次編的都一樣" * (ver == "R12"),
             "" if r[-1] else (ok, want - keys, ok2, ok3, paper),
         )
 d = Dxf.open(make("R2018"))

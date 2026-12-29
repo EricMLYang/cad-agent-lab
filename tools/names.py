@@ -115,6 +115,12 @@ def spoken(text):
     return out
 
 
+def tabular(T):
+    """這些格子是不是真的表格：一格通常只有一兩個字。平面圖的邊界加幾條長線也圍得出格子，裡面散著十幾個字，那不是表格。"""
+    n = [len(ids) for ids in T["cells"].values() if ids]
+    return bool(n) and sum(k > 4 for k in n) <= 0.2 * len(n)
+
+
 def grid(R, r):
     """這個字在哪張表的第幾列、第幾欄：(表, 列, 欄)；不在表格裡就是 None。"""
     from read import Lost as Gone
@@ -125,6 +131,9 @@ def grid(R, r):
         try:
             T = R.table(R.tag(r))
         except (Gone, ValueError, IndexError):
+            return None
+        if not tabular(T):
+            keep |= {h: None for ids in T["cells"].values() for h in ids}
             return None
         for at, ids in T["cells"].items():  # 一次把整張表記起來
             i, j = map(int, at.split(","))
@@ -222,14 +231,21 @@ def facts(R):
 
 
 def common(a, b):
-    """兩段字最長有幾個字一樣。只比中文詞和英文單字，數字、單位、標點不算。"""
+    """兩段字最長有幾個字一樣。只比中文詞和英文單字，數字、單位、標點不算。
+    英文要整個字一樣，或前面五個字母以上一樣（MANHOLE、MANHOLES）：CLEARANCE 和 change 都有 AN，不算像。"""
+    B = {w.lower() for w in re.findall(r"[A-Za-z]{2,}", b)}
+    head = lambda w, x: next((i for i, (p, q) in enumerate(zip(w, x)) if p != q), min(len(w), len(x)))
     return max(
-        (
+        [
             k
-            for w in re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z]{2,}", a)
+            for w in re.findall(r"[\u4e00-\u9fff]{2,}", a)
             for k in range(len(w), 1, -1)
             if any(w[i : i + k] in b for i in range(len(w) - k + 1))
-        ),
+        ]
+        + [
+            len(w) if w in B else max((h for x in B if (h := head(w, x)) >= 5), default=0)
+            for w in map(str.lower, re.findall(r"[A-Za-z]{2,}", a))
+        ],
         default=0,
     )
 
@@ -354,7 +370,7 @@ def told(R, say, h, where=False):
         elif not codes and not any(w in t for n in g["of"] for w in bits(n)):
             n = max(g["of"], key=lambda n: common(n, t))
             c = common(n, t)
-            part = next(n[i : i + c] for i in range(len(n)) if n[i : i + c] in t)
+            part = next((n[i : i + c] for i in range(len(n)) if n[i : i + c].lower() in t.lower()), n)
             if L_ := others(R, part, g["of"]):
                 g["rivals"] = L_
     L = [g for g in L if g["best"] == L[0]["best"]]

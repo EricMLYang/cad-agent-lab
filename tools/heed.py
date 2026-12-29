@@ -12,6 +12,7 @@ from names import BARE, CODE, FEET, NUM, SAME, UNIT, val
 
 IDLE = """煩請 麻煩 請問 請 謝謝 感謝 拜託 幫我 幫忙 您好 你好
 我們 我 你們 你 您 這個 那個 這裡 那裡 這邊 那邊 那行 那句 那一行 那一句 此處 該處 這 那 此 該 其
+一下 業主同意 業主確認過 技師同意 設計單位同意
 辦理 處理 重算過 重算 算過 確認過 更新 最新
 應該 應當 應 必須 需要 須 需 要 得 可以 可 希望 建議
 的 之 了 著 嗎 呢 吧 啦 喔 是 為 把 將 由 從 自 在 於 到 至 與 和 及 以 就 才 也 再 還 已經 已 則 即 並 而 且 對
@@ -98,7 +99,11 @@ def rest(
             i += n or 1
     for m in re.finditer(BARE, t):
         strike(*m.span())
-    for p in [ALL] * whole + [LIKE] * like + [r"不(?:用|要|需要?)了?(?!動|改|刪|移)|多餘|重複"] * (kind == "刪"):
+    for p in (
+        [ALL] * whole
+        + [LIKE, r"我?已?經?先?[改做畫](?:好|過|完|了)*\s*[一1]\s*[個處張條行]了?"] * like
+        + [r"不(?:用|要|需要?)了?(?!動|改|刪|移)|多餘|重複"] * (kind == "刪")
+    ):
         for m in re.finditer(p, t, re.I):
             strike(*m.span())
     for m in RX.finditer(t):

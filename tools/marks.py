@@ -743,7 +743,7 @@ def settle(R, q):
     elif q["to"] and (m := re.fullmatch(rf"[φΦ⌀]?({NUM})", clean(q["was"]))) and (L := by_old(R, say, m[1])):
         as_said = rf"(?<![\d.]){re.escape(m[1])}(?!\d|\.\d)"  # 他說 2.0，圖上一處寫 2.0、一處寫 2：先認寫法一樣的
         one = [x for x in L if re.search(as_said, clean(x[0].rows[x[1][0]][0]["text"]))]
-        L = one if len(one) == 1 else L
+        L = one if len(one) == 1 else close_to(R, say, L)
         S, I = L[0]
         q["via"] = re.findall(CODE, clean(trad(say)))  # 靠「離 ZK03 最近」找到的
         if len(L) > 1:
@@ -1104,6 +1104,23 @@ def by_old(R, say, was, most=None):
             else:
                 out.append((S, [i]))
     return out
+
+
+def close_to(R, say, L):
+    """同一個數字寫在好幾處，他有說旁邊是什麼：「休憩平台的 12.60」「KITCHEN 那邊的 12.0」，就是離那幾個字最近的那一個。
+    第二近的沒有遠很多，或都離得很遠，就不挑，照樣問。"""
+    t, D = clean(trad(re.split(LIKEWISE, say)[0])), []
+    for S, I in L:
+        near = []
+        for j, (r, _) in enumerate(S.rows):
+            w = " ".join(clean(trad(r["text"] or "")).split())
+            if j != I[0] and 2 <= len(w) <= 24 and w in t and re.search(r"[A-Za-z\u4e00-\u9fff]{2}", w):
+                a, b = S.box[I[0]], S.box[j]
+                near.append(float(np.hypot(*np.maximum(0, np.maximum(a[:2] - b[2:], b[:2] - a[2:])))))
+        if near:
+            D.append((min(near), S, I))
+    D.sort(key=lambda d: d[0])
+    return [D[0][1:]] if D and D[0][0] < 40 and (len(D) == 1 or D[0][0] * 1.6 + 1 < D[1][0]) else L
 
 
 def told_sheets(R, say):
@@ -1640,6 +1657,9 @@ def from_cad(f, R, path):
         p = Path(xrefs.as_dxf(f)) if hasattr(xrefs, "as_dxf") else f
     a, b = Dxf.open(path), Dxf.open(p)
     c = dxf_diff.compare(a, b)
+    b, his_no = aligned(a, b, c)  # {對好以後的編號: 他檔裡的編號}
+    if his_no:
+        c = dxf_diff.compare(a, b)
     N = Reader(p, quiet=True)
     old = {r[0] for r in R.I.db.execute("select distinct layer from obj")}
     what = lambda Q: {
@@ -1651,7 +1671,7 @@ def from_cad(f, R, path):
     ours_, his_ = what(R), what(N)
     if len(ours_ & his_) < 0.3 * min(len(ours_), len(his_)):
         raise Other()  # 不是從我們這張改出來的，是參考圖
-    new = [r for h in c["added"] for r in N.rows("handle = ? and parent is null", h.split("/")[-1])]
+    new = [r for h in c["added"] for r in N.rows("handle = ? and parent is null", his_no.get(h, h).split("/")[-1])]
     shapes, words, used = [], [], set()
 
     def paper(r):
@@ -1660,8 +1680,22 @@ def from_cad(f, R, path):
             S = sheet(N, sh)
             for i, (q, v) in enumerate(S.rows):
                 if q["id"] == r["id"]:
-                    return S, v, S.box[i]
+                    return ours(S, v, S.box[i])
         return None
+
+    def ours(S, v, w):
+        """換成我們這張圖的位置。沒有圖紙的檔，一塊一塊的圖是照線的分布分出來的：他加了圈，分法和比例就跟我們的不一樣。"""
+        if S.sh["space"] != "Model":
+            return S, v, w
+        b, best = np.r_[S.back(w[:2])[0], S.back(w[2:])[0]], None
+        for sh in R.sheets:
+            if sh["space"] == "Model":
+                Z = sheet(R, sh)
+                z = np.r_[Z.to(b[:2]), Z.to(b[2:])]
+                d = math.hypot(*np.maximum(0, np.maximum(-z[2:], z[:2] - Z.size)))
+                if best is None or d < best[0]:
+                    best = d, (Z, None, z)
+        return best[1] if best else (S, v, w)
 
     seen = [z for r in new if r["kind"] not in ("TEXT", "MTEXT", "MULTILEADER") and (z := paper(r))]
 
@@ -1689,7 +1723,9 @@ def from_cad(f, R, path):
         x = json.loads(r["extra"]) if isinstance(r.get("extra"), str) else r.get("extra") or {}
         G = N.body(r)
         k = r["kind"]
-        if k in ("LWPOLYLINE", "POLYLINE", "CIRCLE", "ELLIPSE", "SPLINE") and len(G) > 5:
+        if k in ("LWPOLYLINE", "POLYLINE", "CIRCLE", "ELLIPSE", "SPLINE") and len(G) > (
+            2 if on else 5
+        ):  # 用矩形框的只有四條邊
             V = np.r_[G[:, :2], G[-1:, 2:]]
             if not (r["closed"] or k == "CIRCLE" or loop(V)) or not (on or x.get("bulges") or bumpy(V)):
                 continue
@@ -1759,6 +1795,41 @@ def from_cad(f, R, path):
         | {N.tag(r): f"加了 {N.name(r, more=False)}" for r in new if r["id"] not in used},
     }
     return out, his
+
+
+def again(a, b, c):
+    """他刪掉、又在同一個地方重畫的：編號換了，其實是改同一個東西。回傳 {原來的編號: 他檔裡的編號}。"""
+
+    def look(D, k):
+        u, T = D.units[D.at[k]], D.tags(D.at[k])
+        get = lambda n: next((v.strip() for q, v in T if q == n), "")
+        return (u.kind, get(8).lower()), (get(10), get(20)), get(1)
+
+    A, B = ([(k, look(D, k)) for k in K if k in D.at] for D, K in ((a, c["deleted"]), (b, c["added"])))
+    out = {}
+    for k, (kind, at, text) in A[:400]:
+        L = [q for q, (x, y, t) in B if q not in out.values() and x == kind and y == at]
+        L = L or [q for q, (x, _, t) in B if q not in out.values() and x == kind and text and t == text]
+        if len(L) == 1:
+            out[k] = L[0]
+    return out
+
+
+def aligned(a, b, c):
+    """他刪掉重打的、原檔沒有編號所以整份移了號的：改過的那幾個換成我們的編號，才說得出改了哪一個。
+    樣子沒變、只是換了編號的，compare 自己認得。回傳 (對好的, {對好以後的編號: 他檔裡的編號})。"""
+    to = {k: h for h, k in again(a, b, c).items()}
+    if not to:
+        return b, {}
+    free, taken = max(a.top(), b.top()), set(to.values())
+    for i in b.objects():
+        k = b.units[i].key
+        if k in taken and k not in to:  # 這個號碼要讓給別人
+            free += 1
+            to[k] = f"{free:X}"
+    own = re.compile(rb"(\n[ \t]*5[ \t]*\r?\n)[ \t]*[0-9A-Fa-f]+")
+    swap = {k: own.sub(rb"\g<1>" + h.encode(), b.raw(k), count=1) for k, h in to.items() if k in b.at}
+    return type(b)(b.patch(swap)), {h: k for k, h in to.items()}
 
 
 def real(D, keys):
@@ -2958,10 +3029,16 @@ def main(argv=None):
             resettle(a.dxf, L, q, R)
         for n, w in a.say:
             q = L[int(n)]
+            had = list(q.get("ents") or []) if not q.get("ask") else []
             q |= {"say": w, "kind": "", "was": "", "to": ""}
             if q["how"] in ("一句話", "文字", "意見表") and not q.get("fixed"):
                 q.pop("ents", None)
             resettle(a.dxf, L, q, R)
+            if had and q["ask"] and not q["opts"] and not q.get("fixed"):  # 重講的沒說是哪裡：還是原本指的那幾個
+                [q.pop(k, None) for k in ("area", "line", "point", "strike", "box", "was", "ask")]
+                q["to"] = ""
+                aim(R, q, ",".join(had))
+                resettle(a.dxf, L, q, R)
         for n, w in a.no:
             L[int(n)]["no"] = w
         for n in a.drop:

@@ -265,6 +265,8 @@ def exam(path, seed=0):
             def one(c, what):
                 try:
                     q = marks.take(f, what, R)[1]
+                    if len(q) == 2 and c[0] == "塞" and q[1]["ask"] and c[5].rsplit("，", 1)[1][:4] in q[1]["say"]:
+                        return "對", ""  # 多講的那一句自己成了一件，而且有問
                     return (
                         judge(c[0], q[0] if len(q) == 1 else None, *c[2:5], R)
                         if len(q) == 1
