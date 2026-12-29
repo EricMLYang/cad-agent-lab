@@ -350,9 +350,22 @@ class Domain:
                 )
         return out
 
-    def know(s, q):
+    def close(s, q):
+        """一條都對不上的時候，字最像的幾條：多打了「是否」「怎麼」就查不到，會被當成沒有規定。"""
+        pair = lambda t: {
+            w[i : i + 2]
+            for w in re.findall(r"[\u4e00-\u9fff]{2,}|[a-z0-9.]+", norm(t))
+            for i in range(max(1, len(w) - 1))
+        }
+        want = pair(q)
+        for least in (0.9, 0.8, 0.7, 0.6, 0.5) if len(want) > 2 else ():
+            if L := s.know(q, lambda *t: len(want & pair(" ".join(map(str, t)))) >= least * len(want)):
+                return L[:3]
+        return []
+
+    def know(s, q, hit=None):
         """領域包裡的規定、最低標準、該附的圖、檢查表、圖層顏色。文件和需求用 written 查。"""
-        hit = s.hit(q)
+        hit = hit or s.hit(q)
         out = []
         out += [
             {"what": "規定", "say": r["say"], "when": r.get("when", ""), "from": s.cite(r), "check": r.get("check", "")}
@@ -748,6 +761,9 @@ def told(near):
     return out
 
 
+ASKING = r"\s+|是否|怎麼|如何|什麼|多少|多大|多深|多寬|多長|多高|多厚|可不可以|可以|需不需要|需要|應該|要不要|有沒有|至少|最少|要|嗎|幾|誰|的"  # 問句裡不是在講東西的字
+
+
 def looks(near):
     """（這張圖或這個案子用的包, 為什麼）。"""
     p = Path(near)
@@ -816,8 +832,11 @@ def main_know(argv=None):
     R = D.know(q)
     also = {} if R else {i: read(f)["name"] for i, f in available().items() if i not in D.ids and load([i]).know(q)}
     more = D.written(q, a.near)
+    like = [] if R + more or also else D.close(q)
     if a.json:
-        print(json.dumps({"q": q, "domains": D.ids, "hits": R + more, "also_in": also}, ensure_ascii=False))
+        print(
+            json.dumps({"q": q, "domains": D.ids, "hits": R + more, "also_in": also, "close": like}, ensure_ascii=False)
+        )
         return not R + more
     [
         print(f"{r['what']}｜{r['say']}" + (f"（{r['when']}）" if r["when"] else "") + f"\n    出處：{r['from']}")
@@ -838,9 +857,18 @@ def main_know(argv=None):
             + (
                 f"{'、'.join(f'{n}（{i}）' for i, n in also.items())} 有寫，要用就加 --domain {next(iter(also))}，或寫進案子的 case.toml。"
                 if also
+                else "最接近的是下面這幾條，**先看是不是同一件事**；不是的話，不要自己填數字，告訴使用者缺這一條。"
+                if like
                 else "不要自己填數字，告訴使用者缺這一條。"
             )
         )
+        part = [w for w in re.split(ASKING, q) if len(w) > 1 and w != q] if not like and not also else []
+        if part := [f"「{w}」有 {n} 條" for w in dict.fromkeys(part) if (n := len(D.know(w)))]:
+            print(f"拆開來查：{'、'.join(part)}，用這幾個字再查一次。")
+        [
+            print(f"接近｜{r['say']}" + (f"（{r['when']}）" if r["when"] else "") + f"\n    出處：{r['from']}")
+            for r in like
+        ]
     return not R + more
 
 

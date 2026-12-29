@@ -1,6 +1,6 @@
 """讀底圖、清圖、外部參照、碰撞檢查。用第 4 題的虛構底圖考：單位寫錯、三張圖擺一起、地下室在另一張、掉了外部參照。"""
 
-import importlib.util, io, sys, tempfile, unicodedata
+import importlib.util, io, sys, tempfile, time, unicodedata
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -259,6 +259,14 @@ with tempfile.TemporaryDirectory() as T:
         t("不准掛 DXF", False)
     except ValueError:
         t("不准掛 DXF（AutoCAD 看不到）", True)
+# 一個檔排了四十張很滿的圖，一共四十幾萬條線：以前一條一條跟每一張比，要好幾十秒
+K = np.arange(11000)
+one = np.c_[K % 110 * 0.38, K // 110 * 0.29, K % 110 * 0.38 + 0.38, K // 110 * 0.29]
+E = np.concatenate([one + (130 * i, 0) * 2 for i in range(40)])
+t0 = time.time()
+q, far, lost = base_map.sheets(E, [])
+t0 = time.time() - t0
+t("四十張很滿的圖擠在一個檔，也切得很快", len(q) == 40 and not lost and t0 < 6, (len(q), far, lost, round(t0, 1)))
 d = ezdxf.new()
 d.blocks.new("B").add_text("國國國國", height=1).set_placement((0, 0))
 d.modelspace().add_blockref("B", (10, 10), dxfattribs={"rotation": 90, "xscale": 2, "yscale": 2})

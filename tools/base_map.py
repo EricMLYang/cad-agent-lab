@@ -535,7 +535,10 @@ def sheets(E, texts, boxes=None):
     if len(s) > 60000 and len(out) > 1:  # 很大的檔：已經在塊裡面的先拿掉
         s = s[~np.any([into(a, b) for _, a, b, _ in out], 0)]
     out = grow(out, np.r_[s, T])
-    lost = int(sum(1 for q in Q if not any((q >= a).all() and (q <= b).all() for _, a, b, _ in out)))
+    at, home = np.array(Q, float).reshape(-1, 2), np.zeros(len(Q), bool)
+    for _, a, b, _ in out:  # 一次比全部的點：幾千塊、幾萬個字的時候，一個一個比要一分鐘
+        home |= ((at >= a) & (at <= b)).all(1)
+    lost = int((~home).sum())
     done = []
     for c, a, b, framed in out:
         T = [

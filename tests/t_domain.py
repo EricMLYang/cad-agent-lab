@@ -246,6 +246,20 @@ say(q.returncode == 2 and "小寫英文" in q.stderr, "代號不能用中文，�
 q = cli("domain", R / "cases/03_detention/opus56_r2/output.dxf")
 say("自動加上 tw-soil-water" in q.stdout and "動手前先讀" in q.stdout, "看得出這張圖用哪幾包、為什麼", q.stdout[:300])
 (C / "case.toml").write_text('domains = ["xx-pool"]\n', encoding="utf-8")
+q = [
+    cli("know", *w, "--domain", "tw-taoyuan-drainage")
+    for w in (("應附文件是否齊全 計畫書 份數",), ("滯洪池要多深",), ("消防水箱要多大",))
+]
+say(
+    q[0].returncode == 1
+    and "接近｜計畫書至少六份" in q[0].stdout
+    and "先看是不是同一件事" in q[0].stdout
+    and "「滯洪池」有" in q[1].stdout
+    and "接近｜" not in q[2].stdout + q[1].stdout
+    and "告訴使用者缺這一條" in q[2].stdout,
+    "多打了幾個字就對不上的，列最接近的；真的沒有的，還是說沒有",
+    [x.stdout[-300:] for x in q],
+)
 q = cli("know", "救生椅", "--for", C)
 say(not q.returncode and "泳池規則" in q.stdout, "查規定用的是那個案子的包，不是預設的", q.stdout + q.stderr)
 q = cli("know", "救生椅")

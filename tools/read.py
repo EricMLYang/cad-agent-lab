@@ -181,7 +181,7 @@ class Reader:
         )
         s.views = [(sh["name"], v) for sh in s.sheets for v in sh["views"]]
         s._bub = s.m.get("grid_rows", [])
-        s._mark = s._warp = None
+        s._mark = s._warp = s._at = None
 
     def rows(s, where="1", *a):
         return s.I.sql(f"select * from obj where {where}", *a)
@@ -269,7 +269,19 @@ class Reader:
             float,
         )
         lo, hi, near = np.minimum(P[:, :2], P[:, 2:4]), np.maximum(P[:, :2], P[:, 4:]), np.zeros(len(P), bool)
+        sure, on = np.zeros(len(P), bool), np.array([bool(r["vis"]) for r in rows])
+        layer = np.array([r["layer"].lower() for r in rows])
         for _, v in s.views:
+            X, Y = s.to_paper(v, P[:, 0], P[:, 1])  # 中心就在視窗裡、圖層也開著的，一定印得出來，不用細看
+            w = v["box"]
+            sure |= (
+                on
+                & (w[0] <= X)
+                & (X <= w[2])
+                & (w[1] <= Y)
+                & (Y <= w[3])
+                & ~np.isin(layer, [l.lower() for l in v["frozen"]])
+            )
             b, (cx, cy), k, t = v["box"], v["center"], v["scale"], math.radians(v["twist"])
             u = np.array([(x, y) for x in (b[0] - b[2], b[2] - b[0]) for y in (b[1] - b[3], b[3] - b[1])]) / 2 / k + (
                 cx,
@@ -278,7 +290,7 @@ class Reader:
             c, n = math.cos(t), math.sin(t)  # 視窗四個角在模型裡的位置，跟 to_paper 反過來
             q = np.c_[u[:, 0] * c + u[:, 1] * n, u[:, 1] * c - u[:, 0] * n] + v["target"][:2]
             near |= ((lo <= q.max(0) + 1e-6) & (hi >= q.min(0) - 1e-6)).all(1)
-        return [r for r, k in zip(rows, near) if not k or not s.printed(r)]
+        return [r for r, k, yes in zip(rows, near, sure) if not yes and (not k or not s.printed(r))]
 
     @staticmethod
     def side(x, y, b):
@@ -374,7 +386,13 @@ class Reader:
             w += "" if r["vis"] else "，圖層關著"
         w += f"（直的畫成 {k:g} 倍）" if (k := s.warp(r["x"], r["y"])) else ""
         a = s.axis(r["x"], r["y"])
-        m = min(((math.hypot(x - r["x"], y - r["y"]), t, h) for x, y, t, h in s.marks()), default=None)
+        m = None
+        if M := s.marks():
+            if s._at is None:
+                s._at = np.array([q[:2] for q in M], float)
+            d = np.hypot(*(s._at - (r["x"], r["y"])).T)
+            i = int(d.argmin())  # 樁號有好幾千個，一個一個算太慢
+            m = float(d[i]), *M[i][2:]
         return (
             w
             + (f"，{a}" if a else "")
@@ -1482,7 +1500,21 @@ class Reader:
         F = s.find(q, limit=400)
         W = {norm(q)} | {w for w in map(norm, F["words"]) if not re.search(r"[a-z]\d", w)}  # B1 是地下室，也是陰井
         T = [r for r in F["hits"] if r["vis"] and r["text"] and r["kind"] in (*TEXTS, "MULTILEADER", "INSERT")]
-        said, tables, names = [], [], []
+        said, tables, names, near = [], [], [], {}
+
+        def sizes(space):  # 寫著大小的短字，一張圖只查一次：同樣的名字有四百個的時候，一個一個查要半分鐘
+            if space not in near:
+                L = [
+                    t
+                    for t in s.rows(
+                        "space = ? and vis = 1 and kind in ('TEXT', 'MTEXT', 'ATTRIB') and y is not null and x0 is not null and length(text) <= 40",
+                        space,
+                    )
+                    if SIZE.search(t["text"])
+                ]
+                near[space] = L, np.array([[t["y"], t["x0"], t["x1"]] for t in L], float).reshape(-1, 3)
+            return near[space]
+
         for r in T:
             own = [l.strip() for l in re.split(r"[\n。；;]", r["text"]) if SIZE.search(l)]
             if len(r["text"]) > 60:  # 長的說明只挑提到它的那幾句
@@ -1494,17 +1526,15 @@ class Reader:
                 if re.search("表|計算|檢核|檢討", r["text"]):
                     tables.append(r["text"].strip())
                 h = r["h"] or r["y1"] - r["y0"]
+                L, A = sizes(r["space"])
+                hit = (
+                    (A[:, 0] >= r["y"] - 4.5 * h)
+                    & (A[:, 0] <= r["y"] + 1.2 * h)
+                    & (A[:, 1] <= r["x1"] + 3 * h)
+                    & (A[:, 2] >= r["x0"])
+                )
                 own = [  # 名字和大小常常是分開的兩行字
-                    f"{r['text'].strip()} {t['text'].strip()}"
-                    for t in s.rows(
-                        "space = ? and vis = 1 and kind in ('TEXT', 'MTEXT', 'ATTRIB') and y between ? and ? and x0 <= ? and x1 >= ?",
-                        r["space"],
-                        r["y"] - 4.5 * h,
-                        r["y"] + 1.2 * h,
-                        r["x1"] + 3 * h,
-                        r["x0"],
-                    )
-                    if t["id"] != r["id"] and len(t["text"]) <= 40 and SIZE.search(t["text"])
+                    f"{r['text'].strip()} {L[i]['text'].strip()}" for i in np.flatnonzero(hit) if L[i]["id"] != r["id"]
                 ][:2]
             said += [{"id": s.tag(r), "text": "；".join(own[:3]), "where": s.where(r)}] if own else []
         R = s.drawn(F)
@@ -1514,6 +1544,7 @@ class Reader:
             if r["kind"] in (*PATHS, "CIRCLE") and r["id"] not in {x["id"] for x in R}
         ]
         drawn, lines = [], defaultdict(lambda: [0, 0.0])
+        big = {r["id"] for r in sorted(R, key=lambda r: -(r["area"] or 0))[:60]}  # 好幾千塊的時候，只有大的才說在哪裡
         for r in R:
             if r["area"] and r["closed"]:
                 k = s.warp(r["x"], r["y"]) or 1
@@ -1523,7 +1554,7 @@ class Reader:
                         "layer": r["layer"],
                         "area_m2": fine(r["area"] * s.k**2 / k),
                         "box_m": [fine((r["x1"] - r["x0"]) * s.k), fine((r["y1"] - r["y0"]) * s.k / k)],
-                        "where": s.where(r),
+                        "where": s.where(r) if r["id"] in big else "",
                     }
                     | ({"warp": k} if k != 1 else {})
                 )
