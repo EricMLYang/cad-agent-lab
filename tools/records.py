@@ -113,8 +113,24 @@ SHARED = {
 }  # 每一種物件都有的：編號、圖層、顏色…
 
 
+_WHOLE = []  # 最近看過、標記都齊的大檔。改一次圖同一份內容會問好幾次
+
+
 def lame(b):
-    """有沒有少標記的物件。先粗算（圖層剛好叫 HATCH 也會算進去），像是有少再仔細數。"""
+    """有沒有少標記的物件。大檔看過沒事的，記住不用再看。"""
+    if len(b) < 3e6:
+        return short_of(b)
+    if any(d is b or len(d) == len(b) and d == b for d in _WHOLE):
+        return False
+    if bad := short_of(b):
+        return bad
+    _WHOLE.append(b)
+    del _WHOLE[:-2]
+    return False
+
+
+def short_of(b):
+    """先粗算（圖層剛好叫 HATCH 也會算進去），像是有少再仔細數。"""
     n = lambda k: sum(1 for _ in re.finditer(rb"(?m)^[ \t]*0[ \t]*\r?\n" + k + rb"[ \t]*\r?$", b))
     return b[:2] != b"AC" and any(
         b.count(b"\n" + k.encode()) > (m := b.count(v.encode())) and n(k.encode()) > m for k, v in MARK.items()

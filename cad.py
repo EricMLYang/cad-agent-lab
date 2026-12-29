@@ -112,8 +112,12 @@ def ready():
     p = HERE / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if p.is_file() and Path(sys.prefix).resolve() != (HERE / ".venv").resolve():
         sys.exit(subprocess.call([str(p), __file__, *sys.argv[1:]]))
+    import re
+
+    need = re.findall(r'^ +"([\w-]+)[<>=]', (HERE / "pyproject.toml").read_text(encoding="utf-8"), re.M)
+    pip = r".venv\Scripts\pip" if os.name == "nt" else ".venv/bin/pip"
     sys.exit(
-        "套件還沒裝。在這個資料夾跑 uv sync；沒有 uv 的話：python3 -m venv .venv，再 .venv/bin/pip install ezdxf numpy scipy shapely matplotlib pillow"
+        f"套件還沒裝。在這個資料夾跑 uv sync；沒有 uv 的話：python3 -m venv .venv，再 {pip} install {' '.join(need)}"
     )
 
 

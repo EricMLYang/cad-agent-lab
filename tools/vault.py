@@ -20,7 +20,7 @@ from graft import KEY, alike, forget, own
 from records import LINKS, Dxf, lame, mend, numbered, parse, remap, sniff, sound
 
 CAD = {".dxf", ".dwg"}
-HEAVY = 150e6  # 沒整理的超過這麼多，就讓 git 整理一次
+HEAVY = 60e6  # 沒整理的超過這麼多，就讓 git 整理一次：99 MB 的圖存 13 版，整理前 129 MB，整理後 18 MB，花 7 秒
 BIG = 8e6  # 比這大的，存的時候不順便查毛病（要等十幾秒），但會說沒有查
 NOBODY = re.compile(r"agent|claude|gpt|codex|opus|sonnet|haiku|gemini|^ai\b|自動|程式|機器人", re.I)  # 不是人，不能核可
 sha = lambda b: hashlib.sha256(b).hexdigest()
@@ -1469,8 +1469,10 @@ def main_edit(argv=None):
             f"**動手之前，這個檔已經跟 v{b['v'] - 1} 不一樣**（改 {b['changed']}、刪 {b['deleted']}、加 {b['added']}），先存成 v{b['v']}。有人改過的話，先看他改了什麼：python cad.py diff {Path(q.dxf).parent} v{b['v'] - 1} v{b['v']}",
         )
     if not q.fast:
-        import after
+        import after, index
 
+        if doc.change[0].data and len(doc.change[0].data) > BIG_EDIT:
+            index.patch(q.dxf, *doc.change)  # 大圖整份重讀要二十幾秒，只換改過的那幾列
         try:  # 圖已經存好了，提醒做不出來也要說
             old = after.left(*doc.change, q.dxf)
             hit = after.bumps(*doc.change, q.dxf)

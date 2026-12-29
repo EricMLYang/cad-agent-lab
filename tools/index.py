@@ -7,7 +7,7 @@
 obj 一列一個物件（表的欄位看 SCHEMA）。圖塊本身是一列，拆開的內容是另外幾列，用 parent 指回去。用很多次的小符號（門、樹）不拆，只留一列和裡面的字。
 索引放在 .cache/，圖改過就換掉舊的；圖不在了、兩週沒用的會刪，全部超過 CAP（100 MB）就刪最久沒用的。刪光也沒關係，會重建。"""
 
-import fnmatch, hashlib, json, math, os, re, sqlite3, sys, threading, time, unicodedata
+import fnmatch, hashlib, json, math, os, re, shutil, sqlite3, sys, threading, time, unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np
@@ -671,22 +671,9 @@ class Index:
         p = Path(path).resolve()
         if not p.is_file():
             raise FileNotFoundError(f"沒有這個檔：{path}")
-        st = p.stat()
         CACHE.mkdir(parents=True, exist_ok=True)
-        note = CACHE / f"{hashlib.sha1(str(p).encode()).hexdigest()[:16]}.json"
-        try:
-            known = json.loads(note.read_text()) if note.exists() and not fresh else {}
-        except ValueError:
-            known = {}
-        stamp = [st.st_mtime_ns, st.st_size, VERSION, *([u] if (u := forced(p)) else [])]
-        if (
-            known.get("stamp") == stamp
-            and all(
-                Path(f).exists() and [Path(f).stat().st_mtime_ns, Path(f).stat().st_size] == v
-                for f, v in known.get("refs", {}).items()
-            )
-            and (CACHE / known["db"]).exists()
-        ):
+        known = {} if fresh else noted(p)
+        if known.get("stamp") == stamped(p) and still(known) and (CACHE / known["db"]).exists():
             db = CACHE / known["db"]
             os.utime(db)
             try:
@@ -694,13 +681,43 @@ class Index:
             except sqlite3.DatabaseError:
                 pass  # 索引壞了，重建就好
         with _BUILD:  # 審圖頁會同時開好幾條執行緒，後來的等前面的建好，直接用
+            stamp = stamped(p)
             db, refs = build(p, log)
-        note.write_text(json.dumps({"stamp": stamp, "db": db.name, "refs": refs, "of": str(p)}))
+        remember(p, stamp, db, refs)
         tidy(db)  # 同一張圖的舊索引不馬上刪：改圖的時候，新舊兩版會同時在檢查
         try:
             return cls(db, p)
         except sqlite3.DatabaseError:  # 剛建好就被別的程式清掉
             return cls(build(p, log)[0], p)
+
+
+note = lambda p: CACHE / f"{hashlib.sha1(str(p).encode()).hexdigest()[:16]}.json"  # 每張圖記一張小條：索引是哪一份
+stamped = lambda p: [p.stat().st_mtime_ns, p.stat().st_size, VERSION, *([u] if (u := forced(p)) else [])]
+
+
+def noted(p):
+    try:
+        return json.loads(note(p).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def still(known):
+    """外部參照的檔都沒有動過。"""
+    return all(
+        Path(f).exists() and [Path(f).stat().st_mtime_ns, Path(f).stat().st_size] == v
+        for f, v in known.get("refs", {}).items()
+    )
+
+
+def remember(p, stamp, db, refs):
+    note(p).write_text(json.dumps({"stamp": stamp, "db": db.name, "refs": refs, "of": str(p)}), encoding="utf-8")
+
+
+def named(p, sha, refs):
+    """索引的檔名：圖、參照、程式版本和指定的單位都一樣，才是同一份。"""
+    key = sha + str(sorted(refs.items())) + str(VERSION) + (f"單位{u}" if (u := forced(p)) else "")
+    return CACHE / f"{hashlib.sha1(key.encode()).hexdigest()[:20]}.db"
 
 
 def tidy(keep):
@@ -813,8 +830,7 @@ def build(p, log=None):
             )
             if f:
                 refs[str(f)] = [f.stat().st_mtime_ns, f.stat().st_size]
-    key = sha + str(sorted(refs.items())) + str(VERSION) + (f"單位{u}" if (u := forced(p)) else "")
-    db = CACHE / f"{hashlib.sha1(key.encode()).hexdigest()[:20]}.db"
+    db = named(p, sha, refs)
     if db.exists():
         return db, refs
     top = [u.key for u in D.units if u.sec == "ENTITIES" and u.kind not in ("SECTION", "ENDSEC")]
@@ -896,35 +912,8 @@ def build(p, log=None):
     )
     C = list(SCHEMA)
     c.execute(f"create table obj({', '.join(x + (' integer primary key' if x == 'id' else '') for x in C)})")
-    off = {n for n, l in layers.items() if l.is_off() or l.is_frozen()}
-
-    def vis(r):
-        l = r["layer"].lower()
-        return int(not r.get("hid") and (l not in off if not r.get("ref") or l in layers else True))
-
-    c.executemany(
-        f"insert into obj values({', '.join('?' * len(C))})",
-        (
-            [
-                i,
-                *(
-                    r.get(x)
-                    if x not in ("norm", "vis", "parent", "extra")
-                    else norm(r["text"])
-                    if x == "norm" and r.get("text")
-                    else vis(r)
-                    if x == "vis"
-                    else r["parent"] + 1
-                    if x == "parent" and r.get("parent") is not None
-                    else json.dumps(r["extra"], ensure_ascii=False)
-                    if x == "extra" and r.get("extra")
-                    else None
-                    for x in C[1:]
-                ),
-            ]
-            for i, r in enumerate(rows, 1)
-        ),
-    )
+    off, cells = writer(layers)
+    c.executemany(f"insert into obj values({', '.join('?' * len(C))})", ([i, *cells(r)] for i, r in enumerate(rows, 1)))
     c.executescript(
         "create index o_layer on obj(layer); create index o_kind on obj(kind); create index o_handle on obj(handle); create index o_space on obj(space);"
     )
@@ -967,6 +956,111 @@ def build(p, log=None):
     return db, refs
 
 
+def writer(layers):
+    """(關掉的圖層, 一列資料照欄位排好的函式)。parent 是第幾列，從 0 算；寫進去從 1 算。"""
+    off = {n for n, l in layers.items() if l.is_off() or l.is_frozen()}
+
+    def vis(r):
+        l = r["layer"].lower()
+        return int(not r.get("hid") and (l not in off if not r.get("ref") or l in layers else True))
+
+    def cells(r):
+        return [
+            r.get(x)
+            if x not in ("norm", "vis", "parent", "extra")
+            else norm(r["text"])
+            if x == "norm" and r.get("text")
+            else vis(r)
+            if x == "vis"
+            else r["parent"] + 1
+            if x == "parent" and r.get("parent") is not None
+            else json.dumps(r["extra"], ensure_ascii=False)
+            if x == "extra" and r.get("extra")
+            else None
+            for x in list(SCHEMA)[1:]
+        ]
+
+    return off, cells
+
+
+def patch(path, a, b, c):
+    """大圖只改了幾個物件、沒有增刪的時候：複製改之前的索引，換掉那幾列，再重算單位和有幾張圖。跟整份重建的結果一樣，但快很多。
+    a、b 是前後兩版，c 是比對的結果。做不到就回傳 False，什麼都不動，下次用到再整份重建。"""
+    p = Path(path).resolve()
+    K, known = list(c["changed"]), noted(p)
+    if c["added"] or c["deleted"] or c["settings"] or not known or not still(known):
+        return False
+    if any(
+        k not in b.at
+        or not (b.units[b.at[k]].sec == "ENTITIES" or b.units[b.at[k]].home.upper().startswith("*PAPER_SPACE"))
+        for k in K
+    ):
+        return False  # 改到圖塊裡面的，每一個插入的地方都會變
+    t0, base, tmp = time.time(), CACHE / known["db"], None
+    try:
+        I = Index(base, p)
+        if I.meta["sha"] != hashlib.sha256(a.data).hexdigest():
+            return False
+        rows, S = flatten((b.pick(K), openable(b) if any(b.units[b.at[k]].kind == "INSERT" for k in K) else set()))
+        swap, ids = [], {}
+        for k in K:
+            old = I.sql("select * from obj where handle = ? and ref is null order by id", k)
+            new = [i for i, r in enumerate(rows) if r["handle"] == k]
+            if not new or len(old) != len(new):
+                return False
+            for o, i in zip(old, new):
+                if (o["kind"], o["n"]) != (rows[i]["kind"], rows[i]["n"]):
+                    return False
+                ids[i] = o["id"]
+                swap.append((o, rows[i]))
+        I.db.close()
+        stamp, sha = stamped(p), hashlib.sha256(b.data).hexdigest()
+        db, tmp = named(p, sha, known["refs"]), base.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        shutil.copyfile(base, tmp)
+        J, head = Index(tmp, p, ro=False), b.doc([])
+        _, cells = writer({l.dxf.name.lower(): l for l in head.layers})
+        at = J.db.execute("select rowid from big where k = 'seg'").fetchone()[0]
+        with J.db.blobopen("big", "v", at) as big:
+            for o, r in swap:
+                q = r | {"a": o["a"], "parent": ids[r["parent"]] - 1 if r.get("parent") is not None else None}
+                J.db.execute(
+                    f"update obj set {', '.join(f'{x} = ?' for x in list(SCHEMA)[1:])} where id = ?",
+                    [*cells(q), o["id"]],
+                )
+                if r["n"]:
+                    big.seek(o["a"] * 32)
+                    big.write(S[r["a"] : r["a"] + r["n"]].tobytes())
+        J.db.execute("update meta set v = ? where k = 'sha'", (json.dumps(sha),))
+        J.db.execute("update meta set v = ? where k = 'bytes'", (json.dumps(p.stat().st_size),))
+        J.db.commit()
+        J.db.row_factory = None
+        L = [dict(zip(USED, r)) for r in J.db.execute(f"select {', '.join(USED)} from obj order by id")]
+        J.db.row_factory = sqlite3.Row
+        for r in L:
+            r["parent"] = None if r["parent"] is None else r["parent"] - 1
+            r["extra"] = json.loads(r["extra"]) if r["extra"] else None
+        extra = scan(J, L, J.seg, head) | {"seconds": round(time.time() - t0, 2)}
+        J.db.executemany(
+            "insert or replace into meta values(?, ?)",
+            [(k, json.dumps(v, ensure_ascii=False)) for k, v in extra.items()],
+        )
+        J.db.commit()
+        J.db.close()
+        os.replace(tmp, db)
+        remember(p, stamp, db, known["refs"])
+        if db != base and base.stat().st_size > CAP / 3:  # 一份就一百多 MB，舊的不留
+            base.unlink()
+        return True
+    except (OSError, ValueError, KeyError, TypeError, IndexError, sqlite3.Error):
+        return False
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
+
+
+USED = "handle space ref kind layer parent a n x y x0 y0 x1 y1 h r val text extra".split()  # scan 用到的欄位
+
+
 def scan(I, rows, S, head):
     """單位、有幾張圖、每張在哪。沿用底圖判讀的方法。"""
     import base_map as bm, pages
@@ -984,9 +1078,10 @@ def scan(I, rows, S, head):
         for r in M
         if r["kind"] == "ARC" and r.get("r")
     ]
-    E = np.concatenate(
-        [S[r["a"] : r["a"] + r["n"]] for r in M if r["n"] and r["kind"] not in WORD] or [np.zeros((0, 4))]
-    )
+    A = np.array([(r["a"], r["n"]) for r in M if r["n"] and r["kind"] not in WORD], int).reshape(-1, 2)
+    E = S[
+        np.repeat(A[:, 0] - (np.cumsum(A[:, 1]) - A[:, 1]), A[:, 1]) + np.arange(A[:, 1].sum())
+    ]  # 這些物件的線，照順序接起來
     out = {}
     views = defaultdict(list)
     for i, r in enumerate(rows, 1):
@@ -1065,9 +1160,11 @@ def scan(I, rows, S, head):
         seen.append((x - w, y - h, x + w, y + h))
     W = [r for r in M if r["kind"] in ("TEXT", "MTEXT", "ATTRIB") and r.get("text") and r.get("x") is not None]
 
+    XY = np.array([(r["x"], r["y"]) for r in W], float).reshape(-1, 2).T.copy()
+
     def fit(part):  # 這一塊像哪一種紙、什麼比例
         _, (x0, y0), (x1, y1), _, framed = part
-        t = [r for r in W if x0 <= r["x"] <= x1 and y0 <= r["y"] <= y1]
+        t = [W[i] for i in bm.inside(*XY, (x0, y0), (x1, y1)).nonzero()[0]]
         return pages.guess(
             (x1 - x0) * k,
             (y1 - y0) * k,
@@ -1122,8 +1219,8 @@ def scan(I, rows, S, head):
         l: {"kinds": dict(c.most_common()), "texts": T[l]}
         for l, c in sorted(K.items(), key=lambda x: -sum(x[1].values()))
     }
-    P = [r for r in rows if r["space"] == "Model" and r.get("x0") is not None]
-    A = np.array([[r["x0"], r["y0"], r["x1"], r["y1"]] for r in P]) if P else np.zeros((1, 4))
+    P = [(r["x0"], r["y0"], r["x1"], r["y1"]) for r in rows if r["space"] == "Model" and r.get("x0") is not None]
+    A = np.array(P) if P else np.zeros((1, 4))
     out["extent"] = [float(v) for p in bm.span(A[:, :2], A[:, 2:]) for v in p]
     return out
 

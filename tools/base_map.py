@@ -457,6 +457,11 @@ def room(t):
     )
 
 
+def inside(x, y, a, b):
+    """每個點在不在 a（左下）到 b（右上）裡面。x、y 分開給，兩百萬個點比幾十塊的時候快五倍。"""
+    return (x >= a[0]) & (x <= b[0]) & (y >= a[1]) & (y <= b[1])
+
+
 def sheets(E, texts, boxes=None):
     """模型空間常常並排好幾張圖：先照圖框切，剩下的塗在格子上，連在一起的算一塊。boxes 是每個字的外框，沒有就照字高估。
     回傳（[(線段數, 左下, 右上, 圖名, 是不是圖框)], 離很遠的線段數, 沒歸到哪一塊的）。"""
@@ -514,8 +519,8 @@ def sheets(E, texts, boxes=None):
             c = int(G[sl][lab[sl] == i].sum()) + more.get(i, 0)
             if c >= max(least, 0.01 * len(P)):
                 out.append((c, *(lo + np.array([getattr(s, k) for s in sl]) * cell for k in ("start", "stop")), False))
-    P = P[ok]
-    into = lambda a, b: ((P >= a) & (P <= b)).all(1)
+    P = P[ok].T.copy()
+    into = lambda a, b: inside(*P, a, b)
     for f in [*out]:
         _, a, b, framed = f
         inner = [g for g in out if g is not f and (g[1] >= a).all() and (g[2] <= b).all()]
@@ -533,20 +538,19 @@ def sheets(E, texts, boxes=None):
     s = E[ok]
     s = np.c_[np.minimum(s[:, :2], s[:, 2:]), np.maximum(s[:, :2], s[:, 2:])]
     if len(s) > 60000 and len(out) > 1:  # 很大的檔：已經在塊裡面的先拿掉
-        s = s[~np.any([into(a, b) for _, a, b, _ in out], 0)]
+        s = s[~np.logical_or.reduce([into(a, b) for _, a, b, _ in out])]
     out = grow(out, np.r_[s, T])
-    at, home = np.array(Q, float).reshape(-1, 2), np.zeros(len(Q), bool)
+    at, home = np.array(Q, float).reshape(-1, 2).T.copy(), np.zeros(len(Q), bool)
     for _, a, b, _ in out:  # 一次比全部的點：幾千塊、幾萬個字的時候，一個一個比要一分鐘
-        home |= ((at >= a) & (at <= b)).all(1)
+        home |= inside(*at, a, b)
     lost = int((~home).sum())
     done = []
+    X = np.array([t[1:3] for t in texts], float).reshape(-1, 2).T.copy()
     for c, a, b, framed in out:
+        mine = inside(*X, (a[0], a[1] - 0.03 * (b - a)[1]), b).nonzero()[0]
         T = [
             t[4].replace("\n", " ")
-            for t in sorted(
-                (t for t in texts if a[0] <= t[1] <= b[0] and a[1] - 0.03 * (b - a)[1] <= t[2] <= b[1]),
-                key=lambda t: -t[3],
-            )
+            for t in sorted((texts[i] for i in mine), key=lambda t: -t[3])
             if len(t[4]) < 40 and not NUM.fullmatch(unicodedata.normalize("NFKC", t[4]).strip())
         ]
         T = list(dict.fromkeys(T))
