@@ -63,10 +63,12 @@ def main_new(argv=None):
         return 2
     (d / "需求").mkdir(parents=True, exist_ok=True)
     twice = [w for s in a.src if (w := bring(Path(s).resolve(), d / "需求"))]
+    seen = [] if packs else domain.sense(domain.told(d))  # 需求寫了是哪一種，就先選好，每支工具才會用同一組
+    packs = packs or (list(dict.fromkeys([*domain.DEFAULT, *seen])) if seen else [])
     (d / "case.toml").write_text(
         f'title = "{d.name}"\nbrief = "需求"          # 對方給的文件放這裡，原檔不改\n'
         + (
-            f"domains = {packs!r}\n".replace("'", '"')
+            f"domains = {packs!r}".replace("'", '"') + ("     # 看需求裡的字自動選的，不對就改\n" if seen else "\n")
             if packs
             else '# domains = ["tw-site-drainage"]     # 用哪幾包專業知識，python cad.py domain 看有哪些；不寫就看圖名自己認\n'
         )
@@ -82,7 +84,7 @@ def main_new(argv=None):
         for r in domain.read(f).get("read", [])
     ]
     print(
-        f"開好了：{d}\n  專業知識：{D.name}\n  對方給的檔放 {d / '需求'}（原檔不改；要改對方的圖就直接 edit，會自動複製一份出來）"
+        f"開好了：{d}\n  專業知識：{D.name}{'（看需求裡的字自動選的，不對就改 case.toml）' if seen else ''}\n  對方給的檔放 {d / '需求'}（原檔不改；要改對方的圖就直接 edit，會自動複製一份出來）"
         + "".join(f"\n  {w}" for w in twice)
         + (f"\n  動手前先讀：{'、'.join(read)}" if read else "")
         + f"\n  收到底圖：python cad.py map 底圖.dwg，要拿來畫就 python cad.py base 底圖.dwg {d / '判讀'}\n  圖畫好：python cad.py check 圖.dxf，再 python cad.py review 圖.dxf"
@@ -157,7 +159,7 @@ def doctor():
                 "真的 CAD",
                 "、".join(f"{'AutoCAD' if k == 'autocad' else 'OpenCAD Studio'}（{x}）" for k, x in E)
                 if E
-                else "沒有。不知道真的 CAD 開起來怎樣。python cad.py real --get 資料夾 可以下載免費的 OpenCAD Studio",
+                else "沒有。不知道真的 CAD 開起來怎樣。python cad.py real --get 可以下載免費的 OpenCAD Studio",
             )
         )
     except Exception as e:

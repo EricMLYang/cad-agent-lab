@@ -9,7 +9,8 @@
     "calc": ["圖上的體積：15.00*8.00*1.80 = 216.0 m³"]        算式，程式重算一次
 審過的題目，圖改了之後沒動到那個地方，就不用再問一次。"""
 
-import ast, hashlib, json, math, operator, re, subprocess, sys, unicodedata, zipfile
+import ast, gzip, hashlib, json, math, operator, os, re, subprocess, sys, time, unicodedata, zipfile
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -228,24 +229,94 @@ def compute(s):
 
 
 # ---- 紀錄 ----
+on = lambda it, S: "" if it["sheet"] is None or it.get("whole") else S[it["sheet"]]["n"]  # 問整套圖的，不算哪一張的
 key = lambda it: hashlib.sha256(f"{it['kind']}|{squash(it['q'])}|{it.get('sheet') or ''}".encode()).hexdigest()[
     :10
 ]  # 同一題
 
 
+WORDS = {"文字", "內容", "畫面"}  # 比對出來只有這幾種不同的，是改字，線條沒有動
+
+
+@contextmanager
+def queue(f, wait=30):
+    """同一個檔一次只讓一個程式寫，後來的排隊。上一個當掉留下來的牌子，放太久就拿掉。"""
+    k, t = f.with_name(f.name + ".lock"), time.monotonic()
+    while True:
+        try:
+            os.close(os.open(k, os.O_CREAT | os.O_EXCL))
+            break
+        except (FileExistsError, PermissionError):  # Windows 上，別人正在刪的時候是後面這一種
+            if time.monotonic() - t > wait:
+                k.unlink(missing_ok=True)
+                t = time.monotonic()
+            time.sleep(0.02)
+    try:
+        yield
+    finally:
+        k.unlink(missing_ok=True)
+
+
+class Kept:
+    """送審的那一版留一份壓縮的，下次才比得出改了哪裡：很多人在 AutoCAD 改完直接存檔，沒有存版本。版本裡已經有的就不用留。
+    放在圖旁邊的 .審圖/。一張圖最多兩份：最近一次送審的，和最近一次有人回覆的。"""
+
+    def __init__(self, dxf):
+        self.dxf = Path(dxf).resolve()
+        self.dir = self.dxf.parent / ".審圖"
+
+    def read(self, ver):
+        f = next(self.dir.glob(f"*_{ver[:8]}{self.dxf.suffix}.gz"), None)
+        return gzip.decompress(f.read_bytes()) if f else None
+
+    def save(self, raw, ver):
+        """回傳留了幾個位元組。先記進審查紀錄再呼叫：清掉不用的時候，照紀錄看哪幾版還要。"""
+        self.dir.mkdir(exist_ok=True)
+        old = list(self.dir.glob("*.gz"))
+        f = self.dir / f"{self.dxf.stem}_{ver[:8]}{self.dxf.suffix}.gz"
+        if not f.is_file():
+            t = f.with_suffix(".new")
+            t.write_bytes(gzip.compress(raw, 6, mtime=0))
+            os.replace(t, f)
+        P, R = Ledger(self.dxf).load()
+        need, file = {}, {(p["ver"], p["q"]): p["file"] for p in P}
+        for k, L in (
+            ("頁", [(p["file"], p["ver"]) for p in P]),
+            ("回", [(file.get((r["ver"], r["q"])), r["ver"]) for r in R]),
+        ):
+            need |= {(k, n): v for n, v in L}
+        [x.unlink(missing_ok=True) for x in old if x.name.split("_")[-1][:8] not in {v[:8] for v in need.values()}]
+        return f.stat().st_size
+
+
 class Ledger:
-    """一張圖的審查紀錄。pages 是出過的審圖頁（題目和依據），replies 是收到的回覆。"""
+    """一張圖的審查紀錄。pages 是出過的審圖頁（題目和依據），replies 是收到的回覆。
+    同一個資料夾的圖共用一個檔，但每張圖只看得到自己的；改過檔名的，認那個已經不在的舊檔名。"""
 
     def __init__(self, dxf):
         self.dxf = Path(dxf).resolve()
         self.f = self.dxf.parent / NAME
+        P, R = self.load()
+        here = lambda p: (self.dxf.parent / p["file"]).exists()
+        self.pages = [p for p in P if p["file"] == self.dxf.name] or [p for p in P if not here(p)]
+        self.own = {p["file"] for p in self.pages} | {self.dxf.name}
+        K = {(p["ver"], p["q"]) for p in self.pages}
+        self.replies = [r for r in R if (r["ver"], r["q"]) in K]
+
+    def load(self):
         d = json.loads(self.f.read_text(encoding="utf-8")) if self.f.is_file() else {}
-        self.pages, self.replies = d.get("pages", []), d.get("replies", [])
+        return d.get("pages", []), d.get("replies", [])
 
     def write(self):
-        self.f.write_text(
-            json.dumps({"pages": self.pages, "replies": self.replies}, ensure_ascii=False, indent=1), encoding="utf-8"
-        )
+        """好幾張圖同時做的時候，後寫的不能把先寫的蓋掉：排隊，拿最新的來併，再一次換掉整個檔。"""
+        with queue(self.f):
+            P, R = self.load()
+            mine = {r["text"] for r in self.replies}
+            P = [p for p in P if p["file"] not in self.own] + self.pages
+            R = sorted([r for r in R if r["text"] not in mine] + self.replies, key=lambda r: r["time"])
+            t = self.f.with_name(self.f.name + ".new")
+            t.write_text(json.dumps({"pages": P, "replies": R}, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(t, self.f)
 
     def keep(self):
         """在別的 git 裡、又沒有被忽略的地方（這個 repo 的練習題），不留紀錄，免得混進去；其他都留。"""
@@ -272,7 +343,7 @@ class Ledger:
                         for k in ("id", "type", "kind", "q", "facts", "from", "calc", "answers", "cite")
                         if it.get(k)
                     },
-                    "sheet": data["sheets"][it["sheet"]]["n"] if it["sheet"] is not None else "",
+                    "sheet": on(it, data["sheets"]),
                     "ents": ents.get(it["id"], []),
                     "ref": [data["ents"][i][0] for i in it.get("hi", [])],
                 }
@@ -281,8 +352,11 @@ class Ledger:
             "checks": data["checks"],
             "refs": data["refs"],
             "nums": {k: len(v) for k, v in data["nums"].items()},
+            "orange": [data["ents"][i][0] for i in data["nums"]["no"]],  # 下次才知道哪幾個是改了以後才對不起來的
         }
-        self.pages = [x for x in self.pages if (x["ver"], x["q"]) != (p["ver"], p["q"])][-20:] + [p]
+        P = [x for x in self.pages if (x["ver"], x["q"]) != (p["ver"], p["q"])]
+        K = {(r["ver"], r["q"]) for r in self.replies}  # 有人回過的一直留著，其他只留最近的
+        self.pages = [x for n, x in enumerate(P) if n >= len(P) - 20 or (x["ver"], x["q"]) in K] + [p]
         self.write()
 
     def add(self, text, by="", data=None):
@@ -321,6 +395,8 @@ class Ledger:
             "ok": r["ok"],
             "answers": out,
             "pins": r["pins"],
+            "tried": r["tried"],
+            "unrun": r["unrun"],
             "text": text.strip(),
         }
         self.replies = [x for x in self.replies if x["text"] != rec["text"]] + [rec]
@@ -336,9 +412,12 @@ class Ledger:
         p = next((x for x in self.pages if (x["ver"], x["q"]) == (r["ver"], r["q"])), None)
         return p.get("refs", {}) if p else None
 
-    def past(self, items, now, find, refs=None):
+    def past(self, items, now, find, refs=None, asked=("", ())):
         """這一頁的題目，以前有沒有人確認過、確認之後那個地方有沒有再動。底圖換過的，我們的圖沒動也要再看一次。
-        items：[(題目, 看的物件)]；find(版本碼) → 那一版的檔（找不到回 None）；refs 是現在的底圖和指紋。回傳 {題號: {"by", "time", "ver", "a", "same"}}。"""
+        items：[(題目, 看的物件)]；find(版本碼) → 那一版的檔（找不到回 None）；refs 是現在的底圖和指紋。
+        看的物件有三種記號：「*」是整張圖，跟 asked 那一版比，每個改動都自己出了一題的，不用整張再問一次；
+        「~編號」是旁邊的，線條動了才算，只改字不算；「=」是題目自己就把話講完，內容沒變就算沒變。
+        asked 是（跟哪一版比, 這一頁有出題的改動）。回傳 {題號: {"by", "time", "ver", "a", "same", "rest"}}，rest 是改的另外問了。"""
         import dxf_diff as dd
         from records import Dxf
 
@@ -352,29 +431,32 @@ class Ledger:
                     continue
                 if r["ver"] not in cmp:
                     b = find(r["ver"])
+                    c = dd.compare(Dxf(b), Dxf(now)) if b and b != now else None
+                    lines = {h for h, D in c["changed"].items() if any(k not in WORDS for k, *_ in D)} if c else set()
                     cmp[r["ver"]] = (
                         None
                         if b is None
                         else set()
-                        if b == now
-                        else (
-                            lambda c: {
-                                *c["changed"],
-                                *c["deleted"],
-                                *c["added"],
-                                *c["renumbered"],
-                                *(["設定"] if c["settings"] else []),
-                            }
-                        )(dd.compare(Dxf(b), Dxf(now)))
+                        if c is None
+                        else {
+                            *c["changed"],
+                            *c["deleted"],
+                            *c["added"],
+                            *c["renumbered"],
+                            *("~" + h for h in (*lines, *c["deleted"], *c["added"])),
+                            *(["設定"] if c["settings"] else []),
+                        }
                     )
                 moved = cmp[r["ver"]]
-                seen = {*old["ents"], *ents}
+                seen, core = {*old["ents"], *ents}, lambda E: {h for h in E if h[0] != "~"}
+                whole = "*" in seen or not seen
+                rest = whole and bool(moved and r["ver"] == asked[0] and core(moved) <= set(asked[1]))
                 same = (
-                    moved == set()
-                    if "*" in seen or not seen
-                    else moved is not None and not (moved & seen) and set(old["ents"]) == set(ents)
+                    moved == set() or rest
+                    if whole
+                    else moved is not None and not (moved & seen) and core(old["ents"]) == core(ents)
                 )
-                asked = [
+                was = [
                     (
                         k,
                         [q[2] if k == "from" else q for q in old.get(k, [])]
@@ -394,12 +476,14 @@ class Ledger:
                     "ver": r["ver"],
                     "a": a["a"] or a["note"],
                     "flag": a["flag"],
-                    "same": bool(same)
-                    and p.get("refs", {}) == (refs or {})
-                    and [v for _, v in asked] == [v for _, v in ask],
+                    "same": bool(same) and p.get("refs", {}) == (refs or {}) and (was == ask or bool(it.get("loose"))),
+                    "rest": rest,
                 }
                 break
         return out
+
+
+END = "還沒回答|試改過的數字|放水沒有算的|另外標出來的|核可[：:]"  # 回覆裡題目後面的那幾段
 
 
 def parse(text):
@@ -410,7 +494,7 @@ def parse(text):
     body, _, pins = text.partition("另外標出來的")
     A = {}
     for q in re.finditer(
-        r"^\s*(\d+)[.．、]\s*(.+?)\n\s*(?:→|->|＞)\s*(.*?)(?=\n\s*\d+[.．、]\s|\n\s*\n|\n\s*還沒回答|\Z)",
+        rf"^\s*(\d+)[.．、]\s*(.+?)\n\s*(?:→|->|＞)\s*(.*?)(?=\n\s*\d+[.．、]\s|\n\s*\n|\n\s*(?:{END})|\Z)",
         body,
         re.S | re.M,
     ):
@@ -428,8 +512,9 @@ def parse(text):
             r"標\d+(〔[^〕]*〕)?（([^）]*)）([^\n]*)\n\s*(?:→|->|＞)\s*(.*?)(?=\n\s*標\d+|\Z)", pins, re.S
         )
     ]
-    P = [] if not P else P
     by = re.search(r"看的人[：:]\s*(.+)", text)
+    tried = re.search(rf"試改過的數字[：:]\s*(.+?)(?=\n\s*(?:{END})|\n\s*\n|\Z)", body, re.S)
+    unrun = re.search(rf"放水沒有算的[：:]\s*(.+?)(?=\n\s*(?:{END})|\n\s*\n|\Z)", body, re.S)
     return {
         "ver": m[1],
         "q": m[2] or "",
@@ -438,6 +523,8 @@ def parse(text):
         "ok": bool(re.search(r"^\s*核可[：:]", text, re.M)),
         "answers": A,
         "pins": P,
+        "tried": " ".join(tried[1].split()) if tried else "",
+        "unrun": [" ".join(l.split()) for l in unrun[1].splitlines() if l.strip()] if unrun else [],
     }
 
 
@@ -475,6 +562,8 @@ def tasks(p, r):
 
 
 def say(p, r):
+    from pages import short
+
     t = tasks(p, r)
     L = [
         f"{r['by'] or '（沒寫名字）'}　{r['time'][:16].replace('T', ' ')}　看的是版本 {r['ver']}，{'核可了，可以往下做' if r.get('ok') else '沒有說核可'}"
@@ -487,7 +576,7 @@ def say(p, r):
             f"  〔{q['sheet']}〕{q['what']}" + (f"（物件 #{q['handle']}）" if q["handle"] else "") + f" → {q['say']}"
             if k == "標出來的"
             else f"  {q['id']}. {q['q']}"
-            + (f"（{q['sheet'].split(' ')[0]}）" if q["sheet"] else "")
+            + (f"（{short(q['sheet'])}）" if q["sheet"] else "")
             + (
                 f" → {q['a']}"
                 + (f"：{q['note']}" if q["note"] else "")
@@ -498,6 +587,10 @@ def say(p, r):
             )
             for q in t[k]
         ]
+    if r.get("tried"):
+        L.append(f"\n試改過的數字　{r['tried']}")
+    if r.get("unrun"):
+        L += [f"\n放水沒有算的（{len(r['unrun'])}），看的人沒有看到結果", *("  " + x for x in r["unrun"])]
     return "\n".join(L)
 
 
@@ -527,6 +620,10 @@ def after(dxf, p, r):
         out.append(f"{n('看不出來')}：{who}看不出來。在 review.json 補上根據（cite、from、calc），再問一次")
     if t["沒回答"]:
         out.append(f"{n('沒回答')}還沒有回答")
+    if K := re.findall(r"[^\s=]+=-?[\d.]+", r.get("tried", "").split("→")[0]):
+        out.append(
+            f"{who}試改過 {'、'.join(K)}，不是決定。要用的話先看整套會怎樣：python cad.py pour {dxf} --try {' '.join(K)}"
+        )
     if t["決定"]:
         out.append("決定好的寫回圖上的「待設計者決定」和 notes.md：誰、哪一天、決定什麼")
     out.append(
@@ -616,24 +713,43 @@ def from_html(f):
         return None
 
 
+def whose(path, text):
+    """這份回覆審的是哪一張圖。path 是資料夾，或給錯張，就照版本碼找。"""
+    path, ver = Path(path), parse(text)["ver"]
+    if path.is_dir():
+        from read import ours
+
+        F = ours(path)
+        for f in F:
+            if any(p["ver"] == ver for p in Ledger(f).pages) or hashlib.sha256(f.read_bytes()).hexdigest()[:8] == ver:
+                return f
+        raise Wrong(
+            f"{path} 裡沒有一張圖出過 {ver} 這一版的審圖頁" + (f"：{'、'.join(f.name for f in F[:12])}" if F else "")
+        )
+    L = Ledger(path)
+    if not any(p["ver"] == ver for p in L.pages) and (o := next((p for p in L.load()[0] if p["ver"] == ver), None)):
+        raise Wrong(f"這份回覆審的是 {o['file']}，不是 {path.name}")
+    return path
+
+
 def main_reply(argv=None):
     import argparse
 
     a = argparse.ArgumentParser(
         prog="cad.py reply", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    a.add_argument("dxf", metavar="圖.dxf", help="他審的那張圖")
+    a.add_argument("dxf", metavar="圖", help="他審的那張圖。給資料夾也可以，照回覆裡的版本碼找是哪一張")
     a.add_argument("text", metavar="回覆.txt", help="回覆的文字檔，或 - 從標準輸入讀")
     a.add_argument("--by", default="", metavar="誰", help="回覆裡沒寫名字時，是誰回的")
     a.add_argument("--json", action="store_true", help="給程式讀的")
     a = a.parse_args(argv)
+    from review_page import page_of
+
     try:
+        text = sys.stdin.read() if a.text == "-" else Path(a.text).read_text(encoding="utf-8")
+        a.dxf = whose(a.dxf, text)
         L = Ledger(a.dxf)
-        p, r = L.add(
-            sys.stdin.read() if a.text == "-" else Path(a.text).read_text(encoding="utf-8"),
-            a.by,
-            from_html(Path(a.dxf).with_name("review.html")),
-        )
+        p, r = L.add(text, a.by, from_html(page_of(a.dxf)))
     except (Wrong, FileNotFoundError) as e:
         print(str(e), file=sys.stderr)
         return 2

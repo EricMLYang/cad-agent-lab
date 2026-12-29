@@ -291,6 +291,15 @@ r.append(
     or C.get(at.get("2")) is None
 )
 print("OK " if r[-1] else "錯 ", "哪些數字對過、哪些沒有，分得出來", k)
+# ---- 要標橘色的，和不用標的 ----
+YES = """20公分厚|1:1 邊坡|挖方邊坡 1:1.0|i=1/100|機房 20 m²|3. 溝寬 0.40 m|1.5|EL.22.60|φ300|D16@300|臥室 10.9 m²|共 8 處|19級|4. 混凝土強度 fc'=210 kgf/cm2|第3池 體積 87.5 m³|人孔 φ60、爬梯|H=0.40～0.65 m 各節點看 D-02|0K+120  跌水 0.50 m|12 m 處|155055.617|1:100"""
+NO = """臥室1|淨面積 m²|體積 m³|比例 1:50|SCALE 1:200|橫 1:500 縱 1:100|TEL:04-24369585 FAX:04-24372612|待設計者決定(第 11、13 項在 D-03)|第 3 張|共 12 張|3. 內牆尺寸標到牆中心|1-1 鄰地銜接剖面|參考 CNS 12891 規定|2026-12-29|D-02|7"""
+bad = [t for t in YES.split("|") if not re.search(r"\d", n.LABEL.sub("", n.nfkc(t)))]
+more = [t for t in NO.split("|") if re.search(r"\d", n.LABEL.sub("", n.nfkc(t)))]
+r.append(not bad)
+print("OK " if r[-1] else "錯 ", "量的、設計的數字一個都不能藏掉", bad)
+r.append(not more)
+print("OK " if r[-1] else "錯 ", "編號、比例、頁碼、電話、單位裡的 2 和 3，不拿來煩看的人", more)
 # ---- 需求是 Word、PDF、Excel ----
 import shutil, zipfile
 
@@ -368,4 +377,16 @@ with zipfile.ZipFile(NEED / "測點.xlsx", "w") as z:
 got = list(n.tables(NEED))
 r.append(got == [("測點.xlsx 第 1 張表", 2, {"x": [1.5, 2.0], "z": [22.72, 23.1]})])
 print("OK " if r[-1] else "錯 ", "Excel 的測點表讀得到：跳過標題列，空格不會讓欄位錯開", "" if r[-1] else got)
+# 找框裡的東西用排好的順序找，要跟一個一個比的一樣，順序也不能變
+import random
+
+random.seed(3)
+P = [(random.randint(0, 40), random.randint(0, 40)) for _ in range(300)]
+find, bad = n.finder(P, lambda p: p), []
+for _ in range(200):
+    x, y, w, h = (random.randint(-5, 40) for _ in range(4))
+    if find(x, y, x + w, y + h) != [p for p in P if x <= p[0] <= x + w and y <= p[1] <= y + h]:
+        bad.append((x, y, w, h))
+r.append(not bad)
+print("OK " if r[-1] else "錯 ", "框裡有哪些東西：排好順序找，跟一個一個比的一樣", "" if r[-1] else bad[:3])
 print(f"{sum(r)}/{len(r)}")

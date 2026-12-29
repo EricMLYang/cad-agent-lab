@@ -38,6 +38,7 @@ v.note("孔口 φ30 cm", (4, 8))
 v.note("放流孔口 φ30 cm", (19, 8))
 v.note("滯洪體積 216.0 m³", (12, 12))
 v.note("溝底 EL.99.00", (28, 2))
+v.note("地下水位沒有給，集水分區看另一張圖", (12, 8))  # 沒寫的話會多出兩題「圖上沒提的」，那個在 t_ask.py 測
 v.chain([4, 19], 4, 2.6)
 D.save(f)
 (W / "需求").mkdir()
@@ -90,9 +91,14 @@ d = page()
 I = {q["q"]: q for q in d["items"]}
 a = d["items"][0]
 say(
-    a["type"] == "決定" and a["stop"] and [x["type"] for x in d["items"]] == ["決定", "核對", "核對", "核對", "意見"],
-    "要人決定的排最前面，沒對過的數字自動出一題",
+    a["type"] == "決定" and a["stop"] and [x["type"] for x in d["items"]] == ["決定", *["核對"] * 4, "意見", "意見"],
+    "要人決定的排最前面，再來是核對，意見最後",
     [x["type"] for x in d["items"]],
+)
+say(
+    all(q["q"] in I for q in Q["items"]) and sum("沒有任何程式對過" in q for q in I) == 1,
+    "寫的四題都在，沒對過的數字自動出一題",
+    list(I),
 )
 say(
     a["from"][0]["at"] == "第 3 行" and a["calc"][0]["do"] == "15.0×8.0×1.80" and not I["孔口跟要求一樣嗎？"]["stop"],
@@ -152,7 +158,7 @@ pin = "標1〔看題目前〕（D-01，x 12.5 y 8.25，物件 2D7，圖層 G-TEX
 p, one = L.add(reply(d, {1: "加深：池底先降 12 cm，\n再跟我確認", 2: "沒問題", 3: "有問題：接不到"}, pins=pin))
 t = led.tasks(p, one)
 say(
-    [len(t[k]) for k in ("決定", "要改", "確認", "沒回答", "標出來的")] == [1, 1, 1, 2, 2]
+    [len(t[k]) for k in ("決定", "要改", "確認", "沒回答", "標出來的")] == [1, 1, 1, len(d["items"]) - 3, 2]
     and t["決定"][0]["then"] == "池底降 12 cm"
     and t["決定"][0]["note"].startswith("池底先降"),
     "回覆分成決定、要改、確認、沒回答",

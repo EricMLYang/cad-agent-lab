@@ -1,10 +1,14 @@
 """把 DXF 變成一頁審圖網頁：不用裝 CAD，手機或電腦就能看圖、回答要確認的事、標出問題，再把結果傳回來。
-用法：python cad.py review 圖.dxf [--since v3] [-o review.html]
+用法：python cad.py review 圖.dxf      什麼都不用準備。網頁存在圖旁邊，叫 圖_審圖.html
+      python cad.py review 資料夾      裡面每張圖各一頁
+題目程式自己從圖上出：「待設計者決定」的每一條（tools/undecided.py）、放水發現的（tools/pour.py）、改過的地方、舊數字還留在哪、沒有程式對過的數字，和領域包固定要問的。
 圖旁邊有 review.json、notes.md，需求放在 需求/ 或 input/，會自己找；也可以用 --items、--notes、--brief、--need 指定。給的 -o 如果是資料夾，就拆成 index.html 和 data.json 兩個檔，放到 Claude 網頁上要這樣放。
 
-review.json 由畫圖的 agent 寫：notes.md 裡要人決定的事都變成題目，格式看 cases/03_detention/opus56_r2/review.json；沒給就用領域包的通用題。一題可以有：
+review.json 可以不寫，只補圖上沒有、程式也查不到的。格式看 cases/03_detention/opus56_r2/review.json，一題可以有：
     type      決定（有好幾種做法，只有人能選）、核對（圖上這樣寫，對不對）、意見（請他寫一句話）。不寫就照答案的選項猜
     q、facts、sheet、box 或 handles、cite（圖上的字）、from（需求的原文）、calc（算式）
+    water     這一題講的是放水（cad.py pour）的哪一種發現，像 "體積" 或 ["放流量", "沒有削洪"]，就跟水面的畫面一起問
+    list      這一題就是圖上待決定的第幾條，像 ["2"]，程式就不會再問一次。不是第一張有清單的圖，寫 ["D-04 2"]
     now       現在圖上怎麼畫；stop: true 是沒決定之前不能往下做
     answers   [["加深", 0, "池底降 12 cm，放流口要跟著降"], …]：0 是沒事、1 是有問題，後面寫選了會怎樣
 不能漏的東西由程式把關：
@@ -15,7 +19,7 @@ review.json 由畫圖的 agent 寫：notes.md 裡要人決定的事都變成題�
 - 圖上的物件一個一個對過編號；畫不出來、只有外框、沒附上的都會列在網頁上。
 網頁是單一檔案，資料壓縮過，不連外，也不會自己把資料送出去。"""
 
-import argparse, base64, datetime, difflib, gzip, hashlib, html, json, random, re, sys, tempfile, time
+import argparse, base64, datetime, difflib, gzip, hashlib, html, json, random, re, shutil, sys, tempfile, time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -30,7 +34,7 @@ from ezdxf.addons.drawing.pipeline import BackendStage2d, ClippingStage2d, Linet
 from ezdxf.math import Vec2, Vec3
 from facts import say as tell_diff
 from ledger import squash
-from records import spread
+from records import Dxf, spread
 from ezdxf.path import Command
 from ezdxf.render import hatching
 from ezdxf.tools.text import fast_plain_mtext
@@ -93,6 +97,7 @@ class Collect(Backend):
     def __init__(self, ox, oy, f, dashes):
         super().__init__()
         self.ox, self.oy, self.f, self.dashes, self.dash, self.out = ox, oy, f, dashes, None, []
+        self.words, self.word, self.who = [], None, None  # 每一小段字 (物件, 字, 框)，一大段說明才找得到是哪一行
 
     def put(self, pr, fill, cmds):
         f, d, dots, box, s, zero, X, Y = self.f, [], [], None, None, False, 0, 0
@@ -125,6 +130,7 @@ class Collect(Backend):
             self.add(pr, 2, "".join(f"M{x} {y}h1" for x, y in dots), box)
 
     def add(self, pr, fill, d, box):
+        self.word, self.who = join(self.word or box, box), pr.handle
         key = (pr.handle, pr.layer, fill, pr.color[:7], round(pr.lineweight, 2))
         if self.out and self.out[-1][0] == key:
             o = self.out[-1]
@@ -200,6 +206,12 @@ class Dashes(LinetypeStage2d):
 
 
 class Pipe(ezdxf_fix.Pipe):
+    def draw_text(self, text, transform, properties, cap_height, dxftype="TEXT"):
+        self.backend.word = None
+        super().draw_text(text, transform, properties, cap_height, dxftype)
+        if self.backend.word:
+            self.backend.words.append((self.backend.who, text, self.backend.word))
+
     def build_render_pipeline(self):
         return ClippingStage2d(
             self.config,
@@ -359,7 +371,7 @@ def drawn_from(path):
     raw = Path(path).read_bytes()
     random.seed(0)  # ezdxf 會把填充的起點隨機挪一點點，固定住，同一份圖才會產生一樣的檔
     import xrefs
-    from handoff_check import read
+    from handoff_check import read, substitute
 
     doc = read(path)
     refs = xrefs.marks(path, doc)
@@ -371,16 +383,7 @@ def drawn_from(path):
     up = {
         a.dxf.handle: e.dxf.handle for l in doc.layouts for e in l.query("INSERT") for a in e.attribs
     }  # 圖塊屬性算在圖塊上
-    fonts = lambda s: re.sub(r"\\[fF][^;]*;", "", s)  # 跟 preview.py 一樣用替代字型
-    for st in doc.styles:
-        if not getattr(st, "is_shape_file", False):
-            st.dxf.font = ezdxf_fix.chinese() or st.dxf.font
-            st.dxf.discard("bigfont")
-    for m in doc.query("MTEXT"):
-        m.text = fonts(m.text)
-    for m in doc.query("MULTILEADER"):
-        if m.context.mtext:
-            m.context.mtext.default_content = fonts(m.context.mtext.default_content)
+    substitute(doc, ezdxf_fix.chinese())  # 字型和行距跟轉圖一樣
     ents, eidx, layers, colors, dashes, sheets, drawn, skips, views, areas, blank, cut = (
         [],
         {},
@@ -396,6 +399,7 @@ def drawn_from(path):
         set(),
     )
     blind = far = 0
+    pieces = {}
     follow = doc.header.get("$PSLTSCALE", 1) == 0
     cfg = config.Configuration(
         min_dash_length=1e-6, background_policy=config.BackgroundPolicy.WHITE, color_policy=config.ColorPolicy.COLOR
@@ -458,6 +462,8 @@ def drawn_from(path):
             vs = [(r, lambda x, y: ((x - ox) * f, (oy - y) * f))]
         sheets.append({"n": name, "r": r, "vp": vp, "g": g})
         views.append((vs, boxes))
+        for hd, t, b in be.words:
+            pieces.setdefault((eidx[up.get(hd, hd)], len(sheets) - 1), []).append((t, b))
 
     dark = {l.dxf.name.lower() for l in doc.layers if l.is_off() or l.is_frozen()}
     hidden = lambda e: layer_of(e).lower() in dark or (e.dxf.is_supported("invisible") and e.dxf.get("invisible", 0))
@@ -495,10 +501,21 @@ def drawn_from(path):
             else "缺"
         )
 
-    lost = []
-    for name in doc.layout_names_in_taborder():
-        if name == "Model":
-            continue
+    def model():
+        a, b = doc.header.get("$EXTMIN", (1e20,) * 3), doc.header.get("$EXTMAX", (-1e20,) * 3)
+        if a[0] >= b[0]:
+            x = bbox.extents(msp, fast=True)
+            a, b = x.extmin, x.extmax
+        add("模型空間", msp, a[0], b[1], 8e5 / max(b[0] - a[0], b[1] - a[1]), None)
+
+    lost, papers = [], [n for n in doc.layout_names_in_taborder() if n != "Model"]
+    ports = {n: sum(v.dxf.id != 1 for v in doc.paperspace(n).query("VIEWPORT")) for n in papers}
+    if not any(ports.values()) and len(msp):  # 圖紙上只有圖框、沒有視窗：先看模型空間，不要第一眼是空的
+        model()
+    elif any(ports.values()):  # 只有一個空圖框的那張排最後
+        papers.sort(key=lambda n: not ports[n] and len(doc.paperspace(n)) < 30)
+    seen = set(drawn)
+    for name in papers:
         lay = doc.paperspace(name)
         w, h = lay.dxf.paper_width, lay.dxf.paper_height
         w, h = (h, w) if lay.dxf.plot_rotation in (1, 3) else (w, h)
@@ -507,14 +524,11 @@ def drawn_from(path):
         add(name, lay, x0, y0 + h, 100, [0, 0, w * 100, h * 100])
         lost += [e for e in lay if e.dxftype() != "VIEWPORT" and e.dxf.handle not in drawn and why(e, []) == "缺"]
     miss = [(e, why(e, areas)) for e in msp if e.dxf.handle not in drawn] if sheets else []
-    out = [e for e, y in miss if y == "外"]
+    out = [e for e in msp if e.dxf.handle in seen] if papers else []
+    out += [e for e, y in miss if y == "外"]
     off = [e for e, y in miss if y == "關"]
-    if not sheets or len(out) > 0.3 * len(msp):  # 沒有配置頁，或很多東西不在圖紙上，就把模型空間也放一頁
-        a, b = doc.header.get("$EXTMIN", (1e20,) * 3), doc.header.get("$EXTMAX", (-1e20,) * 3)
-        if a[0] >= b[0]:
-            x = bbox.extents(msp, fast=True)
-            a, b = x.extmin, x.extmax
-        add("模型空間", msp, a[0], b[1], 8e5 / max(b[0] - a[0], b[1] - a[1]), None)
+    if not seen and (not sheets or len(out) > 0.3 * len(msp)):  # 很多東西不在圖紙上，把模型空間也放一頁
+        model()
         miss = [(e, why(e, [])) for e in msp if e.dxf.handle not in drawn]
         off = [e for e, y in miss if y == "關"]
     lost += [e for e, y in miss if y == "缺"]
@@ -533,6 +547,7 @@ def drawn_from(path):
         dashes=dashes,
         sheets=sheets,
         views=views,
+        pieces=pieces,
         skips=skips,
         lost=lost,
         out=out,
@@ -555,10 +570,170 @@ def slim(path):
     )  # 舊版只要線條，在另一個程序畫
 
 
-def build(path, items=None, brief="", notes="", title="", need=None, since=None, ledger=None, find=None):
+def named(R):
+    """工程名稱：圖簽上那一格。圖簽沒有用屬性的，找「工程名稱」那幾個字旁邊的，或每張圖都有的「…工程」。都沒有就是空的。"""
+    from template import FIELD
+
+    like = re.compile(FIELD["工程名稱"], re.I)
+    T = [r for r in R.rows("text is not null and vis = 1 and ref is null and x0 is not null and length(text) < 60")]
+    got = [r["text"] for r in T if r["kind"] == "ATTRIB" and like.fullmatch(r["name"] or "")]
+    for r in T:
+        t = r["text"].strip()
+        if m := re.match(rf"(?:{like.pattern})\s*[:：]?\s*(.*)", t, re.I | re.S):
+            side = [
+                q
+                for q in T
+                if q["space"] == r["space"]
+                and q is not r
+                and 0 < q["x0"] - r["x0"] < 40 * r["h"]
+                and abs(q["y"] - r["y"]) < 2 * r["h"]
+            ]
+            got += [m[1]] if m[1] else [min(side, key=lambda q: q["x0"])["text"]] if side and r["h"] else []
+    got = got or [t for r in T if re.fullmatch(r"\S{3,24}(?:工程|開發案|計[畫劃])", t := r["text"].strip())]
+    return " ".join(Counter(got).most_common(1)[0][0].split()) if got else ""
+
+
+def pending(R, g, items, water):
+    """圖上「待設計者決定」的每一條都自動出一題，不用再抄一次。review.json 有題目講同一條的（list 寫第幾項）就用那一題。"""
+    import undecided
+
+    many = lambda v: [v] if isinstance(v, (str, int)) else v
+    given = {str(x) for it in items for x in many(it.get("list", []))}
+    F = [f for c in water.get("scenes", []) for f in c["facts"] if f["told"]]
+    out = []
+    L = undecided.listed(R)
+    for q in L:
+        no, sheet = q["no"], pages.short(q["sheet"])
+        if no and ({f"{sheet} {no}", *([no] if q["sheet"] == L[0]["sheet"] else [])} & given):
+            continue  # 只寫號碼的是第一欄的第幾項；別張圖自己的清單要連圖號一起寫
+        say, more = undecided.ask(q["text"])
+        same = squash(q["text"])[:20]
+        K = list(dict.fromkeys(f["k"] for f in F if f["told"]["no"] == no and same in squash(f["told"]["text"])))
+        spots = []
+        for name, h in [*q["at"], *([] if q["sure"] else [(q["sheet"], q["id"])])]:
+            si = next((i for i, s in enumerate(g.sheets) if s["n"] == name), None)
+            if si is not None and (b := g.views[si][1].get(g.eidx.get(g.up.get(h, h), g.eidx.get(h)))):
+                pad = 2500 if h != q["id"] else 0  # 三角形很小，旁邊 25 mm 一起看
+                spots.append([si, [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad], []])
+        it = {
+            "type": "決定",
+            "kind": "圖上待決定的",
+            "q": say,
+            "facts": more,
+            "answers": [["照圖上這樣", 0], ["要改", 1], ["看不出來", 0]],
+            "stop": any(f["ok"] is False for f in F if f["k"] in K),
+            "auto": True,
+            "place": spots[:4],
+            "bind": [h for _, h in q["at"]],
+        }
+        out.append(it | ({"water": K} if K else {}))
+    return out
+
+
+def leftover(A, B, c, path, eidx, views, warn):
+    """改了以後程式找到的兩件事，各出一題、指到圖上：舊的數字還寫在哪、動過的東西現在碰到什麼以前沒碰到的。"""
+    import after
+
+    ids = lambda T: list(dict.fromkeys(re.findall(r"#([0-9A-Fa-f]+)\b", " ".join(T))))
+    at = lambda H: [[si, list(b[i]), []] for h in H for si, (_, b) in enumerate(views) if (i := eidx.get(h)) in b][:12]
+    L, hit, out = after.left(A, B, c, path), after.bumps(A, B, c, path), []
+    for x in [x for x in L if x.get("file") in ("review.json", "notes.md")]:  # 這是寫的人要改的，不拿去問審圖的人
+        warn.append(f"{x['file']} 還寫著舊的 {x['old']}（{'、'.join(x['at'][:4])}），先改掉")
+    L = [x for x in L if x.get("file") not in ("review.json", "notes.md") and x["n"] <= after.MANY]
+    if L:
+        near = at(ids([t for x in L if "file" not in x for t in x["at"]]))
+        q = {
+            "q": f"改掉的數字，舊的還寫在 {sum(x['n'] for x in L)} 處：{'、'.join(dict.fromkeys(x['old'] for x in L[:6]))}。要一起改嗎？",
+            "facts": [
+                f"{x['file'] + ' 的 ' if 'file' in x else ''}{x['old']}{'（已經改成 ' + x['new'] + '）' if x['new'] else ''}：{'；'.join(x['at'][:4])}"
+                for x in L[:8]
+            ],
+            "answers": [["不用改", 0], ["要一起改", 1], ["看不出來", 0]],
+        }
+        out.append(q | ({"place": near} if near else {}))
+    if hit:
+        near = at(ids([x["hit"] for x in hit]))
+        q = {
+            "q": f"改了以後，有 {len(hit)} 處碰到以前沒碰到的東西。可以嗎？",
+            "facts": [x["say"] for x in hit[:8]],
+            "answers": [["可以", 0], ["不行", 1], ["看不出來", 0]],
+        }
+        out.append(q | ({"place": near} if near else {}))
+    return [{"type": "改動", "kind": "跟上次看過的差別", **q} for q in out]
+
+
+def usual(D, spec, V, words, again, done, base=(), sheets=()):
+    """領域包裡固定要問的。words 是我們圖上的字，base 是底圖上的。有 unless 的是「圖上沒提到的事」：整套圖都找不到那些字才問。review.json 問過同一種的、圖上沒有相關的字的、程式查過沒事的，都不用問；程式查到什麼、為什麼要問，附在題目下面。"""
+    why = lambda q: [f"出處：{D.cite(q)}"] if q.get("source") else []
+    have = {it["kind"] for it in spec["items"]} | set(spec.get("na", {}))
+    T, out = "\n".join(words), []
+    A = T + "\n" + "\n".join(base)
+    for q in D.asks:
+        k = q["kind"]
+        if K := q.get("unless"):
+            if domain.wants(q, A) and not domain.mentioned(K, T):
+                say = f"整套圖找不到這些字：{'、'.join(K)}"
+                out.append(q | {"facts": [say, *why(q)]})
+            continue
+        if k in have:
+            continue
+        if q.get("by") == "舊數字" and again:  # 有舊版可以比的，程式自己找，找到了另外出題
+            done[k] = "跟舊版比過，程式找了舊的數字還寫在哪"
+            continue
+        if not domain.wants(q, A):
+            done.setdefault(k, "圖上沒有跟這一題有關的字")
+            continue
+        by = q.get("by", "")
+        hit = lambda x: by and (x["by"] == by or x["say"].startswith(by))
+        said = [
+            x["say"] + (f"。{x['who']} 看過，不改：{x['why']}" if x.get("why") else "")
+            for a in ("fix", "look", "known")
+            for x in V[a]
+            if hit(x)
+        ]
+        fine = [x["say"] for x in V["ok"] if hit(x)]
+        if by not in ("", "放水", "舊數字") and fine and not said:
+            done[k] = f"程式查過：{fine[0]}"
+            continue
+        F = [re.sub(r"[，；]?物件 ?#[^；。）]*", "", s) for s in said[:6]] if by != "放水" else []
+        if by == "該附的圖":
+            F += [f"現在有 {len(sheets)} 張：{'、'.join(s['n'][:24] for s in sheets[:12])}"] if sheets else []
+            F += [] if V.get("sheets") else ["程式沒有查少了哪一張：沒有人選過這是哪一種案子"]
+        out.append(q | {"facts": [*q.get("facts", []), *F, *why(q)]})
+    for q in out:
+        done.pop(q["kind"], None)
+    return out
+
+
+def where(q, sheets, views, ents, text):
+    """固定要問的題目，要到圖上哪裡看：[[第幾張, 框, []]]，和要標黃的物件。撞到的有坐標，就到那裡。
+    其他看 see（沒寫就用 when）：圖名對得上的看整張，不然看寫著那些字的地方，一張圖一處：先找畫在圖面上的，再找圖例和說明；字最短的多半是標註。都沒有就從第一張看起。"""
+    spot = lambda si, b, pad=3000: [si, [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad], []]
+    P, hi = [], []
+    for t in q.get("facts", []) if q.get("by") == "碰撞" else ():
+        for x, y in re.findall(r"\((-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)\)", t):
+            at = ((si, v, to(float(x), float(y))) for si, (vs, _) in enumerate(views) for v, to in vs)
+            P += [spot(si, [*p, *p]) for si, v, p in at if v[0] <= p[0] <= v[2] and v[1] <= p[1] <= v[3]][:1]
+    see = q.get("see") or q.get("when") or ""
+    see = see if isinstance(see, str) else see[-1]
+    if see and not P:
+        P = [[si, None, []] for si, s in enumerate(sheets) if q.get("see") and re.search(see, s["n"], re.I)]
+        for si, (vs, B) in enumerate(() if P else views):
+            off = lambda b: (
+                not any(v[0] <= (b[0] + b[2]) / 2 <= v[2] and v[1] <= (b[1] + b[3]) / 2 <= v[3] for v, _ in vs)
+            )
+            T = ((" ".join(text.get(ents[i][0], "").split()), i) for i in B)
+            if L := [(off(B[i]), len(t) - len(m[0]), i) for t, i in T if (m := re.search(see, t, re.I))]:
+                hi.append(min(L)[2])
+                P.append(spot(si, B[hi[-1]]))
+    return P[:12] or [[0, None, []]][: len(sheets)], hi
+
+
+def build(path, items=None, brief="", notes="", title="", need=None, since=None, ledger=None, find=None, others=()):
     """需求資料夾 need 給了，才能核對來源原文和數字。since 是（舊檔的路徑, 說明），會列出跟它比改了什麼。
+    others 是同一個資料夾的其他圖（檔名），有的話 review.json 是大家一起用的，不屬於這張的題目跳過，但要說。
     ledger 是審查紀錄，find(版本碼) 找得回舊檔，上次確認過又沒動到的題目就不用再問。"""
-    import verify
+    import dxf_diff, verify
 
     T = ThreadPoolExecutor(2)
     found = T.submit(verify.run, path, need)
@@ -661,8 +836,8 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         checks.insert(0, [real["ok"], real["say"]])
 
     D = domain.of(path, doc)
-    spec = items or {"items": D.asks}
-    qs, bound = [], []  # 嚴重錯的種類和通用的題目，寫在領域包裡
+    spec = items or {"items": []}
+    qs, bound = [], []
 
     def sheet_of(n, it):
         if not it.get("sheet"):
@@ -681,16 +856,18 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
                 if b[0] <= box[2] and b[2] >= box[0] and b[1] <= box[3] and b[3] >= box[1]
             }
             | set(more)
-            if box
+            if box and not it.get("whole")
             else {"*"}
         )
+        if "bind" in it:  # 題目自己就把話講完的：那幾個字、旁邊的線條動了才要重看，旁邊改個數字不用
+            near = {*it["bind"], "=", *("~" + h for h in near - {"*", *it["bind"]})}
         qs.append(
             {
                 "id": len(qs) + 1,
                 "type": it["type"],
                 "kind": it["kind"],
                 "q": it["q"],
-                "facts": it.get("facts", []),
+                "facts": [x.replace("**", "") for x in it.get("facts", [])],
                 "from": it.get("from", []),
                 "calc": it.get("calc", []),
                 "now": it.get("now", ""),
@@ -700,9 +877,9 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
                 "box": box,
                 "open": it["type"] == "意見",
                 "answers": it.get("answers") or PLAIN,
-                **{k: it[k] for k in ("nums", "chg", "spots") if k in it},
+                **{k: it[k] for k in ("nums", "chg", "spots", "w", "auto", "loose", "whole") if k in it},
             }
-            | ({"hi": h} if (h := lit(it, si, box)) else {})
+            | ({"hi": h} if (h := it.get("hi") or lit(it, si, box)) else {})
         )
         bound.append(near if len(near) < 600 else {"*"})
 
@@ -764,7 +941,11 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         it["from"], it["calc"] = each("from", lambda q: led.quote(need, *q)), each("calc", led.compute)
         if bad:
             raise Stop(f"第 {n} 題附的根據不對：{'；'.join(bad)}")
-        if it.get("handles"):
+        if P := it.pop("place", None):  # 程式自己找到的地方，第一個是最像的
+            si, box = P[0][:2]
+            if len(P) > 1:
+                it["spots"] = P
+        elif it.get("handles"):
             bs = [b for i, b in views[si][1].items() if ents[i][0] in it["handles"]]
             if len(bs) < len(set(it["handles"])):
                 raise Stop(f"第 {n} 題指定的物件有些不在 {it['sheet']} 上")
@@ -786,22 +967,63 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
                 raise Stop(f"第 {n} 題的位置不在 {it['sheet']} 的任何視窗裡")
         return it, si, box, it.get("handles", ())
 
+    from read import Reader
+
+    R = Reader(path, quiet=True)
     ask, wrong = [], []
+    more = sorted(set(others) - {Path(k.replace("\\", "/")).stem for k in g.refs})  # 掛在底下的底圖不算另一張圖
     for n, it in enumerate(spec["items"], 1):
+        if more and it.get("sheet") and not any(s["n"].startswith(it["sheet"]) for s in sheets):
+            warn.append(
+                f"review.json 第 {n} 題寫的是 {it['sheet']}，這張圖沒有，當作是 {'、'.join(more[:3])} 的，沒有問"
+            )
+            continue
         try:
             ask.append(fit(n, it))
         except Stop as e:
             wrong.append(str(e))
+    ask += [fit(n, it) for n, it in enumerate(pending(R, g, spec["items"], V["water"]), len(ask) + 1)]
+    done = {}  # 不用再問的嚴重錯：是誰看過了
+    under = [r["text"] for r in R.rows("text is not null and ref is not null")] if g.refs else []
+    for it in usual(D, spec, V, [*text.values(), *layers], bool(since), done, under, sheets):
+        P, hi = ([], []) if it.get("open") else where(it, sheets, views, ents, text)
+        ask.append(fit(0, it | {"place": P, "hi": hi, "whole": True}))  # 帶他去看的地方只是起點，問的是整套圖
     if wrong:  # 一次講完，不要改一題跑一次
         raise Stop((f"有 {len(wrong)} 題對不起來：\n" if len(wrong) > 1 else "") + "\n".join(wrong))
-    old = []
+    old, asked = [], ("", ())
+    seen = (
+        next((p for p in reversed(ledger.pages) if since and p["ver"] == side.result()[0].ver), None)
+        if ledger
+        else None
+    )
     if since:
-        import dxf_diff
-
-        was = side.result()[0]
-        old, more = changes(g, was, dxf_diff.compare(since[0], path))
+        was, (A, B) = side.result()[0], (Dxf.open(since[0]), Dxf.open(path))
+        diff = dxf_diff.compare(A, B)
+        old, more = changes(g, was, diff)
+        more += [fit(0, it) for it in leftover(A, B, diff, path, eidx, views, warn)]
         ask += more
+        hot = {*diff["changed"], *diff["deleted"], *diff["added"], *diff["renumbered"]}
         since = {"say": since[1], "n": len(more), "ver": was.ver}
+        if not diff["settings"] and len(hot) <= max(8, 0.05 * len(ents)):  # 改得多的，整張圖要重新看過
+            asked = (was.ver, hot)
+        # 自己沒有動，但別的改了以後跟它對不起來的數字
+        odd = [i for i in nums["no"] if ents[i][0] not in {*seen["orange"], *hot}] if seen and "orange" in seen else []
+        if odd:
+            P = [[si, list(b[i]), []] for i in odd for si, (_, b) in enumerate(views) if i in b]
+            what = "、".join(dict.fromkeys(" ".join(text.get(ents[i][0], "").split())[:24] for i in odd[:6]))
+            ask.append(
+                fit(
+                    0,
+                    {
+                        "type": "改動",
+                        "kind": "跟上次看過的差別",
+                        "q": f"改了以後，有 {len(odd)} 個沒動到的數字跟別的對不起來了：{what}。要跟著改嗎？",
+                        "facts": ["上次有程式對過，這次對不起來。不一定是錯，但多半是漏了一起改"],
+                        "answers": [["不用改", 0], ["要跟著改", 1], ["看不出來", 0]],
+                        "place": P[:12],
+                    },
+                )
+            )
     if ledger and (seen := ledger.last_refs()) is not None and seen != g.refs:
         names = "、".join(
             Path(k.replace("\\", "/")).name for k in sorted({*seen, *g.refs}) if seen.get(k) != g.refs.get(k)
@@ -823,16 +1045,20 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         warn.append(
             f"底圖 {names} 跟上次有人看的時候不同。先跑 python cad.py rebase 舊底圖 新底圖 --ours {Path(path).name}，把改了哪裡寫進 review.json"
         )
+    water = flood(V["water"], ask, g, warn, done) if V["water"].get("scenes") else None
+    if "why" in V["water"]:
+        warn.append(V["water"]["why"].replace("**", ""))
     if nums["no"]:
-        by_ = Counter(sheets[i]["n"].split()[0] for i, (_, b) in enumerate(views) for k in nums["no"] if k in b)
+        by_ = Counter(pages.short(sheets[i]["n"]) for i, (_, b) in enumerate(views) for k in nums["no"] if k in b)
         ask.append(
             (
                 {
                     "type": "核對",
                     "kind": "沒有程式對過的數字",
-                    "q": f"橘色的 {len(nums['no'])} 個數字，沒有任何程式對過。有看到不對的嗎？",
+                    "q": "橘色的數字，沒有任何程式對過。有看到不對的嗎？",
+                    "loose": True,  # 個數變了不用重問：改到的、改了以後對不起來的，另外有題目
                     "facts": [
-                        "、".join(f"{k} 有 {v} 個" for k, v in by_.items()),
+                        f"共 {len(nums['no'])} 個：" + "、".join(f"{k} 有 {v} 個" for k, v in by_.items()),
                         "看到不對的，直接點圖上那個數字標出來",
                     ],
                     "answers": [["沒看到不對的", 0], ["有，標在圖上了", 1], ["沒有逐一看", 0]],
@@ -843,35 +1069,39 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
                 (),
             )
         )
-    [put(*q) for q in sorted(ask, key=lambda q: (ORDER.index(q[0]["type"]), not q[0].get("stop")))]
+    [
+        put(*q)  # 放水的照水流過的順序，排最前面
+        for q in sorted(ask, key=lambda q: (q[0].get("w", [99])[0], ORDER.index(q[0]["type"]), not q[0].get("stop")))
+    ]
     past = (
         ledger.past(
             list(
                 zip(
-                    [{**q, "sheet": sheets[q["sheet"]]["n"] if q["sheet"] is not None else ""} for q in qs],
+                    [{**q, "sheet": led.on(q, sheets)} for q in qs],
                     map(sorted, bound),
                 )
             ),
             g.raw,
             find,
             g.refs,
+            asked,
         )
         if ledger and find
         else {}
     )
     for q in qs:
         q |= (
-            {"past": {k: past[q["id"]][k] for k in ("by", "time", "ver", "a", "same")}}
+            {"past": {k: past[q["id"]][k] for k in ("by", "time", "ver", "a", "same", "rest")}}
             if q["id"] in past and q["type"] != "改動"
             else {}
         )
-    na = spec.get("na", {})
+    na = {**done, **spec.get("na", {})}
     cover = [[k, sum(q["kind"] == k for q in qs), na.get(k, "")] for k in D.severe]
     warn += [f"「{k}」沒有題目，也沒寫為什麼不用看" for k, n, y in cover if not n and not y] + [
         f"要看一下：{x}" for x in look
     ]
     return {
-        "title": spec.get("title") or title or Path(path).stem,
+        "title": spec.get("title") or title or named(R) or Path(path).stem,
         "file": Path(path).name,
         "ver": ver[:8],
         "q": hashlib.sha256(json.dumps([qs, g.refs] if g.refs else qs, ensure_ascii=False).encode()).hexdigest()[
@@ -888,17 +1118,99 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         "refs": g.refs,
         "items": qs,
         "cover": cover,
-        "checks": checks,
+        "checks": [[ok, t.replace("**", "")] for ok, t in checks],
         "look": look,
         "known": [[x["say"], f"{x['why']}（{x['who']}，{x['time']}）"] for x in V["known"]],
         "real": real and {k: real[k] for k in ("engine", "autocad", "date", "ok")},
         "nums": nums,
+        "water": water,
+        "dry": V["water"].get("dry"),
+        "mark": next(
+            (
+                m[0]
+                for r in R.rows("text like '%初稿%'")
+                if (m := re.search(r"初稿[，,、 ]*未經[^\s。]{2,12}審核", r["text"]))
+            ),
+            "",
+        ),
         "since": since,
         "old": old,
         "brief": md(brief),
         "notes": md(notes),
         "_bound": {q["id"]: sorted(b) for q, b in zip(qs, bound)},
     }, warn
+
+
+def flood(W, ask, g, warn, done):
+    """放水的結果放進審圖頁：每個數字在哪張圖的哪裡；圖上沒講的自動出題。review.json 的題目寫了 water（是哪一種發現），就放到那種情況裡一起問。"""
+    import pour
+
+    K = {}
+    for i, c in enumerate(W["scenes"]):
+        for j, f in enumerate(c["facts"]):
+            K.setdefault(f["k"], (i, []))
+            if K[f["k"]][0] == i:
+                K[f["k"]][1].append(j)
+    have = set()
+    if not any(c["skip"] for c in W["scenes"]):  # 每一種情況都算到了，領域包裡問同一件事的題目就不用再問
+        gone = [q for q in ask if q[0].get("by") == "放水"]
+        ask[:] = [q for q in ask if q[0].get("by") != "放水"]
+        done |= {q[0]["kind"]: "放水算過了，結果在放水那一頁" for q in gone}
+    for it, *_ in ask:
+        if want := it.get("water"):
+            if want == pour.WAY:
+                it["w"] = [0, []]
+                have.add((0, pour.WAY))
+                continue
+            hit = [K[k] for k in ([want] if isinstance(want, str) else want) if k in K]
+            if hit:
+                i = hit[0][0]
+                it["w"] = [i, sorted({j for a, J in hit if a == i for j in J})]
+                have |= {(i, W["scenes"][i]["facts"][j]["k"]) for j in it["w"][1]}
+            else:
+                warn.append(f"「{it['q']}」寫了 water: {want}，放水沒有這一條，當成一般的題目問")
+    ask += [({**q, "bind": []}, None, None, q.pop("handles")) for q in pour.todo(W, W["scenes"], have)]
+
+    def spot(h, nums=()):
+        """這個物件是第幾個、在哪一張圖上最大。一大段說明，再加上寫著那個數字的那一行在哪。"""
+        i = g.eidx.get(g.up.get(h, h), g.eidx.get(h.split(".")[0]))
+        S = [((b[2] - b[0]) * (b[3] - b[1]), si) for si, (_, B) in enumerate(g.views) if (b := B.get(i))]
+        if not S:
+            return None
+        si = max(S)[1]
+        P = g.pieces.get((i, si), [])
+        wide = lambda t: sum(1 if ord(c) > 0x2E7F else 0.55 for c in t)
+        for n in filter(None, (getattr(h, "raw", ""), *nums)) if len(P) > 1 else ():
+            for t, b in P:
+                if m := re.search(rf"(?<!\d)(?<!\d\.){re.escape(n)}(?!\.?\d)", t):  # 最後一個是數字大概在這一行的哪裡
+                    return [i, si, *b, round(b[0] + (b[2] - b[0]) * wide(t[: m.start()] + n[: len(n) // 2]) / wide(t))]
+        if not P:
+            return [i, si]
+        same = next((k for k in range(1, len(P)) if P[k][0] == P[0][0]), len(P))  # 兩個視窗都印了的，只取一處
+        B = list(zip(*(b for _, b in P[:same])))  # 只要字，不要引線和箭頭
+        return [i, si, min(B[0]), min(B[1]), max(B[2]), max(B[3])]
+
+    def region(space, box):
+        """模型裡的一塊範圍，在哪一張圖紙的哪裡。印在好幾個視窗的，挑露出來最多的那一個。"""
+        C = []
+        for si, (vs, _) in enumerate(g.views):
+            for r, to in vs if space == "Model" else ():
+                P = [to(x, y) for x in box[::2] for y in box[1::2]]
+                b = [min(p[0] for p in P), min(p[1] for p in P), max(p[0] for p in P), max(p[1] for p in P)]
+                c = [max(b[0], r[0]), max(b[1], r[1]), min(b[2], r[2]), min(b[3], r[3])]
+                if c[2] > c[0] and c[3] > c[1]:
+                    C.append(((c[2] - c[0]) * (c[3] - c[1]), [None, si, *(round(v) for v in c)]))
+        return max(C)[1] if C else None
+
+    W["read"] = [[k, t, next(filter(None, map(spot, H)), None)] for k, t, H in W["read"]]
+    for c in W["scenes"]:
+        for f in c["facts"]:
+            nums = sorted(set(re.findall(r"\d+(?:\.\d+)?", f["calc"] + f["say"])), key=len, reverse=True)
+            see = region(*q) if (q := f.pop("see", None)) else None
+            f["src"] = [["", *see]] if see else [[getattr(h, "key", ""), *s] for h in f["src"] if (s := spot(h, nums))]
+            if q := f["told"]:
+                f["told"] = {"no": q["no"], "text": q["text"], "at": spot(q["id"]), "sheet": pages.short(q["sheet"])}
+    return W
 
 
 def told(h, c, layers, unit=""):
@@ -954,7 +1266,7 @@ def changes(new, was, c):
     white = {i for i, x in enumerate(was.colors) if x == "#ffffff"}
     G = []
     for si, sh in enumerate(new.sheets):
-        oi = names.get(sh["n"], next((i for n, i in names.items() if n.split()[0] == sh["n"].split()[0]), None))
+        oi = names.get(sh["n"], next((i for n, i in names.items() if pages.short(n) == pages.short(sh["n"])), None))
         L = {}
         for i, b in new.views[si][1].items():
             if (h := new.ents[i][0]) in hot:
@@ -1096,18 +1408,32 @@ def md(s):
     return "".join(out)
 
 
+def page_of(path):
+    """這張圖的審圖頁叫什麼。一個資料夾有好幾張圖的時候不會互相蓋掉，傳給人也看得出是哪一張。"""
+    p = Path(path)
+    return p.with_name("review.html" if p.stem == "output" else f"{p.stem}_審圖.html")
+
+
 def beside(path):
-    """圖旁邊有什麼就用什麼：review.json、notes.md，需求資料夾（case.toml 寫的 brief，或叫 需求、input 的資料夾）。"""
-    d = Path(path).resolve().parent
+    """圖旁邊有什麼就用什麼：review.json（一張圖自己的叫 圖名_審圖.json）、notes.md，需求資料夾（case.toml 寫的 brief，或叫 需求、input 的資料夾）。"""
+    p = Path(path).resolve()
+    d = p.parent
     need = domain.needs(d)
     M = sorted(need.rglob("*.md"), key=lambda m: (len(m.parts), m)) if need and need.is_dir() else []
     brief = next((m for m in M if m.stem in ("brief", "需求")), M[0] if len(M) == 1 else None)
     return {
-        "items": q if (q := d / "review.json").is_file() else None,
+        "items": next((q for q in (page_of(p).with_suffix(".json"), d / "review.json") if q.is_file()), None),
         "notes": q if (q := d / "notes.md").is_file() else None,
         "need": need,
         "brief": brief,
     }
+
+
+def bases(L):
+    """上次那一頁掛了哪些底圖（相對路徑）。"""
+    return [
+        k.replace("\\", "/") for k in (L.last_refs() or {}) if not Path(k).is_absolute() and ".." not in Path(k).parts
+    ]
 
 
 def make(path, items=None, brief=None, notes=None, title="", need=None, since=None, out=None):
@@ -1134,43 +1460,56 @@ def make(path, items=None, brief=None, notes=None, title="", need=None, since=No
         V = Vault(path.parent)
     except VStop:
         V = None
-    name = str(path.relative_to(V.dir)) if V else ""
-    back = (lambda ver: V.read(n, name) if (n := V.having(ver, name)) else None) if V else (lambda ver: None)
+    name, kept, lost = str(path.relative_to(V.dir)) if V else "", led.Kept(path), ""
+    back = lambda ver: (V.read(n, name) if V and (n := V.having(ver, name)) else None) or kept.read(ver)
     with tempfile.TemporaryDirectory() as t:
         if since == "無":
             since = None
         elif since and Path(since).is_file():
             since = (Path(since), f"{Path(since).name}")
-        elif V:
-            n = V.rev(since)[0] if since else None
-            who = ""
+        elif since:
+            if not V:
+                raise Stop(f"找不到 {since}：這個資料夾沒有存過版本")
+            n = V.rev(since)[0]
+            same = code.startswith(hashlib.sha256(V.read(n, name)).hexdigest())
+            since = None if same else (V.export(n, name, t), f"v{n}")
+        else:
+            since = None
+            seen = next((r for r in reversed(L.replies) if not code.startswith(r["ver"])), None)
+            who = seen and f"{seen['time'][:10]} {seen['by'] or '有人'}看過的"
+            if seen and V and (n := V.having(seen["ver"], name)):
+                since = (V.export(n, name, t), f"v{n}，{who}")
+            elif seen and (raw := kept.read(seen["ver"])):
+                Path(t, path.name).write_bytes(raw)
+                for k in bases(L):  # 底圖用現在的：底圖換過會另外出一題
+                    if (path.parent / k).is_file() and not Path(t, k).exists():
+                        Path(t, k).parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy(path.parent / k, Path(t, k))
+                since = (Path(t, path.name), who)
+            elif seen:
+                lost = f"上次看過的那一版（{seen['ver']}，{who}）沒有留底，比不出改了哪裡，每一題都要重看。手上有舊檔就加 --since 舊檔.dxf"
             if (
-                n is None
-                and (seen := [r for r in L.replies if not code.startswith(r["ver"])])
-                and (n := V.having(seen[-1]["ver"], name))
-            ):
-                who = f"，{seen[-1]['time'][:10]} {seen[-1]['by'] or '有人'}看過的"
-            if (
-                n is None
+                not since
+                and V
                 and (ok := V.approved())
                 and name in ok["approved"][-1]["files"]
                 and ok["approved"][-1]["files"][name] != code
             ):
-                n = ok["v"]
-                who = f"，{ok['approved'][-1]['by']}核可的"
-            since = (
-                (V.export(n, name, t), f"v{n}{who}")
-                if n and not code.startswith(hashlib.sha256(V.read(n, name)).hexdigest())
-                else None
-            )
-        elif since:
-            raise Stop(f"找不到 {since}：這個資料夾沒有存過版本")
+                since = (V.export(ok["v"], name, t), f"v{ok['v']}，{ok['approved'][-1]['by']}核可的")
         spec = json.loads(read(items)) if items else None
-        data, warn = build(path, spec, read(brief), read(notes), title, need, since, L if L.pages else None, back)
+        others = {p.stem for p in path.parent.iterdir() if p.suffix.lower() in (".dxf", ".dwg")} - {path.stem}
+        data, warn = build(
+            path, spec, read(brief), read(notes), title, need, since, L if L.pages else None, back, others
+        )
     bound = data.pop("_bound")
+    warn += [lost] if lost else []
+    size = 0
     if L.keep():
         L.page(data, bound)
-    out = Path(out or path.with_name("review.html"))
+        if not V or name in V.dirty():
+            V and V.ignore(".審圖/")
+            size = kept.save(now, code)
+    out = Path(out or page_of(path))
     page = read(HERE / "review_page.html")
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     if out.is_dir():
@@ -1187,45 +1526,92 @@ def make(path, items=None, brief=None, notes=None, title="", need=None, since=No
             page.replace("/*DATA*/", base64.b64encode(gzip.compress(raw.encode(), 9, mtime=0)).decode()),
             encoding="utf-8",
         )
-    return out, data, warn
+    return out, data | {"kept": size}, warn
+
+
+def tell(out, d, warn, short=False):
+    """做好一頁以後印什麼。一次做好幾張的只印一行。"""
+    kinds = Counter(q["type"] for q in d["items"])
+    kept = sum(q.get("past", {}).get("same", False) for q in d["items"])
+    W = d.get("water")
+    head = f"{out}　{out.stat().st_size / 1e3:.0f} KB，{len(d['sheets'])} 張圖，"
+    asks = f"題目 {len(d['items'])} 題：{'、'.join(f'{k} {kinds[k]}' for k in ORDER if kinds[k])}" + (
+        f"，其中 {kept} 題上次確認過、沒有再動" if kept else ""
+    )
+    if short:
+        bad = sum(not ok for ok, _ in d["checks"])
+        return (
+            head
+            + asks
+            + (f"，放水 {len(W['scenes'])} 種情況" if W else "，**放水沒有跑**" if d.get("dry") else "")
+            + (f"，**{bad} 件先看**" if bad else "")
+        )
+    L = [f"{head}{len(d['ents'])} 個物件，版本 {d['ver']}", "  " + asks]
+    if n := sum(bool(q.get("auto")) for q in d["items"]):
+        L.append(f"  程式從圖上讀出來的 {n} 題：圖上「待設計者決定」的每一條、放水發現的，不用另外寫")
+    if d["since"]:
+        L.append(f"  跟 {d['since']['say']} 比，改了 {d['since']['n']} 個地方")
+    L.append(
+        f"  數字：程式對過 {len(d['nums']['ok'])} 個，CAD 自己量的 {len(d['nums']['dim'])} 個，沒有程式對過的 {len(d['nums']['no'])} 個"
+    )
+    if d.get("kept"):
+        L.append(f"  送審的這一版留了一份在 .審圖/（{d['kept'] / 1e3:.0f} KB），下次改完再審，只會問改到的")
+    from verify import few
+
+    how = "網頁上都有，或用 cad.py check 圖 --all"
+    L += few(["  注意　" + t for ok, t in d["checks"] if not ok], how=how)
+    L += few(["  看一下　" + w.removeprefix("要看一下：") for w in warn], how=how)
+    return "\n".join(
+        [
+            *L,
+            f"  其他 {sum(ok for ok, _ in d['checks'])} 項程式查過沒問題"
+            + (f"，{len(d['known'])} 項已知不改" if d["known"] else ""),
+        ]
+    )
+
+
+def one(job):
+    """一張圖一頁。一次做好幾張的時候，每張在自己的程序裡做；一張做不出來，別張照做。"""
+    path, kw, short = job
+    try:
+        return True, tell(*make(path, **kw), short)
+    except (Stop, ValueError, FileNotFoundError, ezdxf.DXFError) as e:
+        return False, f"{path}：沒有產生審圖頁：{e}" if Path(path).exists() else f"找不到 {path}"
 
 
 def main(argv=None):
     a = argparse.ArgumentParser(
         prog="cad.py review", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    a.add_argument("dxf", metavar="圖.dxf", help="要給人審的圖")
+    a.add_argument(
+        "dxf", nargs="+", metavar="圖", help="DXF 或 DWG，可以一次給好幾張；給資料夾就把裡面的圖都做，一張一頁"
+    )
     for k, m, h in (
         ("--since", "v3", "跟哪一版比（也可以是另一個檔），不寫就是上次有人看過的那一版，寫「無」就不比"),
-        ("--items", "review.json", "題目，不寫就用圖旁邊的"),
+        ("--items", "review.json", "另外要問的題目，不寫就用圖旁邊的；沒有也可以"),
         ("--notes", "notes.md", "假設和疑問，不寫就用圖旁邊的"),
         ("--need", "需求資料夾", "不寫就用圖旁邊的 需求/ 或 input/"),
         ("--brief", "需求.md", "需求說明是哪一個檔，不寫就自己在需求資料夾裡找"),
         ("--title", "名稱", "網頁的標題，不寫就用工程名稱"),
     ):
         a.add_argument(k, default="", metavar=m, help=h)
-    a.add_argument("-o", "--out", metavar="網頁或資料夾", help="存到哪裡，不寫就是圖旁邊的 review.html")
+    a.add_argument("-o", "--out", metavar="網頁或資料夾", help="存到哪裡，不寫就是圖旁邊的 圖名_審圖.html")
     a = a.parse_args(argv)
-    try:
-        out, d, warn = make(a.dxf, a.items, a.brief, a.notes, a.title, a.need, a.since, a.out)
-    except Stop as e:
-        print(f"沒有產生審圖頁：{e}", file=sys.stderr)
+    from read import ours
+    from records import spread
+
+    F = [f for d in a.dxf for f in (ours(d) if Path(d).is_dir() else [Path(d)])]
+    if not F:
+        print(f"{'、'.join(a.dxf)} 裡面沒有圖", file=sys.stderr)
         return 1
-    kinds = Counter(q["type"] for q in d["items"])
-    kept = sum(q.get("past", {}).get("same", False) for q in d["items"])
-    print(
-        f"{out}　{out.stat().st_size / 1e3:.0f} KB，{len(d['sheets'])} 張圖，{len(d['ents'])} 個物件，版本 {d['ver']}\n  題目：{'、'.join(f'{k} {kinds[k]}' for k in ORDER if kinds[k])}"
-        + (f"，其中 {kept} 題上次確認過、沒有再動" if kept else "")
-        + (f"\n  跟 {d['since']['say']} 比，改了 {d['since']['n']} 個地方" if d["since"] else "")
-        + f"\n  數字：程式對過 {len(d['nums']['ok'])} 個，CAD 自己量的 {len(d['nums']['dim'])} 個，沒有程式對過的 {len(d['nums']['no'])} 個"
-    )
-    [print("  注意　" + t) for ok, t in d["checks"] if not ok]
-    [print("  看一下　" + w.removeprefix("要看一下：")) for w in warn]
-    print(
-        f"  其他 {sum(ok for ok, _ in d['checks'])} 項程式查過沒問題"
-        + (f"，{len(d['known'])} 項已知不改" if d["known"] else "")
-    )
-    return 0
+    if len(F) > 1 and (a.items or a.out or a.title):
+        print("--items、--out、--title 只能用在一張圖", file=sys.stderr)
+        return 2
+    kw = {k: getattr(a, k) for k in ("items", "brief", "notes", "title", "need", "since", "out")}
+    R = spread(one, [(str(f), kw, len(F) > 1) for f in F])
+    for ok, t in R:
+        print(t, file=sys.stdout if ok else sys.stderr)
+    return int(not all(ok for ok, _ in R))
 
 
 if __name__ == "__main__":

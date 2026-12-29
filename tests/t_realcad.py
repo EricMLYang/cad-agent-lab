@@ -6,8 +6,9 @@ from pathlib import Path
 R = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(R / "tools"))
 T = Path(tempfile.mkdtemp()).resolve()
-mine = os.environ.get("CAD_ENGINE")
 import shutil, ezdxf, realcad as C, index
+
+mine = next((str(p) for k, p in C.engines() if k == "opencad"), None)
 
 index.CACHE = T / "cache"
 r = []
@@ -33,6 +34,12 @@ say(
     (a, b, c),
 )
 os.environ.pop("CAD_ENGINE")
+C.HERE = T
+say(
+    ("opencad", T / "OpenCADStudio.app/Contents/MacOS/OpenCADStudio") in C.engines(),
+    "放在 .cad/ 的自己找得到，不用設環境變數",
+)
+C.HERE = T / "沒有"
 s = C.script(Path("C:/t"))
 say(
     "vla" not in s
@@ -150,6 +157,56 @@ if mine and shutil.which("pdftotext"):  # 真的開：一張好的，一張故�
         g["ok"] and g.get("in_model") == 2 and len(g["sheets"]) == 2 and not any(x.get("blank") for x in g["sheets"]),
         "真的 CAD：圖框在模型空間的，一個圖框印成一張",
         C.say(g),
+    )
+
+    # 對方拿我們的 DWG，在真的 CAD 裡改完另存再寄回來：開了存、存了開 5 次不能變樣；改了哪四處，要剛好列得出來
+    import dwg, dxf_diff
+
+    def back(c):
+        w = T / f"寄回來_{c[:2]}"
+        w.mkdir()
+        [shutil.copy(x, w) for x in (R / "cases" / c).glob("*.dwg")]
+        shutil.copy(R / "cases" / c / "output.dxf", w)
+        dwg.to_dwg(w / "output.dxf", last := w / "output.dwg")
+        n = 0
+        for i in range(6):
+            o = C.OpenCad(Path(mine), w)
+            try:
+                d = o("open", path=str(last))["state"]["document_id"]
+                n += len(
+                    [x for x in o("audit", document_id=d).get("issues") or [] if x.get("severity", "error") == "error"]
+                )
+                if i == 5:  # 移兩個、換圖層一個、刪一個
+                    E = [e for e in o("query", document_id=d)["entities"] if e.get("space") == "*Model_Space"]
+                    L = [e["handle"] for e in E if e["type"] in ("Line", "LwPolyline")]
+                    m = [[e["handle"] for e in E if e["type"] in ("Text", "MText")][3], L[5]]
+                    o("entities_transform", document_id=d, handles=m, vector=[0.37, 0, 0])
+                    o("entities_set", document_id=d, handles=[L[9]], layer="0")
+                    o("entities_delete", document_id=d, handles=[L[13]])
+                last = w / f"s{i}.dwg"
+                o("save_verified", document_id=d, path=str(last), target_format="dwg", target_version="2018")
+            finally:
+                o.close()
+        a, b = (dxf_diff.compare(w / "output.dxf", w / f"s{i}.dwg") for i in (4, 5))
+        return (
+            n == 0
+            and not (a["changed"] or a["deleted"] or a["added"] or a["settings"])
+            and {str(h) for h in b["changed"]} == {*m, L[9]}
+            and [str(h) for h in b["deleted"]] == [L[13]]
+            and not b["added"],
+            (c, n, len(a["changed"]), list(b["changed"]), list(b["deleted"]), m, L[9], L[13]),
+        )
+
+    with ThreadPoolExecutor(4) as X:
+        q = [
+            *X.map(
+                back, ("01_house/opus56", "02_channel/opus56_r2", "03_detention/opus56_r2", "04_site_drainage/opus56")
+            )
+        ]
+    say(
+        all(x for x, _ in q),
+        "真的 CAD：四套 DWG 開存 5 次不變樣；在裡面改四處再存，剛好列出那四處",
+        [y for x, y in q if not x],
     )
 else:
     print("略過 真的開一次（這台電腦沒有 CAD，或沒有設 CAD_ENGINE）")

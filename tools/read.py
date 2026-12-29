@@ -252,6 +252,29 @@ class Reader:
                 out.append((n, float(P[0]), float(P[1])))
         return out
 
+    def unseen(s, rows):
+        """模型裡的這些物件，哪些每個視窗都印不出來。外框離每個視窗都遠的一次算完，碰得到視窗的才一個一個細看：27 萬個物件從一分多鐘變成一兩秒，答案一樣。"""
+        if not rows:
+            return []
+        P = np.array(
+            [
+                (r["x"], r["y"], *((r["x"], r["y"]) * 2 if r["x0"] is None else (r["x0"], r["y0"], r["x1"], r["y1"])))
+                for r in rows
+            ],
+            float,
+        )
+        lo, hi, near = np.minimum(P[:, :2], P[:, 2:4]), np.maximum(P[:, :2], P[:, 4:]), np.zeros(len(P), bool)
+        for _, v in s.views:
+            b, (cx, cy), k, t = v["box"], v["center"], v["scale"], math.radians(v["twist"])
+            u = np.array([(x, y) for x in (b[0] - b[2], b[2] - b[0]) for y in (b[1] - b[3], b[3] - b[1])]) / 2 / k + (
+                cx,
+                cy,
+            )
+            c, n = math.cos(t), math.sin(t)  # 視窗四個角在模型裡的位置，跟 to_paper 反過來
+            q = np.c_[u[:, 0] * c + u[:, 1] * n, u[:, 1] * c - u[:, 0] * n] + v["target"][:2]
+            near |= ((lo <= q.max(0) + 1e-6) & (hi >= q.min(0) - 1e-6)).all(1)
+        return [r for r, k in zip(rows, near) if not k or not s.printed(r)]
+
     @staticmethod
     def side(x, y, b):
         i, j = ((3 * (v - lo) / max(hi - lo, 1e-9)) for v, lo, hi in ((x, b[0], b[2]), (y, b[1], b[3])))
@@ -1877,13 +1900,8 @@ class Reader:
             out["odd"].append(f"{s.m['far']} 條線離圖很遠")
         if h := [l for l, i in L.items() if not i["on"]]:
             out["odd"].append(f"關著或凍結的圖層 {len(h)} 個：{'、'.join(h[:5])}")
-        if s.views and (
-            o := sum(
-                1
-                for r in s.rows("space = 'Model' and vis = 1 and parent is null and ref is null and x is not null")
-                if not s.printed(r) and not s.block(r["x"], r["y"])
-            )
-        ):
+        inner = "space = 'Model' and vis = 1 and parent is null and ref is null and x is not null"
+        if o := sum(not s.block(r["x"], r["y"]) for r in s.unseen(s.rows(inner))) if s.views else 0:
             out["odd"].append(f"模型裡有 {o} 個物件印不出來（在每個視窗外面，或圖層在視窗裡凍結）")
         if s._bub:
             out["axes"] = [
@@ -2586,6 +2604,16 @@ def plain(R, r):
     if isinstance(r, (list, tuple)):
         return [plain(R, v) for v in r]
     return r.item() if isinstance(r, np.generic) else r
+
+
+# ---------------- 說明欄 ----------------
+def clauses(text):
+    """一段說明拆成一條一條：[(編號, 內容)]。沒有編號的整段算一條，編號是空的。一句話斷成兩行的接回去。"""
+    P = re.split(r"(?:^|(?<=[\s。？?]))(?=(?:\d{1,2}[.、](?!\d)|[①-⑳]|[（(]\d{1,2}[)）]))", text)
+    wide = r"[^\x00-\x7F]"
+    P = [re.sub(r"\s+", " ", re.sub(rf"(?<={wide})\s*\n\s*(?={wide})", "", p)).strip() for p in P]
+    P = [p for p in P if p]
+    return [(m[1] if (m := re.match(r"[（(]?(\d{1,2}|[①-⑳])", p)) and len(P) > 1 else "", p) for p in P]
 
 
 # ---------------- 一整個資料夾 ----------------

@@ -46,7 +46,10 @@ sys.path.insert(0, str(R / "tools"))
 import dxf_diff
 from records import Dxf
 
-for f in (D, R / "cases/04_site_drainage/opus56/output.dxf"):
+for f in (
+    D,
+    *(R / "cases" / c / "output.dxf" for c in ("01_house/opus56", "02_channel/opus56_r2", "04_site_drainage/opus56")),
+):
     w = T / (f.parents[1].name + ".dwg")
     dwg.to_dwg(f, w)
     d = dxf_diff.compare(Dxf.open(f), Dxf.open(w))
@@ -115,6 +118,7 @@ for name, f, word in (
         "halign",
     ),
     ("引線文字變純黑", lambda b: setattr(M(b).query("MULTILEADER")[0].context.mtext, "color", -1040187392), "字的顏色"),
+    ("引線的線變成跟著圖層", lambda b: M(b).query("MULTILEADER")[0].dxf.set("leader_line_color", 3), "線的顏色"),
     ("尺寸換了樣式", lambda b: M(b).query("DIMENSION")[0].dxf.set("dimstyle", "D20"), "dimstyle"),
     ("圖層顏色變了", lambda b: b.layers.get("排水設施").dxf.set("color", 7), "color"),
     ("上下順序變了", swap, "上下順序"),

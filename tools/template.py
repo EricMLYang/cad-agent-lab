@@ -496,6 +496,8 @@ def make(src, out):
     from preview import render
 
     out = Path(out)
+    if not Path(src).is_file():  # 檔名打錯，不要留下空的資料夾
+        raise FileNotFoundError(2, "沒有這個檔", str(src))
     out.mkdir(parents=True, exist_ok=True)
     to = out / "範本.dxf"
     if Path(src).suffix.lower() in (".dwg", ".dwt"):

@@ -46,8 +46,8 @@ class Vault:
         self.git("init", "-q", "-b", "main")
         (self.dir / ".git/info/attributes").write_text("* -text\n")
         (self.dir / ".git/info/exclude").write_text(
-            "*.bak\n*.dwl\n*.dwl2\n*.sv$\n~$*\n.DS_Store\n交付/\n"
-        )  # 換行不准改；AutoCAD 的鎖定檔不存
+            "*.bak\n*.dwl\n*.dwl2\n*.sv$\n~$*\n.DS_Store\n交付/\n.審圖/\n"
+        )  # 換行不准改；AutoCAD 的鎖定檔、審圖頁的留底不存
 
     def ignore(self, line):
         """不存進版本的東西，加一行。"""

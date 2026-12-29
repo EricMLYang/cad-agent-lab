@@ -74,7 +74,7 @@ SAFE = {
     "frozen_layers",
     "block_color",
     "text_color",
-    "leader_line_color",
+    "leader_line_color",  # 這兩個在 facts() 換算成同一種寫法再比
     "extrusion",
     "proxy_graphic",
     "pixel_size",
@@ -225,6 +225,7 @@ def facts(e):
         c = e.context
         m = c.mtext
         x["引線"] = [[[val(v) for v in l.vertices] for l in r.lines] + [val(r.last_leader_point)] for r in c.leaders]
+        x["線的顏色"] = color(e.dxf.get_default("leader_line_color"))
         if m:
             x |= {
                 "文字": m.default_content,
@@ -345,8 +346,10 @@ def fixes(doc):
             yield f"箭|{h}|{e.dxf.get('has_arrowhead', 1)}"
         elif t == "HATCH":
             yield f"填|{h}|{e.dxf.get('hatch_style', 0)}"
-        elif t == "MULTILEADER" and e.context.mtext:
-            yield f"引|{h}|{e.context.mtext.color}|{e.context.mtext.bg_color}"
+        elif t == "MULTILEADER":
+            yield f"線|{h}|{e.dxf.get_default('leader_line_color')}"
+            if e.context.mtext:
+                yield f"引|{h}|{e.context.mtext.color}|{e.context.mtext.bg_color}"
 
 
 def header(doc):

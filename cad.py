@@ -12,6 +12,7 @@
   new 案子          開一個案子的資料夾
   edit 圖 改.py -m "改了什麼" --only 範圍      改圖。做完才存，動到範圍外就整個不算，自動存版本
   check 圖          一次跑完所有檢查；給案子的資料夾就全部查。--real 加上用真的 CAD 開一次
+  pour 圖           照圖上的數字放水：積水、滿出來、塞住、倒灌各會怎樣。--try 孔口直徑=0.10 看改了會怎樣
   audit 圖          另外開兩個 agent 各審一次。會花模型費用，先問使用者
   known 圖 3 --why  第 3 項看過了、不改，寫下理由
   preview 圖        整張轉成圖片或 PDF
@@ -48,6 +49,7 @@ RUN = {  # 指令：(tools/ 裡的哪一支, 哪個函式)
     "edit": ("vault", "main_edit"),
     "check": ("verify", "main"),
     "known": ("verify", "main_known"),
+    "pour": ("pour", "main"),
     "real": ("realcad", "main"),
     "review": ("review_page", "main"),
     "reply": ("ledger", "main_reply"),
@@ -68,7 +70,9 @@ RUN = {  # 指令：(tools/ 裡的哪一支, 哪個函式)
 }
 
 
-ONE = "what near in trace measure table look layers sql edit known real review reply record cloud dwg preview audit".split()  # 一次給一張圖的
+ONE = (
+    "what near in trace measure table look layers sql edit known pour real record cloud dwg preview audit".split()
+)  # 一次給一張圖的
 
 
 def single(v, rest):

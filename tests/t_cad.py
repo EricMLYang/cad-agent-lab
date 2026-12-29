@@ -73,12 +73,16 @@ with ThreadPoolExecutor(8) as X:  # 每個指令都要接得到，而且說明�
                 ("review", T / "沒有.dxf"),
                 ("clean", T / "沒有.dxf", "a.csv", "b.dxf"),
                 ("preview", T / "沒有.dxf"),
+                ("base", T / "沒有.dwg", T / "空的一"),
+                ("template", T / "沒有.dwg", T / "空的二"),
             ],
         )
     )
     say(
-        all(c and "Traceback" not in e for c, _, e in q) and "find" in q[0][2],
-        "打錯、檔不存在、沒存過版本：說得出原因，不是一堆程式碼",
+        all(c and "Traceback" not in e and "Errno" not in e for c, _, e in q)
+        and "find" in q[0][2]
+        and not [p for p in T.rglob("*") if p.name.startswith(("沒有", "空的"))],
+        "打錯、檔不存在、沒存過版本：說得出原因，不是一堆程式碼，也不留下空的資料夾",
         [(c, e[-160:]) for c, _, e in q],
     )
 
@@ -108,6 +112,19 @@ say(
     and "內容不一樣" in o,
     "對方給的可以是整個資料夾；同名的檔不會互相蓋掉，會說放在哪",
     o + e,
+)
+plain = (T / "丙/case.toml").read_text(encoding="utf-8")
+(T / "水保.md").write_text("要交：排水與水土保持設施 配置平面圖\n", encoding="utf-8")
+c, o, e = run("new", T / "戊", "--from", T / "水保.md")
+q = run("domain", T / "戊")
+say(
+    c == 0
+    and 'domains = ["tw-site-drainage", "tw-soil-water"]' in (T / "戊/case.toml").read_text(encoding="utf-8")
+    and "自動選的" in o
+    and "case.toml 寫的" in q[1]
+    and "# domains" in plain,
+    "需求寫了是水保案子，開案時就選好那一包，寫在 case.toml；認不出來的不亂選",
+    o + e + q[1][:200],
 )
 (T / "x.zip").write_bytes(b"PK\x03\x04")
 say(run("new", T / "丁", "--from", T / "x.zip")[0] == 2 and not (T / "丁").exists(), "壓縮檔先擋，不會開一半")
@@ -185,10 +202,10 @@ say(c == 1 and "沒有產生" in e and "EL.99.00" in e, "圖改了、題目沒�
 t = (W / "review.json").read_text(encoding="utf-8")
 (W / "review.json").write_text(t.replace("EL.99.00", "EL.98.90"), encoding="utf-8")
 c, o, e = run("review", f, "--since", "v1")
-say(c == 0 and "改動 1" in o and (W / "review.html").stat().st_size > 20000, "產生審圖頁，跟 v1 比", o + e)
+say(c == 0 and "改動 1" in o and (W / "圖_審圖.html").stat().st_size > 20000, "產生審圖頁，跟 v1 比", o + e)
 import ledger
 
-d = ledger.from_html(W / "review.html")
+d = ledger.from_html(W / "圖_審圖.html")
 (W / "審查紀錄.json").unlink()
 A = "\n".join(
     f"{q['id']}. {q['q']}\n   → {'有問題：再降' if q['type'] == '改動' else q['answers'][0][0]}" for q in d["items"]
@@ -258,7 +275,7 @@ Y = T / "一張"
 c, o, e = run("what", Y, "溝底")
 say(c == 0 and "用 圖.dxf" in e and "22.72" in o, "給案子的資料夾，裡面只有一張圖就用那一張", o + e)
 (Y / "圖2.dxf").write_bytes(good)
-C = [run(*a) for a in (("what", Y, "溝底"), ("review", Y), ("edit", Y, "-", "-m", "改"), ("audit", Y, "--dry"))]
+C = [run(*a) for a in (("what", Y, "溝底"), ("edit", Y, "-", "-m", "改"), ("audit", Y, "--dry"))]
 say(
     all(c == 2 and "圖.dxf、圖2.dxf" in e and "Traceback" not in e for c, _, e in C),
     "不只一張：列出來讓人挑，不噴錯誤訊息",

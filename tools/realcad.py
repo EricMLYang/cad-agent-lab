@@ -1,6 +1,6 @@
 """用真的 CAD 開圖：打不打得開、有沒有錯、存一次掉了什麼、參照找不找得到、印出來字有沒有疊在一起。自己算得再準，也代替不了真的開一次。
-用法：python cad.py real 圖.dxf [--out 資料夾] [--json]      --which 看這台電腦有哪些 CAD；--get 資料夾 下載免費的 OpenCAD Studio（只有 Apple 晶片的 Mac 核對過）
-有 --out 就留下真的印出來的 PDF（AutoCAD 還會留下整串訊息）。CAD 自己找，要指定就設環境變數 CAD_ENGINE。圖和參照先複製到暫存資料夾再開，原檔不動；macOS 上還會斷網，也讀不到你的個人資料夾。
+用法：python cad.py real 圖.dxf [--out 資料夾] [--json]      --which 看這台電腦有哪些 CAD；--get 下載免費的 OpenCAD Studio 到 .cad/，下載一次就好（只有 Apple 晶片的 Mac 核對過）
+有 --out 就留下真的印出來的 PDF（AutoCAD 還會留下整串訊息）。CAD 自己找（repo 的 .cad/、裝好的 App），要指定就設環境變數 CAD_ENGINE。圖和參照先複製到暫存資料夾再開，原檔不動；macOS 上還會斷網，也讀不到你的個人資料夾。
 試過的只有 OpenCAD Studio 2026.53（GPL-3.0，另外執行，不跟這個 repo 綁在一起）。Windows 的 AutoCAD 照官方說明寫好了，還沒有人試過，第一次跑請加 --out，看那份 txt 停在哪一步。OpenCAD 沒問題，不等於 AutoCAD 沒問題，報告裡會寫是哪一套開的。"""
 
 import argparse, glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tempfile, time
@@ -14,6 +14,7 @@ GET = (
     "38f8b8d6c116677f7a05f3d1c7284e5d281e34856a4c87078e768de59c6f7dbd",
 )
 MM = 25.4 / 72  # PDF 的 1 點是多少公釐
+HERE = Path(__file__).resolve().parents[1] / ".cad"  # 下載的 CAD 放這裡，不進 git，之後每次都用得到
 
 
 class NoCad(Exception):
@@ -36,7 +37,7 @@ def engines():
     ]
     found += [
         ("opencad", p)
-        for p in (Path("/Applications/OpenCADStudio.app") / app, Path.home() / "Applications/OpenCADStudio.app" / app)
+        for p in (d / "OpenCADStudio.app" / app for d in (HERE, Path("/Applications"), Path.home() / "Applications"))
         if p.is_file()
     ]
     w = shutil.which("OpenCADStudio")
@@ -62,7 +63,9 @@ def fetch(folder):
         ["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", m, f], check=True, capture_output=True
     )
     try:
-        subprocess.run(["cp", "-R", m / "OpenCADStudio.app", d], check=True)
+        subprocess.run(  # 壓縮著放，照樣能執行：686 MB 變 293 MB
+            ["ditto", "--noclone", "--hfsCompression", m / "OpenCADStudio.app", d / "OpenCADStudio.app"], check=True
+        )
     finally:
         subprocess.run(["hdiutil", "detach", m], capture_output=True)
         f.unlink()
@@ -408,7 +411,7 @@ def run(path, out=None, engine=None):
     E = [engine] if engine else engines()
     if not E:
         raise NoCad(
-            "這台電腦沒有找到能用指令操作的 CAD。裝了 AutoCAD 的 Windows 會自己找到；Mac 可以先跑 python cad.py real --get 資料夾，再把 CAD_ENGINE 設成下載的 App"
+            "這台電腦沒有找到能用指令操作的 CAD。裝了 AutoCAD 的 Windows 會自己找到；Mac 可以先跑 python cad.py real --get，下載一次就好"
         )
     import dxf_diff, handoff_check, pages, preview
     from records import Dxf
@@ -558,12 +561,24 @@ def main(argv=None):
     a.add_argument("--out", metavar="資料夾", help="留下真的 CAD 印出來的 PDF 和訊息")
     a.add_argument("--json", action="store_true", help="給程式讀的")
     a.add_argument("--which", action="store_true", help="只看這台電腦找得到哪些 CAD")
-    a.add_argument("--get", metavar="資料夾", help="下載免費的 OpenCAD Studio 到這裡，約 300 MB")
+    a.add_argument(
+        "--get",
+        nargs="?",
+        const=str(HERE),
+        metavar="資料夾",
+        help="下載免費的 OpenCAD Studio，約 300 MB；不寫就放 .cad/",
+    )
     a = a.parse_args(argv)
     try:
         if a.get:
             print(
-                f"下載好了：{fetch(a.get)}\n用之前：export CAD_ENGINE={Path(a.get).resolve() / 'OpenCADStudio.app'}\n裝起來約 700 MB，用完可以整個刪掉。它沒有經過 Apple 驗證，所以只用指令開，而且斷網。"
+                f"下載好了：{fetch(a.get)}\n"
+                + (
+                    "之後會自己找到，不用再下載。"
+                    if Path(a.get).resolve() == HERE
+                    else f"用之前：export CAD_ENGINE={Path(a.get).resolve() / 'OpenCADStudio.app'}\n"
+                )
+                + "約佔 300 MB，不要用了整個刪掉就好。它沒有經過 Apple 驗證，所以只用指令開，而且斷網。"
             )
             return 0
         if a.which or not a.dxf:

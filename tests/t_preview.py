@@ -176,6 +176,31 @@ n += 1
 ok += got
 print("OK " if got else "錯 ", "填充線轉兩次一模一樣")
 
+# 行距「至少」遇到中文，真 CAD 會撐開（量到 1.842 倍字高），「固定」是 1.667 倍。轉圖和審圖頁要一樣，不然字疊到下面的東西看不出來
+import review_page
+
+d = ezdxf.new("R2018", setup=True)
+p = d.layouts.get("Layout1")
+p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
+q = {"char_height": 5, "attachment_point": 1}
+H = [
+    p.add_mtext(
+        "國\\P國\\P國\\P國\\P國", dxfattribs=q | {"insert": (50 + 60 * i, 250), "line_spacing_style": s}
+    ).dxf.handle
+    for i, s in enumerate((1, 2))
+]
+d.saveas(T / "gap.dxf")
+g = review_page.drawn_from(T / "gap.dxf")
+box = {g.ents[i][0]: b for i, b in g.views[0][1].items()}
+page = [(box[h][3] - box[h][1]) / 100 for h in H]
+a = np.asarray(Image.open(pv.render(T / "gap.dxf", T / "gap", 200)[0]).convert("L")) < 128
+k = 200 / 25.4
+png = [np.ptp(np.flatnonzero(a[:, int((45 + 60 * i) * k) : int((75 + 60 * i) * k)].any(1))) / k for i in (0, 1)]
+got = abs(page[0] - page[1] - 4 * 5 * (1.842 - 5 / 3)) < 0.1 and np.allclose(page, png, atol=0.3)
+n += 1
+ok += got
+print("OK " if got else "錯 ", "中文的行距照真 CAD 撐開，審圖頁和轉圖一樣", "" if got else (page, png))
+
 # 減色：灰的、黑的東西很多時，面積小的顏色也要留著原來的樣子
 import numpy as np
 from PIL import Image

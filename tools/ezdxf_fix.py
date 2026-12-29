@@ -1,14 +1,15 @@
-"""ezdxf 1.4.5 轉圖的五個毛病在這裡補，preview.py 和 review_page.py 共用。
+"""ezdxf 1.4.5 轉圖的六個毛病在這裡補，preview.py 和 review_page.py 共用。
 1. 視窗裡的線型比例算反，虛線會密到像實線。
 2. 文字的遮罩（跟背景同色）完全不畫，圖上會看到線穿過字，AutoCAD 裡其實不會。
 3. 圖塊（包括外部參照）所在的圖層凍結時，應該整塊看不到，它照樣畫。只是關閉的話，塊裡別層的東西本來就還在。
 4. 填充線的起點它會加一點亂數，同一張圖每次轉出來都差一點點，沒辦法拿畫面證明「別的都沒動」。
-5. 填色時哪個圈是洞，它只比外框，「配置」「西側」「圓」的口會整個塗黑。"""
+5. 填色時哪個圈是洞，它只比外框，「配置」「西側」「圓」的口會整個塗黑。
+6. 每一個視窗都把整個模型空間重畫一次，框外看不到的也畫。大樓圖一張圖紙十幾個視窗，要等好幾分鐘。"""
 
 import copy, math
 import numpy as np
 import shapely
-from ezdxf import npshapes
+from ezdxf import bbox, npshapes
 from ezdxf.addons.drawing.frontend import UniversalFrontend
 from ezdxf.addons.drawing.pipeline import RenderPipeline2d
 from ezdxf.colors import aci2rgb
@@ -43,10 +44,55 @@ def orient(paths):
 npshapes.orient_paths = orient
 
 
+EVERYWHERE = (-math.inf, -math.inf, math.inf, math.inf)
+
+
+def extent(e):
+    """一個物件最遠畫到哪：(左, 下, 右, 上)，寧可大不要小。說不準的回整個平面，就是一定要畫。"""
+    t = e.dxftype()
+    try:
+        if t == "LINE":
+            (a, b, _), (c, d, _) = e.dxf.start, e.dxf.end
+            return min(a, c), min(b, d), max(a, c), max(b, d)
+        if t in ("TEXT", "MTEXT") and tuple(e.dxf.extrusion) == (0, 0, 1):
+            _, h, _, (x, y, w, k, _) = words(e)  # 字寬是用估的，所以四邊各放大一倍再多兩個字高
+            r = 2 * math.hypot(w, k) + 2 * h
+            return x - r, y - r, x + r, y + r
+        b = bbox.extents((e,), fast=True)
+        if b.has_data:
+            m = 0.01 * max(b.size.x, b.size.y)
+            return b.extmin.x - m, b.extmin.y - m, b.extmax.x + m, b.extmax.y + m
+    except Exception:
+        pass
+    return EVERYWHERE
+
+
+def framed(doc, x0, y0, x1, y1):
+    """模型空間裡，這個框看得到的物件，照原本的順序。外框一個檔只算一次，第二個視窗起就很快。"""
+    L = list(doc.modelspace())
+    got = doc.__dict__.get("_extents")
+    if got is None or len(got) != len(L):
+        got = doc.__dict__["_extents"] = np.array([extent(e) for e in L]).reshape(-1, 4)
+    ok = (got[:, 0] <= x1) & (got[:, 2] >= x0) & (got[:, 1] <= y1) & (got[:, 3] >= y0)
+    return [L[i] for i in np.flatnonzero(ok | np.isnan(got).any(1))]
+
+
 class Pipe(RenderPipeline2d):
     """照 AutoCAD：PSLTSCALE 1 的虛線在紙上固定長度，0（follow）的跟著圖的比例縮放。"""
 
     follow = False
+
+    def draw_viewport(self, vp, layout_ctx, bbox_cache=None):
+        """只畫這個視窗框得到的。"""
+        if vp.doc is None:
+            return
+        try:
+            limits = vp.get_modelspace_limits()
+        except ValueError:  # 視窗的比例算不出來
+            return
+        if self.enter_viewport(vp):
+            self.draw_entities(layout_ctx.from_viewport(vp), framed(vp.doc, *limits))
+            self.exit_viewport()
 
     def get_vp_ltype_scale(self):
         return self.current_vp_scale if self.follow else 1.0

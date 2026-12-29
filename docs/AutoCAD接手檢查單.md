@@ -10,7 +10,11 @@
 
 有空再開第四個，不算在過不過裡：[建築基地排水](../cases/04_site_drainage/opus56/)。`output.dxf` 要跟三個 `base_*.dwg` 放在同一個資料夾，那三個 DWG 是我們的程式轉的。看兩件事：三份底圖有沒有都出來、位置對不對；單獨打開 `base_arch.dwg`，有沒有跳錯誤或少東西。
 
+先寫下用的是哪一年的 AutoCAD、哪一版 Windows，之後才能跟別的版本比。
+
 ## 打開
+
+打開 DWG 時如果提醒「不是 Autodesk 的軟體存的」，是正常的，因為是我們的程式轉的；在 AutoCAD 存一次就不會再出現（[Autodesk 的說明](https://www.autodesk.com/blogs/autocad/trusteddwg-exploring-features-benefits-autocad/)）。要求**修復**才是有問題。
 
 1. 有沒有跳錯誤或要求修復？打 `AUDIT`，有幾個錯？
 2. 中文有沒有變問號或方框？字有沒有壓到線？（預覽用的是替代字型，沒驗過微軟正黑體）

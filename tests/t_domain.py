@@ -76,6 +76,8 @@ at = "第 9 條"
 kind = "會淹死人"
 q = "深水區有標嗎？"
 answers = [["有", 0], ["沒有", 1]]
+source = "rule"
+at = "第 12 條"
 """,
     """def chairs(S, T, count):
     L = [t[2] for t in S.txt if "救生椅" in t[3]]; count.hit("救生椅", *L); return [] if L else ["整套圖沒有救生椅"]
@@ -154,6 +156,10 @@ say(
     and domain.fit(C / "a.dxf", ["A-01"]).ids == ["tw-base", "tw-site-drainage"],
     "沒指定的，看圖名認得出來就自動加上",
 )
+say(
+    domain.fit(C / "a.dxf", ["D-01 基地排水平面圖"]).picked and not domain.fit(C / "a.dxf", ["A-01"]).picked,
+    "圖上的字就是預設的那一種，當作選過，該附的圖才會查；認不出來的不算",
+)
 
 
 def err(text):
@@ -171,6 +177,36 @@ say(
 )
 say("格式不對" in err("words = [["), "寫壞了會說哪裡壞")
 say("不認得的欄位" in err("wrods = []\n") and "寫法" in err("mine = '('\n"), "欄位打錯字、寫法不對都抓得到")
+SRC = '[[source]]\nid = "s"\nname = "手冊"\nurl = "https://example.com"\nread = 2026-12-01\n'
+say(
+    "不認得「放水水」" in err('[[ask]]\nkind = "a"\nq = "b？"\nby = "放水水"\n')
+    and "when 寫得不對" in err('[[ask]]\nkind = "a"\nq = "b？"\nwhen = "("\n')
+    and "少了 kind" in err('[[ask]]\nq = "b？"\n')
+    and not err('[[ask]]\nkind = "a"\nq = "b？"\nby = "碰撞"\nwhen = "溝|池"\nsource = "self"\n'),
+    "審圖頁的題目：by 打錯、when 寫壞、少了種類都會說",
+)
+Q = '[[ask]]\nkind = "a"\nq = "b？"\n'
+say(
+    "沒寫 source" in err(Q)
+    and "see 寫得不對" in err(Q + 'source = "self"\nsee = "("\n')
+    and "不在 [[source]] 裡" in err(Q + 'source = "zz"\n')
+    and "每一張圖都會問" in err(Q + 'source = "self"\nunless = ["地下水"]\n')
+    and "每一張圖都會問" in err(Q + 'source = "self"\nwhen = "池"\nunless = "地下水"\n')
+    and not err(Q + 'source = "self"\nwhen = "池"\nunless = ["地下水"]\nsee = "剖面"\n')
+    and not err(Q + "open = true\n"),
+    "題目要寫為什麼問；「圖上沒提到的」少了條件會每張都問，也會說",
+    err(Q),
+)
+say(
+    "「孔徑」程式用不到" in err('[pour]\nread = ["孔口 φ{孔徑}"]\n')
+    and "沒有 {名字}" in err('[pour]\nread = ["孔口 φ12"]\n')
+    and "要有 v" in err('[pour]\nread = ["池底 EL.{池底}"]\n[pour.assume]\n"堰係數" = { v = 1.7 }\n')
+    and "會分不清" in err('[pour]\nread = ["池底 EL.{池底}"]\n[pour.same]\n"滿水位" = ["HWL"]\n"外水位" = ["H.W.L."]\n')
+    and "不認得的欄位 raed" in err("[pour]\nraed = []\n")
+    and not err('[pour]\nread = ["池底 EL.{池底}"]\n[pour.assume]\n"堰係數" = { v = 1.7, source = "s" }\n' + SRC),
+    "放水的寫法：名字打錯、常用值沒出處、一個叫法算兩樣東西，都過不了關",
+    err('[pour]\nread = ["孔口 φ{孔徑}"]\n'),
+)
 shutil.rmtree(T / "包/bad")
 try:
     domain.load(["沒這包"])

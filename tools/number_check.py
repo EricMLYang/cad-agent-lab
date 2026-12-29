@@ -4,6 +4,7 @@
 認不出來的寫法會跳過，不硬猜。所以**沒有報錯不等於數字都對**：最後一行會寫實際對過幾個。"""
 
 import argparse, csv, math, re, sys, unicodedata
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from itertools import combinations, product
 from pathlib import Path
@@ -51,6 +52,7 @@ class Sheet:
         self.vp = []
         self.txt = []
         self.dims = []
+        self.paths = None
         for name in d.layout_names_in_taborder():
             if name != "Model":
                 self.vp += [
@@ -103,14 +105,18 @@ class Sheet:
         )
 
     def lines(self):
-        for e in self.msp:
-            t = e.dxftype()
-            if t == "LWPOLYLINE":
-                yield e, [(x, y) for x, y in e.get_points("xy")], e.closed
-            elif t == "POLYLINE":
-                yield e, [(v.dxf.location.x, v.dxf.location.y) for v in e.vertices], e.is_closed
-            elif t == "LINE":
-                yield e, [(v.x, v.y) for v in (e.dxf.start, e.dxf.end)], False
+        """模型空間的線：[(物件, 頂點, 有沒有閉合)]。讀一次就記著，大圖不用每一種檢查都重讀。"""
+        if self.paths is None:
+            self.paths = []
+            for e in self.msp:
+                t = e.dxftype()
+                if t == "LWPOLYLINE":
+                    self.paths.append((e, [(x, y) for x, y in e.get_points("xy")], e.closed))
+                elif t == "POLYLINE":
+                    self.paths.append((e, [(v.dxf.location.x, v.dxf.location.y) for v in e.vertices], e.is_closed))
+                elif t == "LINE":
+                    self.paths.append((e, [(v.x, v.y) for v in (e.dxf.start, e.dxf.end)], False))
+        return self.paths
 
 
 def tables(need):
@@ -193,6 +199,23 @@ def foot(p, pts):
             best = (q, s + u * n, math.atan2(b[1] - a[1], b[0] - a[0]))
         s += n
     return best
+
+
+def around(pts, r):
+    """折線的外框，往外放 r。"""
+    X, Y = [p[0] for p in pts], [p[1] for p in pts]
+    return min(X) - r, min(Y) - r, max(X) + r, max(Y) + r
+
+
+def finder(items, at):
+    """給一個框，找出落在裡面的東西，照原本的順序。先照 x 排好，圖很大時不用每一條線都跟每一個比。"""
+    L = sorted((at(q)[0], i) for i, q in enumerate(items))
+    X = [x for x, _ in L]
+    return lambda x0, y0, x1, y1: [
+        items[i]
+        for i in sorted(i for _, i in L[bisect_left(X, x0) : bisect_right(X, x1)])
+        if y0 <= at(items[i])[1] <= y1
+    ]
 
 
 def typed_dims(S, T, count):
@@ -392,13 +415,15 @@ def flow(S, T, count):
     seen = []
     if len(inv) < 2 or not arrows:
         return
+    low, some = finder(inv, lambda q: q[0]), finder(arrows, lambda a: a.dxf.insert)
     for e, pts, shut in S.lines():
         if shut or len(pts) < 2:
             continue
-        on = sorted((foot(p, pts)[1], z) for p, z in inv if foot(p, pts)[0] < 0.35 * S.k)
+        box = around(pts, 0.35 * S.k)
+        on = sorted((g[1], z) for p, z in low(*box) if (g := foot(p, pts))[0] < 0.35 * S.k)
         if len(on) < 2:
             continue
-        for a in arrows:
+        for a in some(*box):
             d, s, ang = foot(a.dxf.insert, pts)
             lo, hi = [q for q in on if q[0] < s - 1e-6], [q for q in on if q[0] > s + 1e-6]
             if d < 0.1 * S.k and lo and hi and lo[-1][1] != hi[0][1]:
@@ -1025,6 +1050,10 @@ def levels(S, T, count):
         for _, model, h, s, p, e in S.txt
         if model and e.dxftype() in ("INSERT", "MULTILEADER") and z(s) is not None
     ]
+    paths = [q + q[:1] if shut else q for _, q, shut in S.lines() if q]
+    box = np.array([around(q, 0.02 * S.k) for q in paths]).reshape(-1, 4)
+    hit = lambda p: np.nonzero((box[:, :2] <= p[:2]).all(1) & (box[:, 2:] >= p[:2]).all(1))[0]  # 外框碰得到的才細算
+    bare = lambda p: bool(paths) and all(foot(p, paths[i])[0] > 0.02 * S.k for i in hit((p[0], p[1])))
     view = defaultdict(list)
     for name, _, s, w, frozen in S.vp:
         view[name, round(w[1] / S.k, 1), round(w[3] / S.k, 1), round(s, 6)] += [
@@ -1053,11 +1082,7 @@ def levels(S, T, count):
             # 紙上差 1 mm 左右的是引線指在構件中間，不算；差超過 1 m 的，多半是同一個視窗裡的另一個剖面
             if off < 1 and off * k * scale > 1.2 or off >= 1 and len(best) == len(g) - 1 >= 4:
                 yield f"標高「{t}」標的位置差了 {off:.2f} m，跟同一張圖的其他標高對不起來（{name}，物件 #{h}）"
-            elif (
-                lead
-                and off < 0.005
-                and min((foot(p, q + q[:1] if shut else q)[0] for _, q, shut in S.lines()), default=0) > 0.02 * S.k
-            ):
+            elif lead and off < 0.005 and bare(p):
                 yield f"標高「{t}」的引線指到的地方沒有線，構造物可能沒有畫在這個高度（{name}，物件 #{h}）"
 
 
@@ -1088,20 +1113,33 @@ def specs(S, need, count):
                 yield f"寫 {a} {u}，需求是 {q} {u}，像是數字寫顛倒（{where}，物件 #{h}）"
 
 
+# 不用核對的數字。拿不準的不要放進來：多標一個橘色，比藏掉一個真的數字好
+LABEL = re.compile(
+    "|".join(
+        (
+            r"[A-Z]{1,3}-?\d{1,3}(?![\d.])",  # 圖號、點名
+            r"^\s*\d{1,2}\s*$",  # 軸號、表格的列號
+            r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}",  # 日期
+            r"(?:TEL|FAX|電話|傳真)\s*[:.]?\s*[-\d()#\s]+",
+            r"(?:CNS|GB/T|ASTM|ACI|JIS|AASHTO|ISO|TWVD|TWD)\s*[A-Z]?\d+(?:[-.]\d+)*",  # 規範和坐標系統的編號
+            r"^\s*\d{1,2}(?:-\d{1,2})?\s*[.、)]\s*(?=[^\d\s])",  # 條列的「3. 」
+            r"\d{1,2}-\d{1,2}(?=\s*(?:剖面|斷面|\S{0,6}剖面))",  # 1-1 剖面
+            r"第\s*\d+(?:\s*[、,~-]\s*\d+)*\s*[張頁項條版次期]|共\s*\d+\s*[張頁]",
+            r"(?:比例尺?|SCALE|橫|縱)\s*:?\s*1\s*[:/]\s*\d{2,5}(?![\d.])",
+            r"(?<![A-Za-z])[cmk]?m[23](?!\d)",  # 單位 m2、m3 裡的 2 和 3
+            r"(?<=[室房廳棟戶])\d{1,2}(?![\d.]|\s*(?:[cmk]?m|坪|人|%))",  # 臥室1
+        )
+    )
+)
+
+
 def covered(S, count):
     """圖上有數字的字和尺寸，哪些程式對過、哪些是 CAD 自己量的、哪些沒有人對過：{物件編號: "對過" 或 "量的" 或 "沒對過"}。
     「對過」是這段字裡至少有一個數字跟別處或需求對得起來，不是說它一定對。"""
     out = {}
     for _, _, h, s, _, e in S.txt:
-        if re.search(
-            r"\d",
-            re.sub(
-                r"[A-Z]{1,3}-?\d{1,3}(?![\d.])|^\s*\d{1,2}\s*$|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|TWVD\s*\d+|TWD\s*\d+",
-                "",
-                s,
-            ),
-        ):
-            out[h] = "對過" if count.got.get(h) else "沒對過"  # 圖號、點名、編號、日期不算數字
+        if re.search(r"\d", LABEL.sub("", s)):
+            out[h] = "對過" if count.got.get(h) else "沒對過"
     for _, e in S.dims:
         t = e.dxf.get("text", "")
         out[e.dxf.handle] = (

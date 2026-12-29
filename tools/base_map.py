@@ -216,6 +216,24 @@ def datum(txt, parts, k):
     )
 
 
+def system(txt, g):
+    """國家坐標的圖，寫的是哪一個坐標系統、高程從哪裡起算。圖上有寫就照抄；沒寫或寫了兩種，才要問。g 是領域包的 [[grid]]。"""
+    out = []
+    for key, ask in (("said", "ask"), ("level", "ask_level")):
+        hit = {}
+        for t in (" ".join(unicodedata.normalize("NFKC", q[4]).split()) for q in txt) if g.get(key) else ():
+            for m in re.finditer(g[key], t, re.I):
+                hit.setdefault(m[0].replace(" ", "").upper(), t[:40])
+        out.append(
+            f"圖上寫 {next(iter(hit))}（「{next(iter(hit.values()))}」）"
+            if len(hit) == 1
+            else f"**圖上寫了 {'、'.join(hit)}，要問是哪一個**"
+            if hit
+            else g.get(ask, "")
+        )
+    return out
+
+
 def span(lo, hi):
     """圖的範圍（左下, 右上）。lo、hi 是每個東西的左下和右上。離得很遠的幾個零星東西不算，貼著邊的地界線、圖框要算。"""
     a, b = np.percentile(lo, 0.05, 0), np.percentile(hi, 99.95, 0)
@@ -411,11 +429,10 @@ def pictures(out, rows, seg, every, parts, num):
 
 
 def main(src, out, pick=0):
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
-    src = Path(src)
+    out, src = Path(out), Path(src)
     switch(domain.load(near=src))
-    doc = read(src)
+    doc = read(src)  # 讀得到才開資料夾，檔名打錯不會留下空的
+    out.mkdir(parents=True, exist_ok=True)
     m = doc.modelspace()
     B = flat(doc, m)
     seg = {l: B.lines(l) for l in B.seg}
@@ -507,6 +524,7 @@ def main(src, out, pick=0):
         if any(by_name(l) == "等高線、高程" and '"' not in l for l in types)
         else set()
     )
+    tm, level = system(B.txt, next((g for g in _D.grids if g["name"] == grid), {}))
     M = [
         f"# 底圖說明：{src.name}",
         "",
@@ -520,11 +538,12 @@ def main(src, out, pick=0):
         *[f"- {c}" for c in clue],
         "- 坐標："
         + (
-            f"像{grid}坐標。{next((g.get('ask', '') for g in _D.grids if g['name'] == grid), '')}"
+            f"像{grid}坐標。{tm}"
             if grid
             else (f"不是{'、'.join(g['name'] for g in _D.grids)}坐標，" if _D.grids else "")
             + "是自己訂的。要跟測量圖對位，至少要兩個共同點"
         ),
+        *([f"- 高程基準：{level}"] if level else []),
         *([f"- 有 {far:,} 個線段離主要的圖很遠，可能是誤畫的"] if far else []),
         "",
         f"## 這個檔裡有 {len(parts)} 塊圖",

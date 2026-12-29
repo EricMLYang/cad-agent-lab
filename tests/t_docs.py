@@ -13,13 +13,24 @@ def say(ok, name, more=""):
     print("OK " if ok else "錯 ", name, more if not ok else "")
 
 
+def heads(text):
+    """GitHub 給每個標題的段落名稱：小寫，標點拿掉，空格換成減號。"""
+    t = re.sub(r"```.*?```", "", text, flags=re.S)
+    return {re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-") for h in re.findall(r"^#+ (.+)$", t, re.M)}
+
+
 def faults(text, here):
-    """一份 Markdown 裡壞掉的連結和欄數不合的表格。"""
-    out = [
-        f"沒有這個檔：{l}"
-        for l in re.findall(r"\]\(([^)\s]+)\)", re.sub(r"`[^`\n]*`", "", text))
-        if not re.match(r"https?:|mailto:|#", l) and not (here / l.split("#")[0]).exists()
-    ]
+    """一份 Markdown 裡壞掉的連結（檔案不在、段落不在）和欄數不合的表格。"""
+    out = []
+    for l in re.findall(r"\]\(([^)\s]+)\)", re.sub(r"`[^`\n]*`", "", text)):
+        if re.match(r"https?:|mailto:", l):
+            continue
+        f, _, at = l.partition("#")
+        if f and not (here / f).exists():
+            out.append(f"沒有這個檔：{l}")
+        elif at and (not f or f.endswith(".md")):
+            if at not in heads((here / f).read_text(encoding="utf-8") if f else text):
+                out.append(f"沒有這一段：{l}")
     n = None
     for i, line in enumerate(text.splitlines(), 1):
         if not line.startswith("|"):
@@ -70,9 +81,9 @@ bad = {
 }
 say(not bad, "會公開的檔裡沒有個人路徑或信箱", bad)
 say(
-    len(faults("[a](README.md) [b](沒有.md)\n\n| a | b |\n|---|---|\n| 1 |\n", R)) == 2
-    and not faults("[a](README.md#x) `[c](d)`\n\n| a | b |\n|---|---|\n| 1 \\| 2 | 3 |\n", R),
-    "壞連結和少一欄都報得出來，沒壞的不報",
+    len(faults("[a](README.md) [b](沒有.md) [c](README.md#沒有這段)\n\n| a | b |\n|---|---|\n| 1 |\n", R)) == 3
+    and not faults("[a](README.md#1-怎麼開始) `[c](d)`\n\n| a | b |\n|---|---|\n| 1 \\| 2 | 3 |\n", R),
+    "壞連結、連到不存在的段落、少一欄都報得出來，沒壞的不報",
 )
 say(
     len(private("放在 /Users/someone/x，信箱 a.b@example.com")) == 2
@@ -108,5 +119,24 @@ gone = sorted(
     {f"{k}：{m}" for k, t in now.items() for m in re.findall(r"(?:tools|tests)/\w+\.py", t) if not (R / m).exists()}
 )
 say(not gone, "文件提到的程式檔都在", gone)
+# 實用度：最新那份紀錄的十個分數加起來，要等於它自己、README 和 HANDOFF 寫的總分
+last = sorted((R / "docs/測試紀錄").glob("*_實用度.md"))[-1]
+mark = re.findall(r"^\| (\d+) [^|]+ \| \*\*(\d+)\*\* \|", last.read_text(encoding="utf-8"), re.M)
+total = str(sum(int(b) for _, b in mark))
+wrote = {
+    f.name: re.findall(p, f.read_text(encoding="utf-8"))[:1]
+    for f, p in (
+        (last, r"\*\*(\d+) 分，滿分 100"),
+        (R / "README.md", r"實用度：(\d+) 分，滿分 100"),
+        (R / "docs/HANDOFF.md", r"自己評 (\d+) 分"),
+    )
+}
+say(
+    [a for a, _ in mark] == [str(i) for i in range(1, 11)]
+    and {b for _, b in mark} <= {"0", "2", "4", "7", "10"}
+    and all(v == [total] for v in wrote.values()),
+    "實用度的總分跟十個面向加起來一樣，三個地方寫的都一致",
+    (mark, total, wrote),
+)
 print(f"{sum(r)}/{len(r)}")
 sys.exit(sum(r) != len(r))

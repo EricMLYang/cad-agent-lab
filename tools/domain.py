@@ -59,6 +59,7 @@ KEYS = {
     "domains",
     "detect",
     "walls",
+    "pour",
 }
 
 
@@ -126,7 +127,7 @@ def norm(s):
 
 
 SHAPE = {
-    "表": (dict, "use need codes"),
+    "表": (dict, "use need codes pour"),
     "一串": (
         list,
         "words layer sheet rule ask draw source severe checks needs inside joins domains read landmarks grid",
@@ -207,6 +208,21 @@ class Domain:
         s.mine, s.walls = ("|".join(p[k] for p, _ in s.packs if p.get(k)) for k in ("mine", "walls"))
         s.inside, s.joins = set(every("inside")), tuple(every("joins"))
         s.docs = [d / x for p, d in s.packs for x in p.get("read", [])]
+        s.pour = {
+            "read": [],
+            "same": {},
+            "not": {},
+            "table": {},
+            "assume": {},
+            "set": {},
+            "severe": {},
+        }  # 放水（tools/pour.py）怎麼認圖上的字
+        for p, q in ((p, p.get("pour", {})) for p, _ in s.packs):
+            s.pour["read"] += [x for x in q.get("read", []) if x not in s.pour["read"]]
+            [s.pour[t].setdefault(k, []).extend(v) for t in ("table", "same", "not") for k, v in q.get(t, {}).items()]
+            s.pour["assume"] |= {k: {**v, "pack": p["id"]} for k, v in q.get("assume", {}).items()}
+            s.pour["set"] |= q.get("set", {})
+            s.pour["severe"] |= {k: w for w, K in q.get("severe", {}).items() for k in K}
 
     # ---- 找字 ----
     def words(s, q, most=60):
@@ -244,7 +260,7 @@ class Domain:
         return (
             f"{q['name']}{'（' + q['by'] + '，' + str(q['date']) + '）' if q.get('by') else ''}{' ' + at if at else ''}，{q.get('read', '')} 讀的"
             if q
-            else "本 repo 的做法"
+            else f"本 repo 的做法{'，' + at if at else ''}"
             if x.get("source") == "self"
             else "**沒有出處**"
         )
@@ -468,8 +484,12 @@ def load(ids=None, near=None):
 def fit(near, names):
     """這張圖該用哪幾包：有人指定就照指定的；沒指定就用預設的，再加上看圖名、圖上的字認得出來的。names 可以給函式，用到才去讀。"""
     D = load(near=near)
-    more = [] if D.picked else [i for i in sense(names() if callable(names) else names) if i not in D.ids]
-    return load([*(i for i in D.ids if not i.startswith("case:")), *more]) if more else D
+    seen = [] if D.picked else sense(names() if callable(names) else names)
+    more = [i for i in seen if i not in D.ids]
+    if more:
+        return load([*(i for i in D.ids if not i.startswith("case:")), *more])
+    D.picked = D.picked or bool(seen)  # 圖上的字就認得出是這一種，跟有人選過一樣，「該附的圖」才查得了
+    return D
 
 
 def of(path, doc):
@@ -482,6 +502,74 @@ def of(path, doc):
             *(t.replace("\n", "") for l in doc.layouts for e in l.query("TEXT MTEXT") if len(t := say(e)) <= 40),
         ],
     )
+
+
+BY = ("放水", "碰撞", "該附的圖", "舊數字")  # [[ask]] 的 by：程式做了這一種，就不用再問人
+
+
+def wants(q, T):
+    """圖上有沒有這一題要的字。when 是一條，或好幾條（每一條都要有）。"""
+    K = q.get("when") or []
+    return all(re.search(k, T, re.I) for k in ([K] if isinstance(K, str) else K))
+
+
+def mentioned(words, T):
+    """圖上提過其中任何一個沒有。「平台…排水」是兩個詞離得很近（15 個字以內）。"""
+    T = re.sub(r"[ \t\u3000]+", "", T)
+    return any(re.search(".{0,15}".join(map(re.escape, w.replace(" ", "").split("…"))), T, re.I) for w in words)
+
+
+def asked(p):
+    """審圖頁要問的寫得對不對。"""
+    out = []
+    for x in p.get("ask", []):
+        n = x.get("q", "？")[:30]
+        out += [f"題目「{n}」少了 {k}" for k in ("kind", "q") if not x.get(k)]
+        if x.get("by") and x["by"] not in BY:
+            out.append(f"題目「{n}」的 by 不認得「{x['by']}」，只有{'、'.join(BY)}")
+        for k in ("when", "see"):
+            try:
+                wants({"when": x.get(k)}, "")
+            except re.error as e:
+                out.append(f"題目「{n}」的 {k} 寫得不對：{e}")
+        if not x.get("source") and not x.get("open"):
+            out.append(f"題目「{n}」沒寫 source，看的人不知道為什麼要問。自己的做法寫 self")
+        if "unless" in x and not (isinstance(x["unless"], list) and x["unless"] and x.get("when")):
+            out.append(f'題目「{n}」的 unless 要寫成 ["字", "字"]，也要寫 when，不然每一張圖都會問')
+        if x.get("source") not in (None, "self", *(s.get("id") for s in p.get("source", []))):
+            out.append(f"題目「{n}」的出處 {x['source']} 不在 [[source]] 裡")
+    return out
+
+
+def poured(p, S):
+    """[pour] 放水要讀的寫法對不對：名字程式用不用得到、常用值有沒有出處、別種叫法有沒有重複。"""
+    q = p.get("pour", {})
+    if not q:
+        return []
+    from pour import NAMES, pattern, words
+
+    out = [
+        f"[pour] 不認得的欄位 {k}" for k in q if k not in ("read", "same", "not", "table", "assume", "severe", "set")
+    ]
+    for w in q.get("read", []):
+        try:
+            names = [n for k, _ in pattern(w, words(q.get("same", {})))[1] for n in k.split("|") if n]
+        except (re.error, ValueError, IndexError) as e:
+            out.append(f"放水的寫法「{w[:30]}」不對：{e}")
+            continue
+        if "{" not in w:
+            out.append(f"放水的寫法「{w[:30]}」沒有 {{名字}}，不知道要讀哪個數字")
+        out += [f"放水的寫法「{w[:30]}」裡的「{n}」程式用不到" for n in names if n not in NAMES]
+    for k, x in q.get("assume", {}).items():
+        out += [f"常用值「{k}」程式用不到"] if k not in NAMES else []
+        if not (isinstance(x, dict) and isinstance(x.get("v"), (int, float)) and x.get("source") in S - {"self"}):
+            out.append(f"常用值「{k}」要有 v（數字）和 source（列在 source 裡的出處）")
+    whose = {}
+    for k, L in q.get("same", {}).items():
+        for w in L:
+            if (a := whose.setdefault(re.sub(r"[\s.]", "", same(w)).lower(), k)) != k:
+                out.append(f"「{w}」同時寫成「{a}」和「{k}」的別種叫法，會分不清")
+    return out
 
 
 def faults(f):
@@ -530,6 +618,7 @@ def faults(f):
         except re.error as e:
             out.append(f"寫法「{x[:30]}」不對：{e}")
     out += [f"要讀的檔 {x} 不在" for x in p.get("read", []) if not (d / x).is_file()]
+    out += asked(p) + poured(p, S)
     if (c := p.get("codes")) and not (c.get("like") and c.get("file") and (d / c["file"]).is_file()):
         out.append("codes 要有 file（編碼表，要在包裡）和 like（編碼長怎樣）")
     out += [
@@ -550,6 +639,20 @@ def faults(f):
 DOCS = (".md", ".txt", ".pdf", ".docx", ".xlsx", ".csv")  # 需求資料夾裡找字的
 
 
+def told(near):
+    """對方給的文件裡的字，拿來認這個案子是哪一種。PDF 抽出來的字中間常有空格，去掉再比。讀不到的先跳過，know 和 check 會說。"""
+    import ledger
+
+    out = []
+    for f in sorted(need.rglob("*")) if (need := needs(near)) else []:
+        if f.suffix.lower() in DOCS:
+            try:
+                out += [re.sub(r"\s+", "", same(t)) for _, t in ledger.pages(f)]
+            except Exception:
+                continue
+    return out
+
+
 def looks(near):
     """（這張圖或這個案子用的包, 為什麼）。"""
     p = Path(near)
@@ -560,7 +663,7 @@ def looks(near):
 
         D = Reader(p, quiet=True).D
     else:
-        D = load(near=p)
+        D = fit(p, lambda: told(p))
     f = case(p)
     own = read(f) if f else {}
     if os.environ.get("CAD_DOMAIN"):
@@ -568,7 +671,13 @@ def looks(near):
     if "domains" in own:
         return D, f"{f} 寫的"
     more = [i for i in D.ids if i not in load(DEFAULT).ids and not i.startswith("case:")]
-    return D, "沒有人指定，用預設的" + (f"；看圖上的字，自動加上 {'、'.join(more)}" if more else "")
+    return D, "沒有人指定，用預設的" + (
+        f"；看圖上和需求裡的字，自動加上 {'、'.join(more)}"
+        if more
+        else "；圖上或需求裡的字也是這一種"
+        if D.picked
+        else ""
+    )
 
 
 def tell(D, why):

@@ -136,6 +136,14 @@ U = Path(tempfile.mkdtemp()) / "甲" / "乙"
 U.mkdir(parents=True)
 (U / "a.dxf").write_bytes((T / "a.dxf").read_bytes())
 say("沒有找到需求資料夾" in V.say(V.run(U / "a.dxf")), "旁邊沒有需求資料夾：講清楚沒有對過")
+b = "「該附的圖」沒有查" in V.say(V.run(U / "a.dxf"))
+(U / "case.toml").write_text('domains = ["tw-site-drainage"]\n', encoding="utf-8")
+c = V.run(U / "a.dxf")
+say(
+    b and "「該附的圖」沒有查" not in V.say(c) and any("該附的圖" in x for x in say_("look", c)),
+    "沒有人選過領域包：講清楚「該附的圖」沒有查；選了就真的查",
+    (b, say_("look", c)),
+)
 
 # ---- 整個案子一起查 ----
 W = Path(tempfile.mkdtemp()).resolve() / "案子"
@@ -178,5 +186,27 @@ say(
     and "讀不了" in V.say_whole(w),
     "有一個檔壞了：說哪一個，其他照查",
     V.say_whole(w)[:500],
+)
+# 大圖有上千項時，一種只列前 40 項，要說還有幾項；--all 才全部列
+many = {
+    "file": "大.dxf",
+    "sec": 1,
+    "need": "x",
+    "known": [],
+    "ok": [],
+    "water": {},
+    "sheets": True,
+    "fix": [{"n": i, "say": f"第 {i} 個"} for i in range(1, 101)],
+    "look": [{"n": 101, "say": "一個"}],
+}
+a, b = V.say(many).split("\n"), V.say(many, True).split("\n")
+say(
+    len(a) == 1 + 40 + 1 + 1
+    and "還有 60 項沒列出來" in a[41]
+    and "要改 100 項" in a[0]
+    and "101 看一下" in a[42]
+    and len(b) == 102,
+    "項目太多時只列前 40 項，說還有幾項",
+    a[40:],
 )
 print(f"{sum(r)}/{len(r)}")

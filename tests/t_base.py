@@ -33,6 +33,13 @@ with tempfile.TemporaryDirectory() as T:
         S, us, ps = base_map.main(T / "base_survey.dxf", T / "s")
     a, s = {r[0]: r[7] for r in A}, {r[0]: r[7] for r in S}
     ta, ts = ((T / k / "底圖說明.md").read_text(encoding="utf-8") for k in "as")
+    (T / "壞.dxf").write_text("0\nSECTION\n", encoding="utf-8")
+    for f in ("沒這個檔.dwg", "壞.dxf"):
+        try:
+            base_map.main(T / f, T / "空的")
+            t(f"{f}：讀不到要停下來", False)
+        except (Exception, SystemExit) as e:
+            t(f"{f}：讀不到就停，不留下空的資料夾", not (T / "空的").exists(), e)
     t("檔頭寫公釐，看得出是公分", ua == 5 and "跟檔案寫的不一樣" in ta, ua)
     t("測量圖是公尺，坐標像二度分帶", us == 6 and "像二度分帶坐標" in ts, us)
     t(
@@ -106,8 +113,7 @@ with tempfile.TemporaryDirectory() as T:
     )
     t(
         "剖面圖裡的高程基準挑得出來，樓層換算對",
-        all(x in ta for x in ("高程基準：GL ±0 = EL. 24.05", "第 3 塊圖", "1FL EL. 24.35", "B1FL EL. 20.55"))
-        and "高程基準" not in ts,
+        all(x in ta for x in ("高程基準：GL ±0 = EL. 24.05", "第 3 塊圖", "1FL EL. 24.35", "B1FL EL. 20.55")),
         [x for x in ta.splitlines() if "GL" in x],
     )
     q = [("L", 0, 0, 1, x) for x in ("1FL +30", "GL ±0")]
@@ -116,6 +122,17 @@ with tempfile.TemporaryDirectory() as T:
         "要問" in base_map.datum(q, [], 0.01)
         and "好幾個"
         in base_map.datum(q + [("L", 0, 0, 1, "GL±0=EL.24.05"), ("L", 0, 0, 1, "GL±0.00 = 24.50")], [], 0.01),
+    )
+    g = next(x for x in base_map._D.grids if x.get("said"))
+    say = lambda *k: base_map.system([("L", 0, 0, 1, x) for x in k], g)
+    t(
+        "測量圖寫了坐標系統和高程基準就照抄；沒寫、寫了兩種才問",
+        "圖上寫 TWD97" in ts
+        and "圖上寫 TWVD2001" in ts
+        and "分不出" not in ts
+        and all("要問" in x for x in say("平面圖"))
+        and "要問是哪一個" in say("坐標：TWD 97", "舊圖 TWD67")[0],
+        ([x for x in ts.splitlines() if "TW" in x], say("平面圖"), say("坐標：TWD 97", "舊圖 TWD67")),
     )
     t("看不懂的寫不知道，不亂猜", a["LAYER7"] == "不知道")
     t("掉了的外部參照有列出來", "TITLE-A1" in ta and "沒有一起給" in ta)

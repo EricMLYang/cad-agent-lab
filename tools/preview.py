@@ -2,7 +2,7 @@
 --pdf 整套合成一個檔，--pdf-each 一張一個檔，紙張都是實際大小。
 線寬、虛線和文字遮罩照出圖的樣子畫。預覽時字型換成這台電腦有的中文字型，不會改到 DXF。"""
 
-import argparse, sys, io, re
+import argparse, sys, io
 from pathlib import Path
 import matplotlib
 from PIL import Image
@@ -14,7 +14,7 @@ from matplotlib.backends import backend_pdf
 from ezdxf.addons.drawing import RenderContext, config
 from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
 from ezdxf_fix import Masked, Pipe, chinese, small
-from handoff_check import pitch, read
+from handoff_check import read, substitute
 from records import spread
 import pages, xrefs
 
@@ -24,20 +24,7 @@ def ready(path, got=None):
     doc = read(path)
     pages.lay_out(doc, path, got)
     lost = xrefs.load(doc, path)
-    ch = chinese()
-    for st in doc.styles:
-        st.dxf.font = ch or st.dxf.font
-        st.dxf.discard("bigfont")
-    for m in doc.query("MTEXT"):
-        if m.dxf.get("line_spacing_style", 1) == 1:
-            m.dxf.line_spacing_factor = min(
-                4, pitch(m.text, 1, m.dxf.get("line_spacing_factor", 1)) * 0.6
-            )  # 行距「至少」遇到中文，真 CAD 會撐開
-        if "\\f" in m.text or "\\F" in m.text:
-            m.text = re.sub(r"\\[fF][^;]*;", "", m.text)
-    for m in (e.context.mtext for e in doc.query("MULTILEADER") if e.context.mtext):
-        if m.line_spacing_style == 1:
-            m.line_spacing_factor = min(4, pitch(m.default_content, 1, m.line_spacing_factor) * 0.6)
+    substitute(doc, chinese())
     return doc, lost
 
 

@@ -177,6 +177,47 @@ if __name__ == "__main__":
         (q["text_upside_down_examples"], q["text_cut_examples"], q["text_hidden_examples"]),
     )
 
+    # 哪些物件印不出來，是用外框一次篩的，要跟一個一個算的一樣。視窗轉過、沒轉回來的都要對
+    from read import Reader
+
+    turn(f, T / "yes.dxf")
+    for n in ("up.dxf", "no.dxf", "yes.dxf"):
+        s = Reader(T / n, quiet=True)
+        L = s.rows("space = 'Model' and vis = 1 and x is not null")
+        a, b = [x["handle"] for x in s.unseen(L)], [x["handle"] for x in L if not s.printed(x)]
+        say(a == b and 0 < len(a) < len(L), f"{n}：{len(L)} 個物件裡 {len(a)} 個印不出來，跟一個一個算的一樣", (a, b))
+
+    # 審圖頁和轉圖只畫視窗框得到的，跟每個視窗都把整個模型空間畫一次要一模一樣，視窗轉過的也是
+    import ezdxf_fix, review_page as rp
+
+    def lines(f):
+        g = rp.drawn_from(f)
+        D = [("虛", *k) for k in g.dashes]  # 虛線的編號跟畫的順序有關，換回樣式本身再比
+        L = [
+            (s["n"], s["r"], [[p[0], D[p[1] - 3] if p[1] > 2 else p[1], *p[2:]] for p in s["g"]], s["vp"])
+            for s in g.sheets
+        ]
+        return L, g.ents, *(sorted(e.dxf.handle for e in x) for x in (g.lost, g.off, g.out))
+
+    odd = ezdxf.readfile(R / "cases/04_site_drainage/opus56/output.dxf")  # 說不出外框的、轉過軸向的，一定要畫
+    v = next(v for v in odd.paperspace("D-01 基地排水平面配置圖").query("VIEWPORT") if v.dxf.id != 1)
+    x0, y0, x1, y1 = v.get_modelspace_limits()
+    x, y = (x0 + x1) / 2, (y0 + y1) / 2
+    mir = {"extrusion": (0, 0, -1)}
+    odd.modelspace().add_text("鏡射的字", height=2, dxfattribs=mir | {"insert": (-x, y)})
+    odd.modelspace().add_circle((-x, y), 5, dxfattribs=mir)
+    odd.modelspace().add_lwpolyline([(x0 - 9, y, 0, 0, -3), (x0 - 1, y)], format="xyseb")  # 頂點都在框外，弧凸進來
+    odd.saveas(T / "odd.dxf")
+    for n in ("up.dxf", "no.dxf", "yes.dxf", "odd.dxf"):
+        few, keep = lines(T / n), ezdxf_fix.framed
+        ezdxf_fix.framed = lambda doc, *_: list(doc.modelspace())
+        every = lines(T / n)
+        ezdxf_fix.framed = keep
+        k = sum(len(s[2]) for s in few[0])
+        say(
+            few == every and k >= 3, f"{n}：只畫視窗框得到的，{k} 筆線跟全部都畫一模一樣", [len(s[2]) for s in every[0]]
+        )
+
     # 指北針：TWD97 坐標，視窗轉 -23°，圖紙上的指北針也要轉 -23°
     def compass(rot, n):
         d = ezdxf.new("R2018")

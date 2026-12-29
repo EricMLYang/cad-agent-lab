@@ -1,4 +1,4 @@
-"""一次跑完所有檢查：檔案能不能接手、數字對不對得起來、有沒有撞到底圖、真的 CAD 開不開得起來。三類分開講：要改的、要看一下的、過了的。
+"""一次跑完所有檢查：檔案能不能接手、數字對不對得起來、有沒有撞到底圖、照圖上的數字放水走不走得過去、真的 CAD 開不開得起來。三類分開講：要改的、要看一下的、過了的。
 
     python cad.py check 圖.dxf [--need 需求資料夾] [--map 圖層對照.csv] [--real] [--all] [--json]
 
@@ -15,17 +15,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 KNOWN = "已知不改.json"
-NAMES = {"handoff": "交接", "number": "數字", "clash": "碰撞", "real": "真的 CAD"}
+NAMES = {"handoff": "交接", "number": "數字", "clash": "碰撞", "water": "放水", "real": "真的 CAD"}
+KINDS = ("handoff", "number", "clash", "water")
 
 
 def one(job):
-    """跑一種檢查，回傳 ([(過不過, 說明)], 每個數字有沒有對過)；過不過是 None 的，要人看一下。跑不完就是沒查，不算過。"""
+    """跑一種檢查，回傳 ([(過不過, 說明)], 附帶的東西：每個數字有沒有對過、審圖頁要的水面線…)；過不過是 None 的，要人看一下。跑不完就是沒查，不算過。"""
     kind, path, need, table = job
     try:
         if kind == "handoff":
             from handoff_check import check, told
 
-            return told(check(path)), {}
+            q = check(path)
+            return told(q), {"sheets": q["sheets_missing"] is not None}
         if kind == "number":
             import number_check as nc
 
@@ -42,6 +44,10 @@ def one(job):
                     f"圖上 {sum(k.values())} 個數字：程式對過 {k['對過']} 個，CAD 自己量的 {k['量的']} 個，**沒有程式對過的 {k['沒對過']} 個**（審圖頁會標橘色）",
                 ),
             ], c
+        if kind == "water":
+            import pour
+
+            return pour.report(pour.trial(path, need=need))
         if kind == "clash":
             import clash_check as cc
 
@@ -92,7 +98,7 @@ def items(job):
     """每一個毛病一條，不併在一起，也不截短：改圖前後拿來比，才說得出多了哪一個。跑不完也是一條。"""
     path, need, table = job
     out = []
-    for kind in ("handoff", "number", "clash"):
+    for kind in KINDS:
         try:
             if kind == "handoff":
                 from handoff_check import check, each
@@ -102,8 +108,10 @@ def items(job):
                 import number_check
 
                 out += number_check.check(path, need)[0]
-            else:
-                out += [s for ok, s in one((kind, path, need, table))[0] if ok is False]
+            else:  # 放水發現的，圖上沒提的都算
+                out += [
+                    s for ok, s in one((kind, path, need, table))[0] if ok is False or ok is None and kind == "water"
+                ]
         except (Exception, SystemExit) as e:
             out.append(f"{NAMES[kind]}檢查跑不完，這一種等於沒查：{type(e).__name__} {str(e)[:80]}")
     return out
@@ -160,9 +168,17 @@ def since(path, v, need=None, table=None):
     return {"file": str(path), "since": n, "pass": not r["worse"], **r, "sec": round(time.time() - t, 1)}
 
 
+MOST = 40  # 一種最多列幾項。大圖可以有上千項，全部印出來，重要的反而被洗掉
+
+
+def few(L, all_=False, how="加 --all 看全部"):
+    """只列前面幾項，並說還有幾項沒列。"""
+    return L if all_ or len(L) <= MOST else [*L[:MOST], f"  …還有 {len(L) - MOST} 項沒列出來，{how}"]
+
+
 def say_since(r, all_=False):
     n = lambda k: len(r[k])
-    most = 10**6 if all_ else 40
+    most = 10**6 if all_ else MOST
     return "\n".join(
         [
             f"{r['file']}　跟 v{r['since']} 比：多了 {n('worse')} 個毛病、修好 {n('better')} 個、原本就有的 {r['had']} 個（{r['sec']} 秒）"
@@ -187,7 +203,7 @@ def runs(paths, need=None, table=None, real=False):
     from index import Index
     from records import sniff, spread
 
-    K = ["handoff", "number", "clash"] + (["real"] if real else [])
+    K = [*KINDS] + (["real"] if real else [])
     t, out, jobs = time.time(), [], []
     for p in (Path(p).resolve() for p in paths):
         try:
@@ -199,8 +215,8 @@ def runs(paths, need=None, table=None, real=False):
             if b[:2] == b"AC":
                 import dwg
 
-                dwg.text(b, p.name)  # 先轉好，下面三種檢查才不會各轉一次
-            Index.open(p)  # 索引先建好，三種檢查共用
+                dwg.text(b, p.name)  # 先轉好，下面幾種檢查才不會各轉一次
+            Index.open(p)  # 索引先建好，幾種檢查共用
             jobs += [(k, str(p), n, m) for k in K]
             out.append((p, n))
         except Exception as e:
@@ -225,6 +241,8 @@ def report(path, need, R, K, sec):
         "ok": pick(True),
         "pass": not pick(False),
         "cover": R["number"][1],
+        "water": R["water"][1],
+        "sheets": R["handoff"][1].get("sheets", True),
     }
     for i, x in enumerate((*r["fix"], *r["look"]), 1):
         x["n"] = i
@@ -319,9 +337,15 @@ def say(r, all_=False):
         + (f"、已知不改 {n('known')} 項" if r["known"] else "")
         + f"、過了 {n('ok')} 項（{r['sec']} 秒）"
         + ("" if r["need"] else "。沒有找到需求資料夾，沒有拿需求的數字來對")
+        + ("。" + r["water"]["why"] if "why" in r["water"] else "")
+        + (
+            ""
+            if r["sheets"]
+            else "。沒有人選過用哪幾包領域知識，「該附的圖」沒有查（加 --domain 包的名稱，或寫進 case.toml 的 domains）"
+        )
     ]
     for k, t in (("fix", "要改"), ("look", "看一下")):
-        L += [f"  {x['n']:>2} {t}　{x['say']}" for x in r[k]]
+        L += few([f"  {x['n']:>2} {t}　{x['say']}" for x in r[k]], all_)
     if all_:
         L += [f"     已知　{x['say']}　不改：{x['why']}（{x['who']}，{x['time']}）" for x in r["known"]] + [
             f"     過了　{x['say']}" for x in r["ok"]
@@ -365,7 +389,7 @@ def main(argv=None):
         if not a.json:
             print((say_since if a.since else say)(R[-1], a.all))
     if a.json:
-        [r.pop("cover", None) for x in R for r in x.get("files", [x])]
+        [r.pop(k, None) for x in R for r in x.get("files", [x]) for k in ("cover", "water")]
         print(json.dumps(R if len(R) > 1 else R[0], ensure_ascii=False))
     return int(any(not r["pass"] for r in R))
 

@@ -60,7 +60,7 @@ def norm(s):
     s = re.sub("%%[dD]", "°", s)
     s = re.sub("%%[pP]", "±", s)
     s = unicodedata.normalize("NFKC", s).lower()
-    s = s.translate(str.maketrans("∅⌀ø−–—", "φφφ---")).strip()
+    s = s.translate(str.maketrans("∅⌀ø∮−–—", "φφφφ---")).strip()
     return re.sub(r"(?<=[a-z0-9])\s+(?=[a-z0-9])|(\s+)", lambda m: "" if m[1] else " ", s)
 
 

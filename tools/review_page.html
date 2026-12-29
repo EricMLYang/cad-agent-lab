@@ -73,6 +73,19 @@ dialog td{border:1px solid var(--line);padding:4px 6px;vertical-align:top;min-wi
 .lay small{color:var(--mute);margin-left:auto;white-space:nowrap}
 .ck{display:flex;gap:8px;padding:3px 0}.ck b{flex:none;width:4.2em;font-weight:600;color:#17683a}.ck.no b{color:var(--bad)}
 #out{min-height:190px;font-size:14px;line-height:1.5}
+#card h1 small{display:block;font-weight:400;font-size:15px;color:var(--mute)}
+.steps{display:flex;gap:4px;margin:0 0 4px}.steps button{flex:1;min-height:26px;padding:0;border:solid transparent;border-width:9px 0;border-radius:0;background:#dbe1e9;background-clip:padding-box}.steps .todo{background-color:#eeb878}.steps [aria-current=true]{background-color:var(--ink)}
+.rng{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--mute)}.rng input{flex:1;padding:0;border:0;min-height:36px;accent-color:var(--act)}
+#gauge{margin:0 0 8px;font-size:14px;color:var(--act);min-height:3.1em;font-variant-numeric:tabular-nums}#gauge span{display:inline-block;margin-right:1em}
+.fx{display:flex;gap:10px;width:100%;align-items:flex-start;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;background:none;padding:.6em 0;line-height:1.45}
+.fx b{flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;color:#fff;font-size:13px}.fx span{flex:1}.fx small{color:var(--mute);font-size:13px;white-space:nowrap}.fx small.new{color:var(--bad);font-weight:600}
+.fo{background:#f4f6f9;border-radius:12px;margin:4px -8px 10px;padding:0 8px 12px}.fo .fx{border-top:0;font-weight:600}.fo .ev{background:#fff}.fo p{margin:0 0 8px;font-size:15px}.fo p small{display:block;color:var(--mute)}.fo p.li{margin-left:1em}.fo .qq{font-weight:600;font-size:16px;margin-top:12px}
+.crops{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 12px}.crops>small{grid-column:1/-1;color:var(--mute);font-size:13px}.crop{position:relative;min-height:0;padding:4px;text-align:left}.crop.wide{grid-column:1/-1}.crop canvas{display:block;max-width:100%}.crop small{display:flex;gap:6px;justify-content:space-between;padding:2px 4px 0;color:var(--mute);font-size:12px;line-height:1.4}.crop small b{font-weight:600;color:var(--ink)}
+.try{display:flex;align-items:center;gap:6px;font-size:15px}.try span{flex:1}.try b{width:6.4em;text-align:center;font-weight:600}.try button{min-width:42px;min-height:38px;padding:0;margin:2px 0}.try.on b{color:var(--bad)}
+.vs{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}.vs td{padding:5px 4px;border-top:1px solid var(--line)}.vs td:nth-child(2){color:var(--mute);text-decoration:line-through}.vs .no{color:var(--bad);font-weight:600}.vs .ok{color:#17683a}
+.read{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 12px}.read small{flex-basis:100%;color:var(--mute);font-size:13px}.read button{min-height:34px;padding:2px 9px;font-size:14px;color:var(--mute)}.read button b{margin-left:5px;color:var(--ink);font-variant-numeric:tabular-nums}
+.void{display:flex;gap:10px;margin:0;padding:.6em 0;border-top:1px solid var(--line);font-size:15px;color:var(--mute)}.void b{flex:none;font-size:13px;line-height:1.7}.steps .none{background-image:repeating-linear-gradient(135deg,#fff 0 3px,transparent 3px 7px)}
+.fine{font-size:14px;color:var(--mute);margin:10px 0 0}
 @media (min-width:900px){
  body{grid-template:auto minmax(0,1fr)/minmax(0,1fr) 390px}
  header{grid-column:1/-1}#ttl{display:block}
@@ -102,7 +115,7 @@ let st={ans:{},pins:[],who:'',free:0}; // free：1 正在自己看、2 自己看
 const alone=()=>st.free===1;
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}; badge()};
 const el=(t,p={},...k)=>{const n=document.createElement(t);for(const[a,v]of Object.entries(p))a.startsWith('on')?n.addEventListener(a.slice(2),v):a==='html'?n.innerHTML=v:a in n&&a!=='style'?n[a]=v:n.setAttribute(a,v);n.append(...k.filter(x=>x!=null));return n};
-const no=s=>s.n.split(/\s/)[0];
+const no=s=>(s.n.match(/^第 \d+ 塊/)||s.n.split(/\s/))[0];
 
 /* ---------- 畫圖 ---------- */
 // 每一筆：[物件, 種類, 顏色, 線寬, 圖層, 路徑]。種類 0 線、1 填色、2 點、3 以上是虛線；路徑除了 M 以外都是跟前一點的差
@@ -134,6 +147,7 @@ function quick(){ // 圖很大時，拖動中先移動上一張畫面，停下�
  const r=ratio(),q=V.k/at.k; cx.setTransform(1,0,0,1,0,0);cx.fillStyle=BG;cx.fillRect(0,0,cv.width,cv.height);cx.setTransform(q,0,0,q,(V.x-at.x*q)*r,(V.y-at.y*q)*r);cx.drawImage(shot,0,0);
  cx.setTransform(V.k*r,0,0,V.k*r,V.x*r,V.y*r);marks(s);clearTimeout(idle);idle=setTimeout(draw,160)}
 function marks(s){
+ if(s.water)return water();
  const lit=!alone()&&D.items[cur]&&D.items[cur].sheet===S&&D.items[cur].hi; // 題目引用的字，像螢光筆畫過
  if(lit){const n=new Set(lit),p=2/V.k;cx.save();cx.globalCompositeOperation='multiply';cx.fillStyle='#ffe45c';for(const b of boxes({g:s.g.filter(g=>n.has(g[0])&&g[1]===1&&D.colors[g[2]]!=='#ffffff')}))cx.fillRect(b[1]-p,b[2]-p,b[3]-b[1]+2*p,b[4]-b[2]+2*p);cx.restore()}
  const h=chg(); // 舊的橘色，新的藍色
@@ -151,14 +165,14 @@ function fit(b,pad=.92,ease=true){
  const w=Math.max(b[2]-b[0],1),h=Math.max(b[3]-b[1],1),T=50,k=Math.min(W/w,(H-T)/h)*pad,t={k,x:W/2-(b[0]+b[2])/2*k,y:T+(H-T)/2-(b[1]+b[3])/2*k}; // 上面留給按鈕
  cancelAnimationFrame(anim); if(!ease||matchMedia('(prefers-reduced-motion:reduce)').matches){V=t;return req()}
  const a={...V},t0=performance.now(),f=n=>{const u=Math.min(Math.max(n-t0,0)/320,1),q=1-(1-u)**3;V={k:a.k*(t.k/a.k)**q,x:a.x+(t.x-a.x)*q,y:a.y+(t.y-a.y)*q};quick();if(u<1)anim=requestAnimationFrame(f)};anim=requestAnimationFrame(f)}
-const whole=e=>fit(D.sheets[S].r,.98,e);
+const whole=e=>fit(D.sheets[S].r,wet()?1:.98,e);
 const zoom=(x,y,f)=>{const r=D.sheets[S].r,k=Math.min(W/(r[2]-r[0]),H/(r[3]-r[1]));f=Math.min(Math.max(V.k*f,k*.5),Math.max(k*300,2))/V.k;V={k:V.k*f,x:x-(x-V.x)*f,y:y-(y-V.y)*f};req()};
 function sheet(i,keep){if(i===S&&keep)return;S=i;shut();tabs();if(!keep)whole(false)}
-function tabs(){$('#cap').textContent=D.sheets[S].n;$('#tabs').replaceChildren(...D.sheets.map((s,i)=>el('button',{textContent:no(s),title:s.n,'aria-pressed':i===S,onclick:()=>sheet(i)})))}
+function tabs(){$('#cap').textContent=wet()?'照圖上的數字畫的示意，高低照比例、左右沒有':D.sheets[S].n;$('[data-a=lay]').hidden=wet();const t=(s,i)=>el('button',{textContent:no(s),title:s.n,'aria-pressed':i===S,onclick:()=>s.water?flow(w.i,w.g):sheet(i)}),L=D.sheets.map(t);if(D.water){const q=L.pop();if(!alone())L.unshift(q)}$('#tabs').replaceChildren(...L)}
 function size(){ // 畫布跟著版面變；圖的中心留在中心
  const r=ratio(),b=$('#stage').getBoundingClientRect(),first=!W,mx=(W/2-V.x)/V.k,my=(H/2-V.y)/V.k;if(W===b.width&&H===b.height&&cv.width===Math.round(W*r))return false;
  W=b.width;H=b.height;cv.width=Math.round(W*r);cv.height=Math.round(H*r);if(first)whole(false);else{V.x=W/2-mx*V.k;V.y=H/2-my*V.k}return true}
-const watch=()=>new ResizeObserver(()=>{if(size())draw()}).observe($('#stage'));
+const watch=()=>new ResizeObserver(()=>{if(size()){if(wet())aim(false);draw()}}).observe($('#stage'));
 
 /* ---------- 手勢：一指拖、兩指縮放、點一下看物件 ---------- */
 const P=new Map(); let moved=0;
@@ -188,7 +202,7 @@ function near(x,y,tol){ // 量距離用：對到最近的端點，沒有就對�
 const vpAt=(x,y)=>D.sheets[S].vp.filter(v=>x>=v[0]&&x<=v[2]&&y>=v[1]&&y<=v[3]).pop()||null, model=(v,x,y)=>[v[4]*x+v[6]*y+v[8],v[5]*x+v[7]*y+v[9]];
 const num=n=>(D.unit==='mm'?Math.round(n):n.toFixed(2))+(D.unit?' '+D.unit:'');
 function tap(px,py){
- const x=(px-V.x)/V.k,y=(py-V.y)/V.k,tol=16/V.k;
+ const x=(px-V.x)/V.k,y=(py-V.y)/V.k,tol=16/V.k;if(wet())return poke(x,y);
  if(from&&from.s===S){const q=near(x,y,tol),v=vpAt(from.x,from.y);line={s:S,a:[from.x,from.y],b:q,m:v&&v===vpAt(...q)?[model(v,from.x,from.y),model(v,...q)]:null};from=sel=null;pick();return req()}
  line=null;sel={s:S,x:Math.round(x),y:Math.round(y),e:find(x,y,tol),tol};pick();req()}
 const seen={ok:'數字：有程式對過',dim:'數字：CAD 自己量的',no:'數字：沒有程式對過'};
@@ -202,13 +216,13 @@ function pick(){
 function mark(){
  const p=sel,t=el('textarea',{placeholder:'哪裡不對？一句話就好','aria-label':'問題說明'}),ok=()=>{const v=vpAt(p.x,p.y),n=p.e==null?null:D.ents[p.e];st.pins.push({s:p.s,x:p.x,y:p.y,h:n?n[0]:'',w:what(p.e)[0],l:n?D.layers[n[2]][0]:'',m:v&&model(v,p.x,p.y).map(a=>+a.toFixed(3)),t:t.value.trim(),f:alone()});shut();save();if(alone())card()};
  $('#pick').replaceChildren(el('p',{textContent:'標在這裡：'+what(p.e)[0]}),t,el('div',{className:'row',style:'margin-top:8px'},el('button',{className:'go',textContent:'標好了',onclick:ok}),el('button',{textContent:'取消',onclick:shut})));t.focus()}
-$('#tools').addEventListener('click',e=>{const a=e.target.dataset.a;if(a==='here')go(cur);if(a==='fit')whole();if(a==='in')zoom(W/2,H/2,1.5);if(a==='out')zoom(W/2,H/2,1/1.5);if(a==='lay')layers()});
+$('#tools').addEventListener('click',e=>{const a=e.target.dataset.a;if(a==='here')D.items[cur].w?flow(w.i,w.g):go(cur);if(a==='fit')whole();if(a==='in')zoom(W/2,H/2,1.5);if(a==='out')zoom(W/2,H/2,1/1.5);if(a==='lay')layers()});
 
 /* ---------- 題目 ---------- */
 const done=i=>{const a=st.ans[i.id];return a&&(a.v!=null||a.t)};
 const left=()=>D.items.filter(i=>!done(i)).length;
 const badge=()=>{const n=D.items.length;$('#bRes').textContent=`回覆 ${n-left()}/${n}`};
-function go(i,ease=true){if(alone())return whole(ease);cur=Math.max(0,Math.min(i,D.items.length-1));view='both';at=null;shut();const it=D.items[cur];card();size();if(it.sheet==null)return it.nums?whole(ease):undefined;if(it.sheet!==S)sheet(it.sheet,true);it.box?fit(it.box,.86,ease):whole(ease)} // 先量好新的高度再縮放
+function go(i,ease=true){if(alone())return whole(ease);cur=Math.max(0,Math.min(i,D.items.length-1));if(D.items[cur].w){const a=D.items[cur];return flow(a.w[0],blocks(a.w[0]).findIndex(b=>b.Q.includes(a)))}if(wet())sheet(0,true);view='both';at=null;shut();const it=D.items[cur];card();size();if(it.sheet==null)return it.nums?whole(ease):undefined;if(it.sheet!==S)sheet(it.sheet,true);it.box?fit(it.box,.86,ease):whole(ease)} // 先量好新的高度再縮放
 function next(){const n=D.items.length;for(let j=1;j<=n;j++)if(!done(D.items[(cur+j)%n]))return go((cur+j)%n);result()}
 function look(){ // 先不給看題目，才知道人自己看會抓到什麼
  const n=st.pins.length;$('#card').replaceChildren(el('h1',{textContent:'先照你平常的方式看一遍'}),el('p',{textContent:'看到不對的，點圖上那個地方，按「這裡有問題」。看完再回答題目，才不會被題目帶著走。'}),el('p',{textContent:n?`已經標了 ${n} 處`:'還沒有標'}),
@@ -216,15 +230,13 @@ function look(){ // 先不給看題目，才知道人自己看會抓到什麼
   el('div',{className:'foot'},...[D.brief?el('button',{textContent:'原本的要求',onclick:()=>read('原本的要求',D.brief)}):null,el('button',{textContent:'這頁看不出什麼',onclick:limits})].filter(Boolean)))}
 function card(){
  if(alone())return look();
- const it=D.items[cur],a=st.ans[it.id]=st.ans[it.id]||{v:null,t:''},c=$('#card'),ta=el('textarea',{value:a.t,placeholder:it.open?'寫一句話，沒有就按「沒有」':'哪裡不對、該怎麼改？一句話就好','aria-label':'說明',oninput:()=>{a.t=ta.value;save()}});
- const ask=()=>it.open||(a.v!=null&&it.answers[a.v][1]),note=el('div',{className:'note',hidden:!ask()},ta,el('div',{className:'row'},it.open?el('button',{textContent:'沒有',onclick:()=>{a.t='沒有';save();next()}}):null,el('button',{className:'go',textContent:'下一題',onclick:next})));
- const col=it.answers.some(a=>a[2])||it.answers.length>3, bs=it.open?[]:it.answers.map(([t,n,w],i)=>el('button',{className:n?'ask':'','aria-pressed':a.v===i,onclick:()=>{a.v=i;delete a.p;if(!n&&it.type!=='決定')a.t='';save();bs.forEach((b,j)=>b.setAttribute('aria-pressed',j===i));note.hidden=!n;if(!n)return setTimeout(next,220);note.scrollIntoView({block:'nearest'});if(mouse)ta.focus()}},t,w?el('small',{textContent:w}):null));
+ const it=D.items[cur],c=$('#card');
  const sw=it.chg?el('div',{className:'sw'},...[['old','改之前',WAS],['new','改之後',NOW],['both','疊在一起','']].map(([v,t,c])=>el('button',{'aria-pressed':view===v,onclick:e=>{view=v;at=null;[...e.currentTarget.parentNode.children].forEach(b=>b.setAttribute('aria-pressed',b===e.currentTarget));req()}},c?el('i',{style:'background:'+c}):null,t))):null;
  const hop=k=>{it.k=(k+it.spots.length)%it.spots.length;[it.sheet,it.box,it.chg]=it.spots[it.k];go(cur)};
  const st2=it.spots&&it.spots.length>1?el('div',{className:'sw'},el('button',{textContent:'‹ 上一處',onclick:()=>hop((it.k||0)-1)}),el('button',{textContent:`第 ${(it.k||0)+1}／${it.spots.length} 處`,'aria-pressed':true,onclick:()=>go(cur)}),el('button',{textContent:'下一處 ›',onclick:()=>hop((it.k||0)+1)})):null;
- const p=it.past?el('p',{className:'li',style:'margin:0 0 8px 1em;color:var(--mute);font-size:14px',textContent:`${it.past.time} ${it.past.by||'上次'}回答「${it.past.a}」`+(it.past.same?'，那個地方之後沒有再動，不用再答。要改也可以直接改。':'。之後圖、底圖或根據有改，請再看一次。')}):null;
+ const p=it.past?el('p',{className:'li',style:'margin:0 0 8px 1em;color:var(--mute);font-size:14px',textContent:`${it.past.time} ${it.past.by||'上次'}回答「${it.past.a}」`+(it.past.same?(it.past.rest?'。這次改的另外問了，其他沒有動，不用再答。要改也可以直接改。':'，那個地方之後沒有再動，不用再答。要改也可以直接改。'):'。之後圖、底圖或根據有改，請再看一次。')}):null;
  c.replaceChildren(...[el('div',{className:'meta'},el('button',{textContent:'‹','aria-label':'上一題',onclick:()=>go(cur-1)}),el('span',{textContent:`${cur+1}／${D.items.length}　${it.kind}`}),el('button',{textContent:'›','aria-label':'下一題',onclick:()=>go(cur+1)})),
-  el('h1',{},el('span',{className:'tag'+(it.stop?' stop':''),textContent:it.stop?'沒決定不能往下做':NAME[it.type]}),it.q),st2,sw,p,proof(it),it.facts.length?el('ul',{},...it.facts.map(f=>el('li',{textContent:f}))):null,bs.length?el('div',{className:'ans'+(col?' col':'')},...bs):null,note,
+  el('h1',{},el('span',{className:'tag'+(it.stop?' stop':''),textContent:it.stop?'沒決定不能往下做':NAME[it.type]}),it.q),st2,sw,p,proof(it),it.facts.length?el('ul',{},...it.facts.map(f=>el('li',{textContent:f}))):null,...buttons(it,next),
   el('div',{className:'foot'},D.brief?el('button',{textContent:'原本的要求',onclick:()=>read('原本的要求',D.brief)}):null,D.notes?el('button',{textContent:'畫圖時的假設',onclick:()=>read('畫圖時的假設和疑問',D.notes)}):null,el('button',{textContent:'這頁看不出什麼',onclick:limits}))].filter(Boolean));c.scrollTop=0;req()}
 const NAME={決定:'要你決定',改動:'改過的地方',核對:'請你核對',意見:'你的看法'};
 function proof(it){ // 圖上寫什麼、要求寫什麼、重算是多少：來源的原文和算式，產生這頁的時候程式都核對過
@@ -235,6 +247,175 @@ function proof(it){ // 圖上寫什麼、要求寫什麼、重算是多少：來
  if(it.now)put('現在',it.now);
  return r.length?el('dl',{className:'ev'},...r):null}
 
+/* ---------- 放水：照圖上的數字，水停在哪。算式跟 tools/pour.py 一樣，開頁的時候會拿它算好的答案對一次 ---------- */
+let w={i:0,g:-1,z:0,t:null,q:1,b:false}, T={}, flowing=0; // 第幾種情況、打開哪一條、池水位、外水位、流量倍數、孔口塞住；T 是試改的數字
+const wet=()=>!!D.sheets[S].water, pool=()=>({...D.water.pool,...T}), tail=()=>'tail'in T?T.tail:w.t;
+const hole=(d,y)=>{if(y<=0)return 0;if(y>=d)return Math.PI*d*d/4;const t=2*Math.acos(1-2*y/d);return d*d/8*(t-Math.sin(t))};
+const solve=(f,a,b,n)=>{for(let i=0;i<n;i++){const m=(a+b)/2;if(f(m)<0)a=m;else b=m;if(b-a<2e-6)break}return(a+b)/2};
+const cell=(L,v)=>{v=Math.min(Math.max(v,L[0]),L.at(-1));let i=0;while(i<L.length-2&&v>L[i+1])i++;return[i,(v-L[i])/(L[i+1]-L[i])]};
+const look2=(Q,t,f=(r,j)=>D.water.tab.H[r][j])=>{const a=D.water.tab,[i,u]=cell(a.T,t??a.T[0]),[j,v]=cell(a.Q,Q),m=r=>f(r,j)+(f(r,j+1)-f(r,j))*v;return(m(i)+(m(i+1)-m(i))*u)/1000}; // 孔口外面的水位
+const orifice=(z,t,p,more=0)=>{const y=Math.min(z-p.sill,p.d);if(y<=0)return 0;const A=hole(p.d,y),c=p.sill+y/2,f=q=>p.C*A*Math.sqrt(19.62*Math.max(0,z-Math.max(c,look2(q+more,t)))),m=f(0);return m>0?solve(q=>q-f(q),0,m+1e-9,30):0};
+const weir=(z,t,p)=>{const h=z-(p.crest??1e9);if(h<=0||!p.wide||!p.Cw)return 0;const q0=p.Cw*p.wide*h**1.5;return look2(q0,t)<=p.crest?q0:solve(q=>q-q0*(1-Math.min(1,Math.max(0,(look2(q,t)-p.crest)/h))**1.5)**.385,0,q0,30)};
+const over=(Q,t,p)=>p.wide&&p.crest!=null&&p.Cw&&Q?solve(z=>weir(z,t,p)-Q,p.crest,p.crest+8,40):null;
+const vol=(z,p)=>p.area*Math.max(0,z-Math.max(p.bed,p.silt||-1e9,p.sill)), rest=(t,p)=>Math.max(p.sill,look2(0,t));
+const hours=(a,b,t,p)=>{let s=0;for(let i=0;i<40;i++){const q=-orifice(a+(b-a)*(i+.5)/40,t,p);if(q*(b-a)<=0)return null;s+=p.area*(b-a)/40/q}return s/3600};
+const agree=()=>D.water.test?.every(([k,a,b,v])=>{const p=D.water.pool,r=k==='look'?look2(a,b):k==='orifice'?orifice(a,b,p):k==='over'?over(a,b,p):hours(a,rest(b,p)+.03,b,p);return v==null?r==null:Math.abs(r-v)<=Math.max(.002,Math.abs(v)*.005)})??true;
+const far=d=>(d=Math.abs(d),d>=.995?d.toFixed(2)+' m':Math.round(d*100)+' cm');
+const deep=l=>{ // 這條溝每一點的水深（公尺）
+ const R=D.water;if(R.pool&&!w.q)return l.z.map(b=>Math.max(0,w.z-b/1000));if(!l.y.length)return null;
+ const v=R.pool?w.z:w.q;if(v<=R.lv[0])return l.y[0].map(y=>y/1000*(R.pool?1:Math.max(v,0)/R.lv[0]));const[i,u]=cell(R.lv,v);return l.y[i].map((y,j)=>(y+(l.y[i+1][j]-y)*u)/1000)};
+const tight=l=>{const y=deep(l);let m=null;if(y)l.t.forEach((t,j)=>{if(t==null)return;const d=(t-l.z[j])/1000-y[j];if(!m||d<m.d)m={d,j,top:t/1000,y:l.z[j]/1000+y[j]}});return m};
+const out=()=>{const p=pool(),t=tail();return{a:w.b?0:orifice(w.z,t,p),b:weir(w.z,t,p)}};
+
+function lay(){ // 每一格斷面放哪裡。夠寬就排成一排、共用高程；手機上一格一列
+ const s=D.sheets.at(-1),R=D.water,h=Math.max(H-58,160),key=[W,h].join();if(s.key===key)return s.L;s.key=key;s.r=[0,0,W,h];
+ const own=R.lines.map((l,i)=>i).filter(i=>!R.lines[i].out),P=R.pool,E=R.exit,span=(v,a,b)=>{v=v.filter(x=>x!=null);return[Math.min(...v)-a,Math.max(...v)+b]};
+ const zl=i=>span([...R.lines[i].nodes.flatMap(n=>n.slice(2)),...R.lines[i].land.flatMap(g=>g[1].map(q=>q[1]))],.12,.3),zp=P?span([P.bed,P.full,P.crest,P.roof,P.wall,E.inv,E.lid,...E.z],.25,.35):null;
+ const all=span([...own.flatMap(zl),...(zp||[])],0,0),wide=W>=700&&W/h>1.1&&(h-50)/(all[1]-all[0])>30,G=[],m=46,gap=30;
+ const put=(g,x0,x1,y0,y1,lo,hi)=>{const q=(y1-y0)/(hi-lo);G.push({...g,x0,x1,y0,y1,lo,hi,X:g.i!=null?(a=>x=>x0+(x-a[0])/(a.at(-1)-a[0])*(x1-x0))(R.lines[g.i].x):null,Y:z=>y1-(z-lo)*q,q})};
+ if(wide){const pw=P?Math.min(Math.max(W*.4,330),own.length?560:900):0,lw=(W-m-14-pw-gap*own.length)/Math.max(own.length,1);let x=m;for(const i of own){put({i},x,x+lw,26,h-24,...all);x+=lw+gap}if(P)put({},x,W-14,26,h-24,...all)}
+ else{const n=own.length+(P?1.5:0),u=Math.max((h-24)/n,190);let y=4;for(const i of own){put({i},m-6,W-12,y+24,y+u-22,...zl(i));y+=u}if(P)put({},m-6,W-12,y+24,y+u*1.5-22,...zp);s.r=[0,0,W,Math.max(h,u*n+24)]}
+ return s.L=G}
+const spot=(p,G)=>{ // 一條發現在畫面上的哪裡：[x, y, x 到哪]
+ if(!p)return null;if('line'in p){const g=G.find(g=>g.i===p.line);if(!g)return p.line!=null&&D.water.lines[p.line].out?spot({out:'start'},G):null;const l=D.water.lines[p.line],j=l.x.reduce((b,x,k)=>Math.abs(x-p.s)<Math.abs(l.x[b]-p.s)?k:b,0);return[g.X(p.s),g.Y((l.t[j]??l.z[j])/1000),p.s1!=null?g.X(p.s1):null]}
+ const g=G.find(g=>g.i==null),c=cols(g),P=pool();const e=D.water.exit.z;if(p.out)return p.out==='end'?[c.e,g.Y(e.at(-1)??P.sill)]:[c.d,g.Y(e[0]??P.sill)];
+ return p.pool==='sill'?[c.b,g.Y(P.sill+P.d/2)]:[c.a+(c.b-c.a)*(p.pool==='full'?.3:.5),g.Y(P[p.pool]??P.full)]};
+const cols=g=>{const n=g.x1-g.x0,lid=D.water.exit.inv!=null;return{a:g.x0+30,b:g.x0+n*.5,c:g.x0+n*.5+8,d:g.x0+n*.62,e:g.x1-(lid?n*.11:8),f:g.x1}}; // 池左、隔牆、放流井、管起點、管末端、人孔右
+
+function water(){
+ const R=D.water,G=lay(),k=V.k,px=v=>v/k,L=[],P=R.pool&&pool(),INK='#3a4553',SOFT='#7a8594',WET='#4b9be33d',BLUE='#0f5cad',LAND='#8a6a3b',WALL='#c4cad3';
+ const path=(p,c,wd,dash)=>{cx.beginPath();p.forEach((q,i)=>i?cx.lineTo(...q):cx.moveTo(...q));cx.strokeStyle=c;cx.lineWidth=px(wd);cx.setLineDash(dash?dash.map(px):[]);cx.stroke();cx.setLineDash([])};
+ const fill=(p,c)=>{cx.beginPath();p.forEach((q,i)=>i?cx.lineTo(...q):cx.moveTo(...q));cx.closePath();cx.fillStyle=c;cx.fill()}, box=(a,b,c,d,s)=>fill([[a,b],[c,b],[c,d],[a,d]],s);
+ const say=(t,x,y,o={})=>L.push({t,x,y,p:5,a:'left',c:SOFT,f:12,...o}); // 字最後才放，擠在一起的留重要的；or 是放不下時的其他位置
+ for(const g of G){const step=[.1,.2,.5,1,2,5,10].find(v=>v*g.q*k>34)||20;cx.save();
+  for(let z=Math.ceil(g.lo/step)*step;z<=g.hi;z+=step){if(g===G[0]||g.lo!==G[0].lo||g.y0!==G[0].y0)say(z.toFixed(step<1?1:0),g.x0-px(6),g.Y(z),{a:'right',p:9,f:11});path([[g.x0,g.Y(z)],[g.x1,g.Y(z)]],'#e6eaef',1)}cx.restore()}
+ for(const g of G)if(g.i!=null){const l=R.lines[g.i],X=l.x.map(g.X),B=l.z.map(z=>g.Y(z/1000)),Tp=l.t.map(z=>z==null?null:g.Y(z/1000)),y=deep(l),pt=(A)=>X.map((x,j)=>[x,A[j]]);
+  if(Tp.every(v=>v!=null))fill([...pt(Tp),...pt(B).reverse()],'#f3f5f8');fill([...pt(B),...X.map((x,j)=>[x,B[j]+px(7)]).reverse()],WALL);
+  for(const[n,q]of l.land){path(q.map(([s,z])=>[g.X(s),g.Y(z)]),LAND,1.4,n==='建物旁地面'?[7,4]:[2,3]);const ends=[q.at(-1),q[0]].flatMap((e,j)=>[-9,10].map(d=>[g.X(e[0])+px(j?4:-4),g.Y(e[1])+px(d),j?'left':'right']));if(n==='現況溝底')ends.reverse();say(n==='建物旁地面'?`建物旁地面 ${q[0][1].toFixed(2)}`:n,ends[0][0],ends[0][1],{c:LAND,a:ends[0][2],p:n==='建物旁地面'?2.5:7,or:ends.slice(1)})}
+  if(y){const Y=l.z.map((z,j)=>g.Y(z/1000+y[j])),on=y.map(v=>v>.002);let a=[];const cut=()=>{if(a.length>1){fill([...a.map(j=>[X[j],Y[j]]),...a.map(j=>[X[j],B[j]]).reverse()],WET);path(a.map(j=>[X[j],Y[j]]),BLUE,2)}a=[]};on.forEach((v,j)=>v?a.push(j):cut());cut();
+   const m=tight(l);if(m&&(w.q||m.d<(m.top-l.z[m.j]/1000)-.01)){const x=X[m.j]+(m.j>X.length*.85?-px(16):px(16)),bad=m.d<0;path([[x,g.Y(m.top)],[x,g.Y(m.y)]],bad?'#b3400a':BLUE,1.6);for(const z of[m.top,m.y])path([[x-px(5),g.Y(z)],[x+px(5),g.Y(z)]],bad?'#b3400a':BLUE,1.6);say((bad?'滿出來 ':'')+far(m.d),x+(m.j>X.length*.85?-px(8):px(8)),(g.Y(m.top)+g.Y(m.y))/2,{c:bad?'#b3400a':BLUE,b:1,p:1,a:m.j>X.length*.85?'right':'left'})}}
+  if(Tp.every(v=>v!=null))path(pt(Tp),INK,1.6);path(pt(B),INK,1.6);
+  if(l.hole&&!l.hole.same){box(g.x1-px(3),g.Y(l.hole.top??l.hole.z+.3),g.x1+px(3),g.Y(l.hole.z),'#1b2430');say(`進池孔底 ${l.hole.z.toFixed(2)}`,g.x1-px(8),g.Y(l.hole.z)+px(10),{a:'right',p:4})}
+  l.nodes.forEach((n,j)=>{const x=g.X(n[1]),t=n[4]??n[2];path([[x,g.Y(t)],[x,g.Y(Math.min(n[2],n[3]))]],'#9aa4b1',1);const e=j===l.nodes.length-1;say(n[0],x+(j?e?px(-3):0:px(3)),g.Y(t)-px(12),{a:j?e?'right':'center':'left',c:INK,p:j&&!e?6:3,or:[[x+(j?e?px(-3):0:px(3)),g.Y(t)-px(27)]]});say(n[3].toFixed(2),x+(j?e?px(-3):0:px(3)),g.Y(n[3])+px(17),{a:j?e?'right':'center':'left',p:8,f:11})});
+  if(R.pool&&w.z>g.lo&&w.z<g.hi){path([[g.x0,g.Y(w.z)],[g.x1+px(26),g.Y(w.z)]],BLUE,1,[5,5]);say(`池水位 ${w.z.toFixed(2)}`,g.x0+px(4),g.Y(w.z)-px(9),{c:BLUE,p:4})}
+  say(l.n,g.x0,g.y0-px(10),{c:INK,b:1,f:14,p:0});say(l.Q?`${+(l.Q*(w.q||0)).toFixed(3)} cms`:'',g.x0+px(l.n.length*15+8),g.y0-px(10),{p:3})}
+ const g=P&&G.find(g=>g.i==null);
+ if(g){const c=cols(g),Y=g.Y,E=R.exit,o=out(),q=o.a+o.b,h=look2(q,tail()),top=P.roof??P.wall??P.full+.3,has=E.z.length>0,zb=E.z[0]??P.bed,mid=(c.a+c.b)/2,yw=E.z.map((_,j)=>look2(q,tail(),(r,n)=>R.tab.wet[r][n][j]??0)),ex=E.z.map((_,j)=>c.d+(c.e-c.d)*j/4),up=E.z.map((z,j)=>E.d?z+E.d:E.t?.[j]??z+.5);
+  fill([...ex.map((x,j)=>[x,Y(up[j])]),...ex.map((x,j)=>[x,Y(E.z[j])]).reverse()],'#f3f5f8');box(c.a,Y(top),c.b,Y(P.bed),'#f8f9fb');box(c.c,Y(top),c.d,Y(zb),'#f8f9fb');
+  if(P.silt){box(c.a,Y(P.silt),c.b,Y(P.bed),'#e4d9c5');say(`沉砂面 ${P.silt.toFixed(2)}`,c.b-px(5),Y(P.silt)+px(9),{a:'right',c:LAND,p:5})}
+  const lid=P.roof??1e9,zw=Math.min(Math.max(w.z,P.bed),lid),hw=Math.min(Math.max(h,zb),lid);
+  if(zw>P.bed+.001){box(c.a,Y(zw),c.b,Y(Math.max(P.bed,P.silt||-1e9)),WET);path([[c.a,Y(zw)],[c.b,Y(zw)]],BLUE,2.4)}
+  if(hw>zb+.001){box(c.c,Y(hw),c.d,Y(zb),WET);path([[c.c,Y(hw)],[c.d,Y(hw)]],BLUE,2)}
+  if(o.b>1e-4)fill([[c.b,Y(zw)],[c.c,Y(zw)],[c.c+px(5),Y((zw+hw)/2)],[c.c+px(5),Y(hw)],[c.c,Y(hw)],[c.c,Y(P.crest)],[c.b,Y(P.crest)]],'#4b9be3a0');
+  if(yw.some(v=>v>.001)){const F=ex.map((x,j)=>[x,Y(Math.min(E.z[j]+yw[j],E.d?up[j]:1e9))]);fill([...F,...ex.map((x,j)=>[x,Y(E.z[j])]).reverse()],WET);path(F,BLUE,1.6)}
+  if(E.inv!=null){box(c.e,Y(E.lid??E.inv+2),c.f,Y(E.inv),'#f3f5f8');const t=tail();if(t!=null&&t>E.inv){box(c.e,Y(t),c.f,Y(E.inv),WET);path([[c.e,Y(t)],[c.f,Y(t)]],BLUE,1.8);say(`外水位 ${t.toFixed(2)}`,c.f,Y(t)-px(9),{a:'right',c:BLUE,p:2.6})}path([[c.e,Y(E.lid??E.inv+2)],[c.e,Y(E.inv)],[c.f,Y(E.inv)],[c.f,Y(E.lid??E.inv+2)]],INK,1.8);if(E.lid!=null)path([[c.e-px(3),Y(E.lid)],[c.f+px(3),Y(E.lid)]],INK,3);say('既有人孔',(c.e+c.f)/2,Y(E.lid??E.inv+2)-px(24),{a:'center',c:INK,p:3.5});if(E.lid!=null)say(E.lid.toFixed(2),(c.e+c.f)/2,Y(E.lid)-px(10),{a:'center',p:5,f:11});say(E.inv.toFixed(2),(c.e+c.f)/2,Y(E.inv)+px(11),{a:'center',p:7,f:11})}
+  else if(tail()!=null){path([[c.e,Y(tail())],[c.f+px(6),Y(tail())]],BLUE,2.4);say(`外水位 ${tail().toFixed(2)}`,c.f,Y(tail())-px(9),{a:'right',c:BLUE,p:2.6})}
+  const slab=px(8);box(c.a-slab,Y(top),c.a,Y(P.bed)+slab,WALL);box(c.a-slab,Y(P.bed),c.d,Y(P.bed)+slab,WALL);if(zb<P.bed)box(c.c,Y(P.bed),c.d,Y(zb),'#f8f9fb');if(P.roof!=null)box(c.a-slab,Y(P.roof)-slab,c.d+slab,Y(P.roof),WALL);
+  box(c.d,Y(top),c.d+slab,Y(up[0]??zb),WALL);const cr=P.crest??P.full;box(c.b,Y(cr),c.c,Y(P.sill+P.d),'#8d97a5');if(P.sill>P.bed)box(c.b,Y(P.sill),c.c,Y(P.bed),'#8d97a5');
+  box(c.b-px(1),Y(P.sill+P.d),c.c+px(1),Y(P.sill),w.b?'#b3400a':zw>P.sill?'#4b9be3':'#fff');path([[c.b,Y(P.sill+P.d)],[c.c,Y(P.sill+P.d)]],INK,1);path([[c.b,Y(P.sill)],[c.c,Y(P.sill)]],INK,1);
+  path([[c.a,Y(top)],[c.a,Y(P.bed)],[c.b,Y(P.bed)]],INK,1.8);path(ex.map((x,j)=>[x,Y(up[j])]),INK,1.4);path(ex.map((x,j)=>[x,Y(E.z[j])]),INK,1.8);path([[c.c,Y(zb)],[c.d,Y(zb)]],INK,1.4);
+  if(Object.keys(T).length){const O=R.pool;path([[c.a,Y(O.bed)],[c.b,Y(O.bed)]],'#b3400a',1.4,[4,3]);path([[c.a,Y(O.full)],[c.b,Y(O.full)]],'#b3400a',1.4,[4,3])}
+  if(w.q)for(const i of R.lines.keys()){const l=R.lines[i];if(l.out)continue;const z=l.hole?.z??l.nodes.at(-1)[3];path([[c.a-px(16),Y(z)],[c.a+px(5),Y(z)]],BLUE,2);if(z>zw)path([[c.a+px(5),Y(z)],[c.a+px(7),Y(zw)]],BLUE,2)}
+  const ins=new Map;for(const l of R.lines)if(!l.out){const z=l.hole?.z??l.nodes.at(-1)[3];ins.set(z,[...(ins.get(z)||[]),l.n])}for(const[z,n]of ins)say(`${n.join('、')} ${z.toFixed(2)}`,c.a+px(9),Y(z)-px(8),{p:4.5,f:11,or:[[c.a+px(9),Y(z)+px(9)]]});
+  path([[c.a,Y(P.full)],[c.b,Y(P.full)]],INK,1,[2,3]);say(`滿水位 ${P.full.toFixed(2)}`,c.b-px(5),Y(P.full)-px(9),{a:'right',c:INK,p:2.2});if(P.crest!=null&&Math.abs(P.crest-P.full)>.005)say(`堰頂 ${P.crest.toFixed(2)}`,c.c+px(4),Y(P.crest),{c:INK,p:3});
+  if(P.roof!=null)say(`頂版底 ${P.roof.toFixed(2)}`,c.b-px(5),Y(P.roof)+px(10),{a:'right',p:3});else if(P.wall!=null)say(`池頂 ${P.wall.toFixed(2)}`,c.a+px(4),Y(P.wall)-px(9),{p:3});
+  say(`池底 ${P.bed.toFixed(2)}`,c.a+px(4),Y(P.bed)+px(19),{c:INK,p:2.4});say(`孔口 φ${+(P.d*100).toFixed(1)} cm`+(w.b?' 塞住了':''),c.b-px(6),Y(P.sill+P.d/2)-px(P.d*g.q*k>16?0:10),{a:'right',c:w.b?'#b3400a':INK,b:w.b,p:1.6});if(o.a>1e-4)say(`${o.a.toFixed(4)} cms`,c.c+px(5),Y(P.sill+P.d/2),{c:BLUE,b:1,p:1.4});if(o.b>1e-4)say(`溢流 ${o.b.toFixed(3)} cms`,c.c+px(7),Y(zw)-px(9),{c:BLUE,b:1,p:1.3});
+  if(has){say(E.name,(c.d+c.e)/2,Y(Math.max(...up))-px(10),{a:'center',c:INK,p:3});say(zb.toFixed(2),c.d+px(10),Y(zb)+px(11),{p:6,f:11});say(E.z.at(-1).toFixed(2),c.e-px(5),Y(E.z.at(-1))+px(11),{a:'right',p:5,f:11})}else ['放流的管或溝','圖上找不到','沒有算'].forEach((t,j)=>say(t,c.d+px(14),Y(P.sill)+px(j*17),{p:2}));
+  if(zw>P.sill+.02)say(`${vol(zw,P).toFixed(1)} m³`+(w.z>lid?' 全滿':''),mid,Y((zw+Math.max(P.bed,P.silt||-1e9))/2),{a:'center',c:BLUE,b:1,f:17,p:1.1});say('滯洪池',c.a-slab,g.y0-px(10),{c:INK,b:1,f:14,p:0})}
+ const at=pins(G,px),done=at.map(p=>[p.x-p.r-px(1),p.cy-p.r-px(1),p.x+p.r+px(1),p.cy+p.r]);cx.textBaseline='middle';cx.lineJoin='round';
+ for(const t of L.filter(t=>t.t).sort((a,b)=>a.p-b.p)){cx.font=`${t.b?600:400} ${px(t.f)}px system-ui,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif`;const n=cx.measureText(t.t).width,put=([tx,y,a=t.a])=>{const x=a==='right'?tx-n:a==='center'?tx-n/2:tx;return[x-px(2),y-px(t.f*.62),x+n+px(2),y+px(t.f*.62)]},b=[[t.x,t.y],...(t.or||[])].map(put).find(b=>!done.some(d=>b[0]<d[2]&&b[2]>d[0]&&b[1]<d[3]&&b[3]>d[1]));
+  if(!b)continue;done.push(b);const x=b[0]+px(2),y=(b[1]+b[3])/2;cx.textAlign='left';cx.strokeStyle='#ffffffe0';cx.lineWidth=px(3.5);cx.strokeText(t.t,x,y);cx.fillStyle=t.c;cx.fillText(t.t,x,y)}
+ for(const p of at){cx.fillStyle=p.col;cx.beginPath();cx.moveTo(p.x,p.y);cx.lineTo(p.x-px(5),p.cy+p.r*.7);cx.lineTo(p.x+px(5),p.cy+p.r*.7);cx.closePath();cx.fill();cx.beginPath();cx.arc(p.x,p.cy,p.r,0,7);cx.fill();cx.strokeStyle='#fff';cx.lineWidth=px(2);cx.stroke();cx.fillStyle='#fff';cx.font=`700 ${px(p.on?15:13)}px system-ui`;cx.textAlign='center';cx.textBaseline='middle';cx.fillText(p.n+1,p.x,p.cy+px(.5))}}
+const TONE=f=>f.ok===true?'#17683a':f.ok===false?'#b3400a':'#a85f00';
+function pins(G,px){ // 有事的地方插一根針；點針就打開那一條
+ const s=D.sheets.at(-1),c=D.water.scenes[w.i],at=s.pins=[];
+ blocks(w.i).forEach((b,n)=>b.J.forEach(j=>{const f=c.facts[j],on=w.g===n;if(f.ok===true&&!on)return;const p=spot(f.pin,G);if(!p)return;let[x,y,x1]=p;const col=TONE(f);
+  if(x1!=null){cx.strokeStyle=col+(on?'':'70');cx.lineWidth=px(on?6:4);cx.lineCap='butt';cx.beginPath();cx.moveTo(x,y);const g=G.find(g=>g.i===f.pin.line),l=D.water.lines[f.pin.line];l.x.forEach((s,k)=>{if(s>f.pin.s&&s<f.pin.s1&&l.t[k]!=null)cx.lineTo(g.X(s),g.Y(l.t[k]/1000))});cx.stroke();x=(x+x1)/2;const m=l.x.reduce((b,v,k)=>Math.abs(g.X(v)-x)<Math.abs(g.X(l.x[b])-x)?k:b,0);y=g.Y(l.t[m]/1000)}
+  while(at.some(q=>Math.hypot(q.x-x,q.y-y)<px(26)))x-=px(27);at.push({x,y,cy:y-px(on?26:22),r:px(on?13:11),n,on,col})}));return at}
+const blocks=i=>D.water.scenes[i].B??=(()=>{const F=D.water.scenes[i].facts,B=F.map((_,j)=>({J:[j],Q:[]}));for(const q of D.items)if(q.w&&q.w[0]===i){if(!q.w[1].length){B.unshift({J:[],Q:[q]});continue}const hit=B.filter(b=>b.J.some(j=>q.w[1].includes(j)));for(const h of hit.slice(1)){hit[0].J.push(...h.J);hit[0].Q.push(...h.Q);B.splice(B.indexOf(h),1)}hit[0].Q.push(q)}return B})(); // 同一題講到的幾條放在一起
+
+function state(i,b){const c=D.water.scenes[i],a=b>=0?blocks(i)[b].J.map(j=>c.facts[j].at).find(a=>a&&Object.keys(a).length):null;return{z:c.z==null?0:Object.keys(T).length?zt(c):c.z,t:c.tail??null,q:c.q??1,b:!!c.block,...(a?{...('z'in a?{z:a.z}:{}),...('tail'in a?{t:a.tail}:{}),...('q'in a?{q:a.q}:{})}:{})}}
+const zt=c=>{const p=pool(),t=tail();return c.key==='池滿'||c.key==='外水'?p.full:c.key==='溢流'?over(D.water.peak,t,p)??p.full:Math.max(rest(t,p),c.key==='進水'&&p.silt||-1e9)}; // 改過數字以後，這種情況的水會停在哪
+function run(to,ms=900){ // 水慢慢漲過去，看得出是從哪裡變到哪裡
+ cancelAnimationFrame(flowing);const a={...w},lo=D.water.tab?.T[0],n0=performance.now(),still=matchMedia('(prefers-reduced-motion:reduce)').matches;w.b=to.b;
+ const f=n=>{const u=still||!ms?1:Math.min(1,Math.max(0,n-n0)/ms),e=u<.5?2*u*u:1-2*(1-u)**2,mix=(p,q)=>p+(q-p)*e;w.z=mix(a.z,to.z);w.q=mix(a.q,to.q);w.t=u===1?to.t:to.t==null&&a.t==null?null:mix(a.t??lo,to.t??lo);gauge();req();if(u<1)flowing=requestAnimationFrame(f)};f(n0)}
+function flow(i,b,ease=true){ // 走到第 i 種情況，打開第 b 條；沒說就打開第一個還沒回答的
+ const s=D.sheets.length-1,B=blocks(i),first=S!==s||w.i!==i;if(b==null)b=B.findIndex(b=>b.Q.some(q=>!done(q)));
+ w.i=i;w.g=b;if(S!==s)sheet(s,true);else shut();const q=b>=0&&B[b].Q[0];if(q)cur=D.items.indexOf(q);pour();size();aim(ease);
+ run(state(i,b),first?900:500)}
+function aim(ease=true){ // 夠寬就看全部；手機上一次看一格，捲到打開的那一條
+ const G=lay(),r=D.sheets.at(-1).r,h=H-50;if(r[3]<=h+1)return fit(r,1,ease);
+ const p=w.g>=0?blocks(w.i)[w.g].J.map(j=>spot(D.water.scenes[w.i].facts[j].pin,G)).filter(Boolean).map(q=>q[1]-20):[],g=D.water.scenes[w.i].key==='進水'||!D.water.pool?G[0]:G.at(-1);
+ const y=!p.length?(g.y0+g.y1)/2:Math.max(...p)-Math.min(...p)>h-80?p[0]:(Math.min(...p)+Math.max(...p))/2,c=Math.min(Math.max(y,h/2),r[3]-h/2);fit([0,c-h/2,W,c+h/2],1,ease)}
+function jump([e,s,...a]){ // 跳到圖上的那幾個字
+ const q=a.length>3?a:boxes(D.sheets[s]).find(b=>b[0]===e)?.slice(1);if(!q)return;sheet(s,true);at=null;if(e==null)return fit(q);
+ const m=2500;fit([q[0]-m,q[1]-m,Math.min(q[2],q[0]+9000)+m,q[3]+m]);sel={s,x:(q[0]+q[2])/2,y:(q[1]+q[3])/2,e,tol:1};pick()}
+function crop([name,e,s,...a]){ // 圖上那幾個字的原樣，剪一小塊；e 是 null 的就是整塊圖
+ const sh=D.sheets[s],full=Math.min($('#card').clientWidth-36,420),half=(full-26)/2;let win,mark,z;
+ if(e==null){win=a;z=Math.min(full/(a[2]-a[0]),260/(a[3]-a[1]))}
+ else{const own=sh.g.filter(g=>g[0]===e),word=own.filter(g=>g[1]===1&&D.colors[g[2]]!=='#ffffff'),q=boxes({g:word.length?word:own})[0];if(!q)return null;mark=a.length?a:q.slice(1);
+  const[x0,y0,x1,y1,at=(x0+x1)/2]=mark,wide=x1-x0>2200,ww=wide?5400:2600,hh=Math.min(Math.max(y1-y0+420,760),1600),x=x1-x0+300<ww?(x0+x1-ww)/2:Math.min(Math.max(at-ww/2,x0-150),x1+150-ww),y=(y0+Math.min(y1,y0+hh-420)-hh)/2;win=[x,y,x+ww,y+hh];z=(wide?full:half)/ww}
+ const b=win,r=ratio(),c=el('canvas',{width:Math.round((b[2]-b[0])*z*r),height:Math.round((b[3]-b[1])*z*r)}),x=c.getContext('2d');
+ c.style.width=(b[2]-b[0])*z+'px';x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.setTransform(z*r,0,0,z*r,-b[0]*z*r,-b[1]*z*r);x.lineJoin='round';
+ if(mark){x.fillStyle='#fff0a0';x.fillRect(mark[0]-60,mark[1]-60,mark[2]-mark[0]+120,mark[3]-mark[1]+120)}
+ const near=new Set(boxes(sh).filter(q=>q[1]<b[2]&&q[3]>b[0]&&q[2]<b[3]&&q[4]>b[1]).map(q=>q[0]));for(const g of sh.g){if(!near.has(g[0]))continue;const p=new Path2D(g[5]),white=D.colors[g[2]]==='#ffffff';if(g[1]===1){if(white&&g[0]===e)continue;x.fillStyle=D.colors[g[2]];x.fill(p,'evenodd')}else{x.strokeStyle=D.colors[g[2]];x.lineWidth=Math.max(g[3]*100,.7/z);x.stroke(p)}}
+ return el('button',{className:'crop'+(e==null||z===full/5400?' wide':''),'aria-label':'到圖上看 '+no(sh),onclick:()=>jump([e,s,...(mark||win)])},c,el('small',{},name&&el('b',{textContent:name}),no(sh)))}
+function buttons(it,after){ // 一題的答案鈕和說明欄
+ const a=st.ans[it.id]=st.ans[it.id]||{v:null,t:''},ta=el('textarea',{value:a.t,placeholder:it.open?'寫一句話，沒有就按「沒有」':'哪裡不對、該怎麼改？一句話就好','aria-label':'說明',oninput:()=>{a.t=ta.value;save()}});
+ const ask=()=>it.open||(a.v!=null&&it.answers[a.v][1]),note=el('div',{className:'note',hidden:!ask()},ta,el('div',{className:'row'},it.open?el('button',{textContent:'沒有',onclick:()=>{a.t='沒有';save();after()}}):null,el('button',{className:'go',textContent:it.w?'寫好了':'下一題',onclick:after})));
+ const col=it.answers.some(a=>a[2])||it.answers.length>3, bs=it.open?[]:it.answers.map(([t,n,w],i)=>el('button',{className:n?'ask':'','aria-pressed':a.v===i,onclick:()=>{a.v=i;delete a.p;if(!n&&it.type!=='決定')a.t='';save();bs.forEach((b,j)=>b.setAttribute('aria-pressed',j===i));note.hidden=!n;if(!n)return setTimeout(after,220);note.scrollIntoView({block:'nearest'});if(mouse)ta.focus()}},t,w?el('small',{textContent:w}):null));
+ return[bs.length?el('div',{className:'ans'+(col?' col':'')},...bs):null,note]}
+function pour(){ // 右邊（手機在下面）的那一欄：這種情況問什麼、一條一條的結果
+ const R=D.water,i=w.i,c=R.scenes[i],B=blocks(i),n=R.scenes.length,open=B.flatMap(b=>b.Q).filter(q=>!done(q)).length,last=i===n-1,rest=D.items.filter(q=>!q.w&&!done(q)).length;
+ const after=()=>{const b=B.findIndex(b=>b.Q.some(q=>!done(q)));flow(i,b)}, head=t=>t.split('。')[0], more=t=>t.split('。').slice(1).join('。');
+ const row=(b,k)=>{const on=w.g===k,F=b.J.map(j=>c.facts[j]),way=!F.length,ok=!way&&F.every(f=>f.ok===true),fin=b.Q.length&&b.Q.every(done);
+  const tags=f=>f.ok===true?null:f.told?el('small',{textContent:'圖上有寫'}):el('small',{className:'new',textContent:'圖上沒提'});
+  const top=el('button',{className:'fx','aria-expanded':on,onclick:()=>flow(i,on?-1:k)},el('b',{style:`background:${ok&&!b.Q.length?'#e3f1e8;color:#17683a':fin?'#17683a':way||ok?'#0f5cad':TONE(F.find(f=>f.ok!==true)||F[0])}`,textContent:ok&&!b.Q.length||fin?'✓':k+1}),el('span',{},...way?[b.Q[0].q]:F.flatMap((f,q)=>[q?el('br'):null,head(f.say)])),way?null:tags(F[0]));
+  if(!on)return top;const most=F.length>1?6:4,srcs=[...new Map(Array.from({length:most},(_,n)=>F.map(f=>f.src[n])).flat().filter(Boolean).map(s=>[s.join(),s])).values()].slice(0,most),why=new Map;for(const f of F){const m=more(f.say);why.set(m,[...(why.get(m)||[]),f.calc].filter(Boolean))}
+  return el('div',{className:'fo'},top,...[...why].filter(([m,c])=>m||c.length).map(([m,c])=>el('p',{},m,...c.map(t=>el('small',{textContent:t})))),
+   ...[...new Map(F.filter(f=>f.rule).map(f=>[f.rule.say,f.rule])).values()].map(r=>el('p',{className:'li',textContent:r.say},el('small',{textContent:r.cite}))),
+   ...[...new Map(F.filter(f=>f.told).map(f=>[f.told.text,f.told])).values()].map(t=>el('p',{},el('button',{className:'lnk',textContent:`${t.sheet}${t.no?' 第 '+t.no+' 項':''}`,onclick:()=>{if(t.at){sheet(t.at[1],true);const b=boxes(D.sheets[t.at[1]]).find(q=>q[0]===t.at[0]);if(b)fit(b.slice(1))}}}),`寫了：${t.text.length>90?t.text.slice(0,90)+'…':t.text}`)),
+   way?el('div',{className:'read'},el('small',{textContent:'程式從圖上讀到的，點了會跳過去'}),...R.read.map(([n,t,at])=>el('button',{disabled:!at,onclick:()=>jump(at)},n,el('b',{textContent:t})))):null,
+   srcs.length?el('div',{className:'crops'},el('small',{textContent:srcs[0][1]==null?'圖上現在這樣畫（點了會跳過去）':'算的時候用的數字，圖上這樣寫（點了會跳過去）'}),...srcs.map(crop).filter(Boolean)):null,
+   ...b.Q.flatMap(q=>[...(q.auto?[]:[way?null:el('p',{className:'qq'},el('span',{className:'tag'+(q.stop?' stop':''),textContent:q.stop?'沒決定不能往下做':NAME[q.type]}),q.q),proof(q),q.facts.length?el('ul',{},...q.facts.map(f=>el('li',{textContent:f}))):null]),q.past?el('p',{textContent:`${q.past.time} ${q.past.by||'上次'}回答「${q.past.a}」`+(q.past.same?'，之後沒有變，不用再答。':'。之後有改，請再看一次。')}):null,...buttons(q,after)]).filter(Boolean))};
+ const void_=c.skip.map(t=>el('p',{className:'void'},el('b',{textContent:'沒有算'}),t));
+ const level=[R.bad?null:slider(),el('p',{id:'gauge'})]; // 手機上先看題目，滑桿放後面
+ $('#card').replaceChildren(...[el('div',{className:'meta'},el('button',{textContent:'‹','aria-label':'上一種情況',onclick:()=>i&&flow(i-1)}),el('span',{textContent:`放水 ${i+1}／${n}`}),el('button',{textContent:'›','aria-label':'下一種情況',onclick:()=>last?leave():flow(i+1)})),
+  el('div',{className:'steps'},...R.scenes.map((q,j)=>{const m=blocks(j).flatMap(b=>b.Q),u=m.filter(q=>!done(q)).length;return el('button',{'aria-current':j===i,title:q.name,'aria-label':q.name,className:u?'todo':q.facts.length?'':'none',onclick:()=>flow(j)})})),
+  el('h1',{},c.name,el('small',{textContent:c.ask})),...(W<700?[...B.map(row),...void_,...level]:[...level,...B.map(row),...void_]),R.bad||!R.pool?null:trying(),
+  el('div',{className:'row',style:'margin-top:12px'},el('button',{className:open?'':'go',textContent:last?rest?`放水看完了，看其他 ${rest} 題`:'放水看完了':`下一個：${R.scenes[i+1]?.name}`,onclick:()=>last?leave():flow(i+1)})),
+  last?el('p',{className:'fine',textContent:`放水沒有算的：${R.unrun}。過了只代表照圖上的數字，水走得過去。`}):null,
+  R.lack.length?el('details',{},el('summary',{},'圖上找不到的：先假設，或沒有算',el('small',{textContent:R.lack.length+' 項'})),...R.lack.map(([a,b])=>el('p',{className:'li',style:'margin-left:1em',textContent:`${a}：${b}`}))):null].filter(Boolean));$('#card').scrollTop=0;gauge()}
+const leave=()=>{const k=D.items.findIndex(q=>!q.w&&!done(q));k<0?result():go(k)};
+function slider(){ // 自己拉水位
+ const R=D.water,c=R.scenes[w.i],o=c.key==='外水',P=R.pool,[a,b,n]=!P?[.2,R.lv.at(-1),'流量']:o?[R.tab.T[0],R.tab.T.at(-1),'外水位']:[P.bed,R.lv.at(-1),'池水位'];
+ return el('label',{className:'rng'},el('span',{textContent:n}),el('input',{type:'range',id:'lv',min:a,max:b,step:P?.01:.05,'aria-label':'拉'+n,oninput:e=>{cancelAnimationFrame(flowing);const v=+e.target.value;P?o?(w.t=v,delete T.tail):w.z=v:w.q=v;gauge();req()}}))}
+function gauge(){ // 滑桿下面那一行：現在的水位、體積、流量、離溝頂多少
+ const g=$('#gauge'),s=$('#lv'),R=D.water;if(!g)return;const P=R.pool,o=R.scenes[w.i].key==='外水';if(s&&document.activeElement!==s)s.value=P?o?w.t??R.tab.T[0]:w.z:w.q;
+ const L=R.lines.filter(l=>!l.out).map(l=>{const m=tight(l);return m?`${l.n}${m.d<0?'滿出來 ':'離溝頂 '}${far(m.d)}`:''}).filter(Boolean),put=(...t)=>g.replaceChildren(...t.filter(Boolean).map(t=>el('span',{textContent:t})));
+ if(!P){const U=R.lines.filter(l=>!l.out),l=U[0],q=l.Q*w.q;return put(U.length>1?`設計流量的 ${w.q.toFixed(1)} 倍`:`${q.toFixed(q<1?3:2)} cms（設計的 ${w.q.toFixed(1)} 倍）`,...L)}
+ const p=pool(),q=out();put(o?`外水位 ${w.t==null?'沒有寫':w.t.toFixed(2)}`:`池水位 ${w.z.toFixed(2)}`,`裝了 ${vol(Math.min(w.z,p.roof??1e9),p).toFixed(1)} m³`,`孔口放 ${q.a.toFixed(4)} cms`,q.b>1e-4&&`溢流 ${q.b.toFixed(3)} cms`,...(w.q?L:[]))}
+const TRY=()=>{const P=D.water.pool,t=D.water.tail;return[['孔口直徑',P.d,.01,v=>`φ${+(v*100).toFixed(1)} cm`,v=>({d:v}),v=>({孔口直徑:v})],
+ ['池子加深',0,.02,v=>v?`${Math.round(v*100)} cm`:'不變',v=>({bed:P.bed-v,sill:P.sill-v,...(P.silt?{silt:P.silt-v}:{})}),v=>({池底:P.bed-v,孔口底:P.sill-v,...(P.silt?{沉砂面:P.silt-v}:{})})],
+ ['滿水位和堰頂',P.full,.02,v=>v.toFixed(2),v=>({full:v,crest:P.crest==null?null:P.crest+v-P.full}),v=>({滿水位:v,...(P.crest==null?{}:{堰頂:P.crest+v-P.full})})],['池子面積',P.area,1,v=>`${+v.toFixed(1)} m²`,v=>({area:v}),v=>({有效面積:v})],
+ ...(P.wide?[['溢流堰長',P.wide,.1,v=>`${v.toFixed(1)} m`,v=>({wide:v}),v=>({堰長:v})]]:[]),['外水位',t??D.water.tab.T[0],.1,v=>v===(t??D.water.tab.T[0])&&t==null?'沒有寫':v.toFixed(2),v=>({tail:v}),v=>({外水位:v})]]};
+function verdict(p,t){ // 一組數字的結果：[名稱, 說法, 夠不夠]
+ const Qp=D.water.peak,V=vol(p.full,p),q=orifice(p.full,t,p),z=over(Qp,t,p),r=rest(t,p),lim=p.roof??p.wall,h=hours(p.full,r+.03,t,p);
+ return[['裝得下',`${V.toFixed(1)} m³`+(p.need?`（需要 ${p.need}）`:''),p.need?V>=p.need*.9995:null],['滿水位放出去',`${q.toFixed(4)} cms`+(p.allow?`（允許 ${p.allow}）`:''),p.allow?q<=p.allow*1.0005:null],['塞住時水升到',z?`${z.toFixed(2)}`+(lim?`，離頂 ${far(lim-z)}`:''):'沒有溢流的路',z?!lim||z<lim:false],['放乾要',h?`${h.toFixed(1)} 小時`:'放不乾',!!h],...(r>p.sill+.005?[['池底積水',far(r-p.sill),false]]:[])]}
+function trying(){ // 改改看：只算給人看，不動圖；改過的數字會寫進回覆
+ st.try??={};const K=TRY(),box=el('div'),set=()=>{T={};K.forEach(([n,v0,,,f])=>{if(n in st.try)Object.assign(T,f(st.try[n]))})};
+ const show=()=>{set();const t=D.water.tail,A=verdict(D.water.pool,t),B=verdict(pool(),'tail'in T?T.tail:t),on=Object.keys(st.try).length;box.replaceChildren(...K.map(([n,v0,s,f])=>{const v=st.try[n]??v0,go=d=>{let x=+(v+d*s).toFixed(4);if(n!=='池子加深'&&x<=0)return;if(Math.abs(x-v0)<s/9)delete st.try[n];else st.try[n]=x;save();show();run(state(w.i,w.g),300)};return el('div',{className:'try'+(n in st.try?' on':'')},el('span',{textContent:n}),el('button',{textContent:'－','aria-label':n+' 減',onclick:()=>go(-1)}),el('b',{textContent:f(v)}),el('button',{textContent:'＋','aria-label':n+' 加',onclick:()=>go(1)}))}),
+  el('table',{className:'vs'},...B.map(([n,t,ok])=>el('tr',{},el('td',{textContent:n}),el('td',{textContent:on?A.find(a=>a[0]===n)?.[1].split('（')[0].split('，')[0]??'':''}),el('td',{className:ok===false?'no':ok?'ok':'',textContent:(ok===false?'✗ ':ok?'✓ ':'')+t})))),on?el('div',{className:'row'},el('button',{textContent:'還原成圖上的',onclick:()=>{st.try={};save();show();run(state(w.i,w.g),300)}}),el('small',{textContent:'改過的數字會寫進回覆'})):null)};
+ show();return el('details',{className:'trybox',open:Object.keys(st.try).length>0},el('summary',{},'改改看',el('small',{textContent:'只算給你看，不會動到圖'})),box)}
+const tried=()=>{if(!D.water.pool)return'';const K=TRY().filter(([n])=>n in(st.try||{}));if(!K.length)return'';const r={};K.forEach(([n,,,,,f])=>Object.assign(r,f(st.try[n])));const p={...D.water.pool};let t=D.water.tail;K.forEach(([n,,,,f])=>{const q=f(st.try[n]);if('tail'in q)t=q.tail;else Object.assign(p,q)});return'試改過的數字：'+Object.entries(r).map(([k,v])=>`${k}=${+v.toFixed(3)}`).join(' ')+'\n   → '+verdict(p,t).map(([n,v,ok])=>`${n} ${v}${ok===false?' ✗':''}`).join('、')};
+function poke(x,y){ // 點水面圖：點到針就打開那一條，點到溝就說那裡的水多深
+ const s=D.sheets.at(-1),p=s.pins?.filter(p=>Math.hypot(p.x-x,p.cy-y)<24/V.k).sort((a,b)=>Math.hypot(a.x-x,a.cy-y)-Math.hypot(b.x-x,b.cy-y))[0];if(p)return flow(w.i,p.n);
+ const g=s.L.find(g=>g.i!=null&&x>=g.x0&&x<=g.x1&&y>=g.y0-20&&y<=g.y1+20);if(!g)return shut();const l=D.water.lines[g.i],j=l.x.reduce((b,v,k)=>Math.abs(g.X(v)-x)<Math.abs(g.X(l.x[b])-x)?k:b,0),d=deep(l),b=l.z[j]/1000,u=l.t[j]==null?null:l.t[j]/1000,q=$('#pick');
+ q.hidden=false;q.style.minHeight='';q.replaceChildren(el('p',{},`${l.n} ${l.x[j].toFixed(1)} m 的地方：溝底 ${b.toFixed(2)}`+(d?`，水位 ${(b+d[j]).toFixed(2)}，水深 ${far(d[j])}`:'')+(u!=null?`，溝頂 ${u.toFixed(2)}`+(d?`，${u-b-d[j]<0?'滿出來':'還有'} ${far(u-b-d[j])}`:''):'')),el('div',{className:'row'},el('button',{textContent:'關閉',onclick:shut})))}
+function how(c,k){ // 總覽那一行：這種情況看完了沒、過了沒。有一樣沒算到就不能打勾
+ const q=blocks(k).flatMap(b=>b.Q),u=q.filter(i=>!done(i)).length,none=!c.facts.length,stop=q.some(i=>i.stop&&!done(i)),n=c.skip.length;
+ return{c:u?stop?' stop':'':none||n?'':' ok',i:u?stop?'！':'○':none||n?'－':'✓',t:[u?u+' 件要你看':q.length?'看過了':none?'':c.facts.some(f=>f.ok!==true)?'圖上都有寫':n?'算到的都過':'走得過去',n?n+' 樣沒有算':''].filter(Boolean).join('，')}}
+const unrun=()=>D.water.scenes.flatMap(c=>c.skip.map(t=>`${c.name}：${t}`));
 /* ---------- 對話框 ---------- */
 const open=(...k)=>{dlg.replaceChildren(...k.filter(Boolean));if(!dlg.open)dlg.showModal();dlg.scrollTop=0}, close=()=>dlg.close();
 const back=t=>el('div',{className:'row',style:'margin-top:14px'},el('button',{className:'go',textContent:t||'回到圖上',onclick:close}));
@@ -243,13 +424,14 @@ const read=(t,h,q)=>{const b=el('div',{html:h});open(el('h2',{textContent:t}),b,
  const i=s.indexOf(f);if(i<0)return;const R=new Map();for(const[t,k]of m.slice(i,i+f.length))R.set(t,[Math.min(k,R.get(t)?.[0]??k),k+1]); // 直接捲到引用的那一句，只標那一句
  let one;for(const[t,[x,y]]of R){const r=document.createRange(),k=el('mark');r.setStart(t,x);r.setEnd(t,y);r.surroundContents(k);one??=k}one.scrollIntoView({block:'center'})};
 function home(){ // 一眼看完：要你決定什麼、程式查過什麼、什麼沒有人查過
- const G={決定:[],改動:[],核對:[],意見:[]},P=[];D.items.forEach((i,k)=>(i.past&&i.past.same?P:G[i.type]).push([i,k]));const stop=D.items.filter(i=>i.stop&&!done(i)).length,bad=D.checks.filter(c=>!c[0]),good=D.checks.filter(c=>c[0]),n=left();
+ const G={決定:[],改動:[],核對:[],意見:[]},P=[];D.items.forEach((i,k)=>i.w||(i.past&&i.past.same?P:G[i.type]).push([i,k]));const stop=D.items.filter(i=>i.stop&&!done(i)).length,bad=D.checks.filter(c=>!c[0]),good=D.checks.filter(c=>c[0]),n=left();
  const row=([i,k])=>el('button',{className:'it'+(done(i)?' ok':i.stop?' stop':''),onclick:()=>{st.free=st.free===1?2:st.free;save();close();go(k)}},el('b',{textContent:done(i)?'✓':i.stop?'！':'○'}),el('span',{textContent:i.q}),el('small',{textContent:i.sheet!=null?no(D.sheets[i.sheet]):''}));
  const part=(t,s,L)=>L.length?[el('h3',{},t,el('small',{textContent:`${L.length} 件${s?'，'+s:''}`})),...L.map(row)]:[], fold=(t,s,...k)=>el('details',{},el('summary',{},t,el('small',{textContent:s})),...k), ck=(ok,t)=>el('div',{className:'ck'+(ok?'':' no')},el('b',{textContent:ok?'通過':'注意'}),el('span',{textContent:t}));
  const first=()=>{const i=D.items.findIndex(x=>!done(x));close();st.free=st.free===1?2:st.free;save();go(i<0?0:i)};
- open(el('h2',{textContent:D.title}),el('p',{textContent:`AI 畫的初稿，還沒有技師審過。${D.sheets.length} 張圖，版本 ${D.ver}，${D.date}。`}),
+ open(el('h2',{textContent:D.title}),el('p',{textContent:`${D.mark?`圖上寫著「${D.mark}」`:'這一頁是程式從圖檔做的，不代表有人審過'}。${D.sheets.length-(D.water?1:0)} 張圖，版本 ${D.ver}，${D.date}。`}),
   D.since?el('p',{className:'big',textContent:`跟 ${D.since.say}比，改了 ${D.since.n} 個地方`}):null, stop?el('p',{className:'big stop',textContent:`有 ${stop} 件沒決定之前，不能往下做`}):null,
   el('div',{className:'row',style:'margin:10px 0 2px'},el('button',{className:'go',textContent:n===D.items.length?'開始':n?`接著看，還有 ${n} 件`:'都看完了，把回覆傳回來',onclick:n?first:result}),!st.free&&n===D.items.length?el('button',{textContent:'先自己看一遍，再看題目',onclick:()=>{close();st.free=1;save();card();size();whole(false)}}):null),
+  ...(D.water?[el('h3',{},'照圖上的數字放水',el('small',{textContent:D.water.way})),...D.water.scenes.map((c,k)=>{const h=how(c,k);return el('button',{className:'it'+h.c,onclick:()=>{st.free=st.free===1?2:st.free;save();close();flow(k)}},el('b',{textContent:h.i}),el('span',{textContent:`${c.name}：${c.ask}`}),el('small',{textContent:h.t}))})]:D.dry?[el('h3',{textContent:'照圖上的數字放水'}),el('p',{className:'big',textContent:`沒有跑：${D.dry}。水會不會滿出來、放得乾不乾，這一頁都沒有算`})]:[]),
   ...part('要你決定','只有人能選',G.決定),...part('改過的地方','對照改之前',G.改動),...part('請你核對','根據附在題目裡',G.核對),...part('你的看法','',G.意見),
   P.length?fold('上次確認過、沒有再動',`${P.length} 件，不用再答`,...P.map(row)):null,
   el('h3',{textContent:'程式查過什麼'}),
@@ -257,7 +439,7 @@ function home(){ // 一眼看完：要你決定什麼、程式查過什麼、什
   el('h3',{textContent:'還沒有人查過的'}),
   fold('圖上沒有程式對過的數字',`${D.nums.no.length} 個`,el('p',{textContent:`圖上帶數字的字和尺寸：程式跟別處或要求對過 ${D.nums.ok.length} 個，CAD 自己量的 ${D.nums.dim.length} 個，剩下 ${D.nums.no.length} 個沒有。對過是指跟別的地方一致，不保證設計對。`}),el('button',{textContent:'在圖上標出來',onclick:()=>{nums=true;close();if(alone()||D.items[cur].sheet!=null)whole();req()}})),
   fold('要開 AutoCAD 才知道的',D.real&&D.real.autocad?'開過了':'還沒開過',...limitsList()),
-  fold('設計本身對不對','要技師判斷',el('p',{textContent:'程式只查圖有沒有畫對、數字有沒有互相矛盾。計算書的水理、結構配筋、土壤和邊坡穩定，這裡都沒有重算。'})),back('關閉'))}
+  fold('設計本身對不對','要技師判斷',el('p',{textContent:D.water?`放水只用圖上的數字算穩定流。沒有算的：${D.water.unrun}，還有土壤和邊坡穩定。`:'程式只查圖有沒有畫對、數字有沒有互相矛盾。計算書的水理、結構配筋、土壤和邊坡穩定，這裡都沒有重算。'})),back('關閉'))}
 function limitsList(){const r=D.real,t=r&&!r.autocad&&r.ok?`（${r.engine} 開過沒問題）`:'';return['開檔會不會跳錯誤（AUDIT）'+t,'微軟正黑體會不會變問號、壓到線。這頁用的是替代字型','虛線和中心線實際印出來的疏密','另存 DWG 會不會少東西','牆移 30 公分，標註和填充跟不跟得上','圖簽、圖塊、圖層改不改得動','印出來的線寬和圖框'].map(t=>el('p',{className:'li',style:'margin-left:1em',textContent:t}))}
 function layers(){const n={};for(const g of D.sheets[S].g)(n[g[4]]=n[g[4]]||new Set).add(g[0]);const redo=()=>{at=null;req()},ids=Object.keys(n).map(Number),box=ids.map(i=>el('label',{className:'lay'},el('input',{type:'checkbox',checked:!off.has(i),onchange:e=>{e.target.checked?off.delete(i):off.add(i);redo()}}),el('span',{textContent:D.layers[i][1]||D.layers[i][0]}),el('small',{textContent:(D.layers[i][1]?D.layers[i][0]+'　':'')+n[i].size+' 個'})));
  const all=v=>{ids.forEach(i=>v?off.delete(i):off.add(i));box.forEach(b=>b.querySelector('input').checked=v);redo()};open(el('h2',{textContent:'圖層'}),el('label',{className:'lay'},el('input',{type:'checkbox',checked:nums,onchange:e=>{nums=e.target.checked;redo()}}),el('span',{textContent:'標出沒有程式對過的數字'}),el('small',{textContent:D.nums.no.length+' 個'})),el('div',{className:'row',style:'margin-top:8px'},el('button',{textContent:'全部打開',onclick:()=>all(true)}),el('button',{textContent:'全部關掉',onclick:()=>all(false)})),...box,back())}
@@ -267,8 +449,11 @@ function limits(){const ck=(ok,a,b)=>el('div',{className:'ck'+(ok?'':' no')},el(
  el('h3',{textContent:'一定要開 AutoCAD 才知道的'}),...limitsList(),back())}
 function text(){
  const o=[`【審圖回覆】${D.title}`,`檔案 ${D.file}，版本 ${D.ver}-${D.q}`];if(st.who)o.push('看的人：'+st.who);if(st.ok&&st.who)o.push('核可：這一版可以往下做，只限下面看過的範圍');const f=st.pins.filter(p=>p.f).length;o.push(st.free?`看題目之前自己先看過，標了 ${f} 處`:'沒有先自己看，直接回答題目','我看的只有下面這幾題，其他的沒有逐一確認','');
- for(const i of D.items){if(!done(i))continue;const a=st.ans[i.id];o.push(`${i.id}. ${i.q}${i.sheet!=null?`（${no(D.sheets[i.sheet])}）`:''}`,'   → '+[a.v!=null?i.answers[a.v][0]:'',a.p?`沿用 ${i.past.time} 的回覆，之後沒有再動`:'',a.t].filter(Boolean).join('：'))}
+ for(const i of D.items){if(!done(i))continue;const a=st.ans[i.id];o.push(`${i.id}. ${i.q}${i.whole?'':i.sheet!=null?`（${no(D.sheets[i.sheet])}）`:i.w?'（放水）':''}`,'   → '+[a.v!=null?i.answers[a.v][0]:'',a.p?`沿用 ${i.past.time} 的回覆，${i.past.rest?'這次改的另外看過':'之後沒有再動'}`:'',a.t].filter(Boolean).join('：'))}
  const m=D.items.filter(i=>!done(i)).map(i=>i.id);if(m.length)o.push('','還沒回答：第 '+m.join('、')+' 題');
+ if(D.water&&tried())o.push('',tried());
+ if(D.water&&unrun().length)o.push('','放水沒有算的：',...unrun().map(t=>'   '+t));
+ if(D.dry)o.push('','放水沒有算的：',`   全部。${D.dry}`);
  if(st.pins.length){o.push('','另外標出來的：');st.pins.forEach((p,n)=>o.push(`標${n+1}${p.f?'〔看題目前〕':''}（${no(D.sheets[p.s])}${p.m?`，x ${p.m[0]} y ${p.m[1]}`:''}${p.h?`，物件 #${p.h}，圖層 ${p.l}`:''}）${p.w}`,'   → '+(p.t||'有問題，沒寫說明')))}
  return o.join('\n')}
 function result(){
@@ -280,7 +465,7 @@ function result(){
   st.pins.length?el('div',{},el('h3',{textContent:'標出來的地方'}),...st.pins.map((p,i)=>el('div',{className:'lay'},el('span',{textContent:`標${i+1}　${p.t||p.w}`}),el('button',{textContent:'刪掉',style:'margin-left:auto',onclick:()=>{st.pins.splice(i,1);save();req();result()}})))):null,
   el('div',{className:'row',style:'margin-top:12px'},go2,el('button',{className:phone?'':'go',textContent:'複製回覆',onclick:copy}),el('button',{textContent:'回到圖上',onclick:close})),msg);if(why())st.ok=false;again()}
 $('#bRes').onclick=result; $('#bHome').onclick=home;
-addEventListener('keydown',e=>{if(dlg.open||alone()||e.metaKey||e.ctrlKey||e.altKey||/TEXTAREA|INPUT/.test(e.target.tagName))return;const b=document.querySelectorAll('.ans button');if(b[+e.key-1])b[+e.key-1].click();else if(e.key==='ArrowRight')go(cur+1);else if(e.key==='ArrowLeft')go(cur-1);else if(e.key==='Escape')shut()});
+addEventListener('keydown',e=>{if(dlg.open||alone()||e.metaKey||e.ctrlKey||e.altKey||/TEXTAREA|INPUT/.test(e.target.tagName))return;const b=document.querySelectorAll('.ans button');if(b[+e.key-1])b[+e.key-1].click();else if(e.key==='ArrowRight')wet()?w.i<D.water.scenes.length-1?flow(w.i+1):leave():go(cur+1);else if(e.key==='ArrowLeft')wet()?w.i&&flow(w.i-1):go(cur-1);else if(e.key==='Escape')shut()});
 
 /* ---------- 開頁：解壓縮資料再開始 ---------- */
 (async()=>{
@@ -289,7 +474,8 @@ addEventListener('keydown',e=>{if(dlg.open||alone()||e.metaKey||e.ctrlKey||e.alt
  D.dash=D.dash.map(a=>{const len=a.reduce((s,v)=>s+v,0),on=a.reduce((s,v,i)=>i%2?s:s+v,0),dot=!on;return{len,on:Math.max(on,dot?len*.3:0),dot,d:dot?a.map((v,i)=>i%2?v:.01):a.map((v,i)=>i%2?Math.max(v-(a[i-1]===0?25:0),1):v===0?25:v)}}); // 虛線裡長度 0 的是點，畫成 0.25 mm
  KEY='review:'+D.ver+':'+D.q; try{st=Object.assign(st,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){} // 圖或題目變了就重新來過
  for(const i of D.items)if(i.past&&i.past.same&&!st.ans[i.id]){const v=i.answers.findIndex(a=>a[0]===i.past.a);st.ans[i.id]=v>=0?{v,t:'',p:1}:{v:null,t:i.past.a,p:1}} // 上次確認過、沒有再動的先填好
- document.title='審圖：'+D.title; $('#ttl').textContent=D.title; tabs();badge();card();watch();home();
+ if(D.water){D.sheets.push({n:'放水',r:[0,0,1,1],vp:[],g:[],water:true});D.water.bad=!agree();w.z=D.water.pool?.bed??0;w.q=0;if(D.water.bad)console.warn('放水：網頁算的跟 pour.py 對不上，滑桿和改改看先關掉')}
+ document.title='審圖：'+D.title; $('#ttl').textContent=D.title; tabs();badge();watch();size();const i0=D.items.findIndex(i=>!done(i));if(!alone()&&D.water&&(i0<0||D.items[i0].w))flow(i0<0?0:D.items[i0].w[0]);else card();home();
 })().catch(e=>{$('#card').textContent='這個瀏覽器打不開圖面，請更新手機系統，或改用電腦的 Chrome、Edge 開。';console.error(e)});
 </script>
 </body>

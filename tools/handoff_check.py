@@ -98,6 +98,24 @@ def pitch(s, style=1, factor=1.0):
     return (factor or 1) * (5 / 3 if style == 2 or not any(ord(c) > 0x2E7F for c in s) else 1.842)
 
 
+def substitute(doc, font):
+    """換成這台電腦有的字型，行距「至少」的中文照真 CAD 撐開。轉圖和審圖頁都用這一個，看到的才會一樣。"""
+    plain = lambda s: re.sub(r"\\[fF][^;]*;", "", s)
+    for st in doc.styles:
+        if not getattr(st, "is_shape_file", False):
+            st.dxf.font = font or st.dxf.font
+            st.dxf.discard("bigfont")
+    wide = lambda s, k: min(4, pitch(s, 1, k) * 0.6)
+    for m in doc.query("MTEXT"):
+        if m.dxf.get("line_spacing_style", 1) == 1:
+            m.dxf.line_spacing_factor = wide(m.text, m.dxf.get("line_spacing_factor", 1))
+        m.text = plain(m.text)
+    for m in (e.context.mtext for e in doc.query("MULTILEADER") if e.context.mtext):
+        if m.line_spacing_style == 1:
+            m.line_spacing_factor = wide(m.default_content, m.line_spacing_factor)
+        m.default_content = plain(m.default_content)
+
+
 def measured(e):
     """標註量到的數字；角度、算不出來的是 None。"""
     try:
