@@ -1,9 +1,10 @@
-"""交辦單的大量考題：每張圖上隨機挑數字和字，自己當成別人用五種方式交代，答案本來就知道。
+"""交辦單的大量考題：每張圖上隨機挑數字和字，自己當成別人用六種方式交代，答案本來就知道。
     點：審圖頁點一下、改掉一個數字      框：PDF 上框起來寫「改成 …」      圈：CAD 裡畫雲形圈加註記
     刪：PDF 上劃掉                      話：一句「誰的什麼改成多少」，名字從圖上的引線和表格來
     近：名字說不出來，只說「ZK03 那邊的 18.40 應為 18.60」
+    字：一段字換成另一段字，「BEDROOM 2 改成 STUDY」「把「圖號 02」改成「圖號 03」」
 同一件事換好幾種說法，有的說舊的數字、有的只說新的、有的換成公分。
-指對了、改對了才算對；有問、選項裡有對的，算問；**沒有問又指錯，一題都不行**。
+指對了、改對了才算對；有問就算問，選項裡沒有對的會另外數；**沒有問又指錯，一題都不行**。
 給檔名就只考那幾張：python tests/t_many.py 圖.dxf 圖2.dwg；-v 會把沒對的一題一題印出來。"""
 
 import contextlib, io, json, math, random, re, shutil, sys, tempfile, time, zlib
@@ -23,6 +24,14 @@ SAY = (
     "{n}改 {c} 公分",
 )
 NOTE = ("改成 {w}", "應為 {w}", "{a} 改 {w}", "{w}", "→ {w}", "這裡有誤，應為 {w}")
+TURN = (
+    "{x} 改成 {y}",
+    "把「{x}」改成「{y}」",
+    "{x} 應為 {y}",
+    'change "{x}" to "{y}"',
+    "{x} -> {y}",
+    "請將{x}修正為{y}",
+)
 
 
 def other(raw, rng):
@@ -107,7 +116,46 @@ def cases(R, rng):
                 way.format(n=q["who"] + what, a=q["raw"], w=w, c=f"{names.val(w) * 100:.6g}"),
             )
         )
-    return out + near(R, rng, one)
+    return out + near(R, rng, one) + wording(R, rng, rows, seen)
+
+
+def wording(R, rng, rows, seen):
+    """整張圖只寫一次的一段字，換成別的：換掉裡面的數字或版次，或換成完全不一樣的字。"""
+    import literal
+    from names import clean
+    from han import trad
+
+    flat = lambda t: " ".join(clean(trad(t)).split())
+    count = Counter(x for _, x in literal.lines(R))
+    pool = [
+        (n, r, x)
+        for n, i, r in rows
+        if seen[r["id"]] == 1
+        and "\n" not in r["text"].strip()
+        and 3 <= len(x := flat(r["text"])) <= 36
+        and literal.worth(x)
+        and count[x] == 1
+        and not re.search(r"[「」\"]", x)
+        and not re.fullmatch(literal.TITLES, x, re.I)
+    ]
+    out = []
+    for k, (n, r, x) in enumerate(pool[: 2 * N]):
+        y = ""
+        if k % 2:  # 換一個數字或版次
+            T = [m for m in re.finditer(r"(?<![\d.])\d+(?![\d.])|(?<![A-Za-z])[A-H](?![A-Za-z])", x)]
+            if T:
+                m = rng.choice(T)
+                y = (
+                    x[: m.start()]
+                    + (chr(ord(m[0]) + 1) if m[0].isalpha() else str(int(m[0]) + rng.randint(1, 3)).zfill(len(m[0])))
+                    + x[m.end() :]
+                )
+        y = y or rng.choice(pool)[2]
+        if literal.runs(x, y) and len(literal.cut(y)) < len(literal.cut(x)):
+            continue  # 「EG 100.18 / FG 100.18 應為 EG 100.20」：只換前面還是整行換掉，本來就有兩種讀法
+        if y != x and count[y] <= 1:
+            out.append(("字", n, R.tag(r), x, y, rng.choice(TURN).format(x=x, y=y)))
+    return out
 
 
 def near(R, rng, one):
@@ -147,12 +195,19 @@ def near(R, rng, one):
 def judge(kind, q, tag, raw, new, R):
     """對、問、錯。屬性字的編號和它那個圖塊的編號算同一個。"""
     import names
+    from han import trad
 
     if q is None:
         return "錯", "沒有收到"
     top = lambda t: next((r["handle"] for r in R.tagged(t.lstrip("#"))), t).split(".")[0]
     D = [d for d in q.get("do", []) if d[0].lstrip("#") == tag.lstrip("#") or top(d[0]) == top(tag)]
-    if kind == "刪":
+    if kind == "字":
+        flat = lambda t: " ".join(names.clean(trad(t)).split()).rstrip("。.")  # 句尾有沒有句點不算
+        text = next(r["text"] for r in R.tagged(tag.lstrip("#")))
+        for _, a, b in D:
+            text = text.replace(a, b, 1)
+        good = bool(D) and flat(text).casefold() == flat(new).casefold() and len(q["do"]) == len(D)
+    elif kind == "刪":
         word = lambda t: next((r["text"] for r in R.tagged(t.lstrip("#"))), "")
         good = (
             q["kind"] == "刪"
@@ -165,7 +220,8 @@ def judge(kind, q, tag, raw, new, R):
             num(d[1]) == names.val(raw) and num(d[2]) is not None and abs(num(d[2]) - names.val(new)) < 1e-9 for d in D
         )
     if q["ask"]:
-        return "問", q["ask"]
+        have = {top(e) for o in q.get("opts", []) for e in (o.get("ents") or [])} | {top(e) for e in q["ents"]}
+        return "問", q["ask"] + ("" if top(tag) in have else "（選項裡沒有）")
     say = f"{q['kind']} {q.get('do') or q['ents'][:4]}"
     return ("對", "") if good else ("錯", say)
 
@@ -198,7 +254,7 @@ def exam(path, seed=0):
                 except Exception as e:
                     return "當", f"{type(e).__name__}: {e}"
 
-            for c in keep("話") + keep("近"):
+            for c in keep("話") + keep("近") + keep("字"):
                 out.append((*c, *one(c, [c[5]])))
             for c in keep("點"):
                 r = R.tagged(c[2].lstrip("#"))[0]
@@ -319,12 +375,13 @@ if __name__ == "__main__":
         for path, out, sec in ex.map(exam, files):
             n = Counter((o[0], o[6]) for o in out)
             total.update(n)
+            bad += sum("（選項裡沒有）" in o[7] for o in out)
             if A or loud:
                 print(
                     f"{Path(path).parent.name}/{Path(path).name}　{sec:.1f} 秒　"
                     + "　".join(
                         f"{k} " + "、".join(f"{g}{n[k, g]}" for g in "對問錯當" if n[k, g])
-                        for k in "話近點框圈刪開"
+                        for k in "話近字點框圈刪開"
                         if any(n[k, g] for g in "對問錯當")
                     )
                 )
@@ -339,11 +396,13 @@ if __name__ == "__main__":
     print(
         "　".join(
             f"{k} " + "、".join(f"{g}{total[k, g]}" for g in "對問錯當" if total[k, g])
-            for k in "話近點框圈刪開"
+            for k in "話近字點框圈刪開"
             if any(total[k, g] for g in "對問錯當")
         )
     )
-    print(f"{asked} 題：對 {right}（{right / max(asked, 1):.0%}）、有問 {asked - right - wrong}、指錯或當掉 {wrong}")
+    print(
+        f"{asked} 題：對 {right}（{right / max(asked, 1):.0%}）、有問 {asked - right - wrong}（選項裡沒有對的 {bad}）、指錯或當掉 {wrong}"
+    )
     if not A:
         good = [asked > 200, right / max(asked, 1) >= 0.9, wrong == 0]
         print(f"{sum(good)}/{len(good)}")

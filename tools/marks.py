@@ -22,11 +22,13 @@ from pathlib import Path
 import numpy as np, shapely
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import literal
 from han import trad
 from names import (
     BARE,
     CODE,
     DIGITS,
+    FEET,
     LIKEWISE,
     NAME,
     NUM,
@@ -238,11 +240,11 @@ VAGUE = r"(?:大|小|長|短|高|低|寬|窄|深|淺|多|少|厚|薄|粗|細|密
 
 def hear(say):
     """一句話先聽個大概：改、加、刪、照，舊的和新的是什麼。拿不準的留空，不要硬猜。"""
-    t = clean(trad(say))
+    t = literal.quotes(trad(say))
     out = {"kind": next((k for k, p in KIND if re.search(p, t, re.I)), "")}
-    X = rf"「[^」]+」|\"[^\"]+\"|[φΦ⌀]?{NUM}(?:\s*[%:：/]\s*{NUM})?|[A-Za-z]{{1,3}}-?\d{{1,3}}"
+    X = rf"「[^」]+」|{FEET}|[φΦ⌀]?{NUM}(?:\s*[%:：/]\s*{NUM})?|[A-Za-z]{{1,3}}-?\d{{1,3}}"
     M = r"\s*(公尺|公分|公釐|cm|mm|m(?![a-z]))?"
-    bare = lambda x: x.strip('「」" ')
+    bare = lambda x: x.strip("「」 ")
     if m := re.search(
         rf"(加深|挖深|降低|下降|調低|抬高|提高|墊高|升高|調高|加大|放大|加寬|加長|加高|加厚|增加|縮小|縮短|減少|減小|改窄|改短)\s*(?:了|約)?\s*({NUM}){M}",
         t,
@@ -350,7 +352,7 @@ def same_kind(to, old):
     a, b = re.fullmatch(rf"([φΦ⌀]?)({NUM})", old), re.fullmatch(rf"([φΦ⌀]?)({NUM})", to)
     if not a or not b:
         return to
-    return (b[1] or a[1]) + style(val(b[2]), a[2], len(b[2].partition(".")[2]))
+    return a[1] + style(val(b[2]), a[2], len(b[2].partition(".")[2]))
 
 
 # ---- 只有一句話：指的是哪裡 ----
@@ -369,11 +371,28 @@ THING = {
 }  # 沒有寫字的東西，圖塊多半這樣取名
 
 
+STOP = "the|this|that|and|for|from|with|should|please|delete|remove|omit|erase|change|revise|move|add|insert|provide|show|missing|clarify|confirm|here|note|text"  # 不是東西的名字
+
+
+def ids(R, t):
+    """話裡的 #2D7 是圖上的編號；#4@20、4-#16 是鋼筋，圖上沒有這個編號的也不算。"""
+    from read import Lost as No
+
+    out = []
+    for m in re.finditer(r"(?<![-\w])#([0-9A-Fa-f]+(?:\.[0-9A-Fa-f]+)?)(?![\w])(?!\s*@)", t):
+        try:
+            L = R.tagged(m[1])
+        except No:
+            continue
+        if not re.fullmatch(r"(?:[2-9]|1[0-8])", m[1]) or not R.rows("text like ? limit 1", f"%#{m[1]}%"):
+            out += L
+    return out
+
+
 def places(R, say, old=None, tries=60):
     """一句話裡提到的圖號、代號、數字、東西的名字，圖上哪一處最符合。回傳 [(幾分, 圖名, [列…])]，同一處的字放一起。"""
     t = clean(trad(say))
-    if H := re.findall(r"#[0-9A-Fa-f]+(?:\.[0-9A-Fa-f]+)?", t):
-        L = [r for h in H for r in R.tagged(h[1:])]
+    if L := ids(R, t):
         return [
             (99, S.name, [i for i, (r, _) in enumerate(S.rows) if r["id"] in {q["id"] for q in L}]) for S in homes(R, L)
         ]
@@ -383,8 +402,12 @@ def places(R, say, old=None, tries=60):
     code = [c for c in re.findall(r"(?<![A-Za-z0-9.])[A-Za-z]{1,3}-?\d{1,3}[a-z]?(?![\d.])", t) if c not in head]
     code += re.findall(r"\d+K?\+\d+(?:\.\d+)?", t)
     nums = [n for n in re.findall(rf"(?<![\d.A-Za-z#+-]){NUM}(?![\d.])", t) if n != old.get("to") and "." in n]
-    quote = re.findall(r"「([^」]+)」|\"([^\"]+)\"", t)
-    quote = [a or b for a, b in quote if (a or b) != old.get("to")]
+    quote = [a for a in re.findall(r"「([^」]+)」", literal.quotes(trad(say))) if a != old.get("to")]
+    eng = [
+        u
+        for u in re.findall(r"[A-Za-z][A-Za-z0-9&/.'-]*(?: [A-Za-z0-9&/.'-]+)*", re.sub(r"「[^」]*」", " ", t))
+        if len(u) > 2 and u not in head
+    ]
     runs = re.findall(
         r"[\u4e00-\u9fff]{2,}",
         re.sub(rf"{SAME}|{'|'.join(p for _, p in KIND)}|[的把將請在到]|旁邊|這裡|那個|這個", " ", t),
@@ -409,7 +432,12 @@ def places(R, say, old=None, tries=60):
             continue
         hits = {}
 
+        X = dict(W)
+        num = bool(re.search(r"\d", old.get("to") or "")) and literal.plain(old["to"])
+
         def add(i, p, w):
+            if num and i in X and not re.search(r"\d", X[i]):  # 他要改的是數字，沒有數字的字排後面
+                p *= 0.7
             hits.setdefault(i, {})[w] = max(p, hits.get(i, {}).get(w, 0))
 
         [add(*b) for b in B]
@@ -427,7 +455,21 @@ def places(R, say, old=None, tries=60):
                 )  # 同一層的線是同一樣東西，最長的在前面，不是圖例裡那一小段
                 out.append((3.2, S.name, I[:40]))
         for i, x in W:
-            [add(i, 6, q) for q in quote if q in x]
+            [add(i, 6 + 2 * (q == x), q) for q in quote if q in x]
+            for u in eng:  # 英文：連著幾個字都有，才算在講它
+                W_ = u.split()
+                n = max(
+                    (
+                        b - a
+                        for a in range(len(W_))
+                        for b in range(a + 1, len(W_) + 1)
+                        if literal.within(" ".join(W_[a:b]), x)
+                        and re.search(rf"(?i)(?!(?:{STOP})\b)[A-Za-z]{{3,}}", " ".join(W_[a:b]))
+                    ),
+                    default=0,
+                )
+                if n:
+                    add(i, min(7, 1.5 + 1.6 * n) * (1 if len(x) < 30 else 0.6) + 2 * (u.casefold() == x.casefold()), u)
             for c in code:
                 if m := re.search(rf"(?<![A-Za-z0-9]){re.escape(c)}(?![0-9A-Za-z])", x):
                     among = re.search(r"[~～至到]\s*$", x[: m.start()]) or re.match(
@@ -481,11 +523,17 @@ def settle(R, q):
     """q 是收進來的一筆。補上 sheet、box、ents、kind、was、to、do（照這樣換字）、ask。程式猜的，看過的人說了算。"""
     say = q.get("say", "")
     h = hear(say)
-    part = re.split(LIKEWISE, clean(trad(say)), maxsplit=1)
+    free = not (q.get("area") or q.get("line") or q.get("point") or q.get("ents") or q.get("like"))
+    E = literal.exact(R, say) if say and free else None  # 照著圖上整行字唸的
+    part = re.split(LIKEWISE, clean(trad(say)), maxsplit=1) if not E or re.search(LIKEWISE, E["rest"]) else []
+    if E and not E["value"]:
+        h |= {"kind": "改", "was": "", "to": ""}
     if len(part) == 2 and len(part[0].strip()) > 1 and len(part[1].strip()) > 1:
         if (k := hear(part[0])["kind"]) in ("加", "改", "刪"):
             h["kind"] = k
-        if L := likes(R, say, ""):
+        if (q.get("like") or {}).get("file"):  # 照的是另外給的參考圖，不在我們的圖裡找
+            say = part[0]
+        elif L := likes(R, say, ""):
             q["like"], say = L, part[0]
     for k in ("kind", "was", "to"):
         q[k] = q.get(k) or h.get(k, "")
@@ -493,6 +541,16 @@ def settle(R, q):
     q |= {"ask": "", "opts": [], "do": [], "thing": "", "also": {}, "else": []}
     S = sheet(R, q["sheet"]) if q.get("sheet") else None
     I, T = [], []
+    said = literal.split(say) if q["kind"] in ("改", "") and not q.get("like") else None
+    lit = bool(said and said[1] and not literal.plain(said[1]))  # 要變成的不是單單一個數字：照字面換
+    on = lambda: [sheet(R, sh) for sh in told_sheets(R, E["rest"] if E else say)]
+    weak = E if E and E["value"] else None  # 「電氣室 改成 G.05」：先當成量去找，都找不到才問是不是要換這幾個字
+    E = None if weak else E
+    loose = (
+        said[1] if free and lit and not E and not literal.single(said[1]) else ""
+    )  # 新的是一段字：不可以抓裡面的一個數字去換
+    if loose:
+        q["to"], h["to"], h["was"] = "", "", ""
     if q.get("area") or q.get("line") or q.get("point"):
         L = under(S, q.get("area"), q.get("line") if q.get("strike") else None, q.get("point")) if S else []
         if q.get("strike"):
@@ -509,6 +567,48 @@ def settle(R, q):
             I = [
                 i for i, (r, _) in enumerate(S.rows) if r["handle"] in top and " ".join(clean(r["text"]).split()) == w
             ][:1] or I
+    elif E:
+        ok = {r["id"] for s in on() for r, _ in s.rows}
+        rows = [r for r, _ in E["rows"] if r["id"] in ok] or [r for r, _ in E["rows"]]
+        if len(rows) == 1 and E["sure"]:
+            S, I = next(
+                ((s, i) for s in homes(R, rows) for i, (r, _) in enumerate(s.rows) if r["id"] == rows[0]["id"]),
+                (None, 0),
+            )
+            I = [I] if S else []
+            q["was"], q["to"] = E["old"], literal.typed(say, E["new"])
+            if S and E["old"] != E["rows"][0][1]:  # 只換一行裡的一段
+                S, I = letters(
+                    R,
+                    q,
+                    S,
+                    [
+                        {
+                            "r": rows[0],
+                            "x": E["rows"][0][1],
+                            "old": E["old"],
+                            "new": E["new"],
+                            "sure": True,
+                            "clear": True,
+                        }
+                    ],
+                )
+        else:
+            two = E["opts"] or [(E["old"], E["new"])]
+            S, I = letters(
+                R,
+                q,
+                None,
+                [
+                    {"r": r, "x": E["rows"][0][1], "old": a, "new": b, "sure": False, "clear": not E["opts"]}
+                    for r in rows[:8]
+                    for a, b in (two if len(rows) == 1 else two[:1])
+                ],
+            )
+            if E["opts"] and len(rows) == 1:
+                for o, (a, b) in zip(q["opts"], two):
+                    o |= {"was": a, "to": b, "say": f"「{a}」→「{b}」"}
+                q["ask"], q["was"], q["to"] = "有兩種讀法，要換成哪一種？", "", ""
     elif L := slopes(R, say):
         q["opts"] = [
             option(R, s.name, I, what=o["say"]) | {k: o[k] for k in ("say", "ents", "was", "to") if k in o}
@@ -522,6 +622,16 @@ def settle(R, q):
         )
         q["kind"], q["was"], q["to"], h["to"] = "改", "", "", ""
         S = S or (sheet(R, q["opts"][0]["sheet"]) if q["opts"] else None)
+    elif lit and (
+        F := literal.field(
+            R, say, S or next(iter(on()), None) or (sheet(R, R.sheets[0]) if len(R.sheets) == 1 else None)
+        )
+    ):
+        S = S or next(iter(on()), None) or sheet(R, R.sheets[0])
+        i, old, new = F
+        I = letters(R, q, S, [{"r": S.rows[i][0], "x": old, "old": old, "new": new, "sure": True, "clear": True}])[1]
+    elif lit and (F := literal.find(R, say, on())):
+        S, I = letters(R, q, S, F)
     elif (T := which(R, say, h)) and (q["to"] or h.get("step") or q["kind"] in ("改", "問", "")):
         S = next((sheet(R, sh) for sh in told_sheets(R, say)), None)
         if len(T) == 1 and "rivals" not in T[0]:
@@ -556,7 +666,7 @@ def settle(R, q):
             q["ask"] = (
                 f"圖上寫了 {len(T)} 種數字，是哪一個？"
                 if len({(t["name"], t["node"]) for t in T}) == 1
-                else f"有 {len(T)} 樣東西都像，是哪一個？"
+                else f"有 {len(T)} 樣東西都像，是哪一個？" + ("還是都改？" if len({t["v"] for t in T}) == 1 else "")
             )
             S = S or sheet(R, q["opts"][0]["sheet"])
     elif q["to"] and (m := re.fullmatch(rf"[φΦ⌀]?({NUM})", clean(q["was"]))) and (L := by_old(R, say, m[1])):
@@ -572,8 +682,13 @@ def settle(R, q):
             q["was"],
         )
         h["was"] = q["was"]
+    elif said and not lit and (F := literal.find(R, say, on())):
+        S, I = letters(R, q, S, F)
     else:
         S, I = words(R, q, h, S, say)
+    if q["kind"] in ("改", "") and not (q["to"] or q["do"] or h.get("step")) and re.search(VAGUE, clean(say)):
+        if S or current(R, say):
+            q["ask"], q["opts"] = "要改到多少？" + current(R, say), []
     if not S:
         q["ask"] = q["ask"] or "不知道是哪一張圖"
         q["ents"] = q.get("ents") or []
@@ -581,8 +696,44 @@ def settle(R, q):
         return q
     q["sheet"] = S.name
     t = [i for i in I if S.rows[i][0]["text"] and S.rows[i][0]["kind"] in TEXTS]
-    if (q["to"] or h.get("step")) and q["kind"] in ("改", "") and t:
+    if (
+        (lit or say and not said and not q["to"])
+        and t
+        and not (q["do"] or q["ask"] or part_of_page(q))
+        and (F := literal.here([(i, S.rows[i][0]["text"]) for i in t], say, whole=not free))
+    ):
+        I = (
+            letters(
+                R,
+                q,
+                S,
+                [
+                    {
+                        "r": S.rows[i][0],
+                        "x": " ".join(clean(trad(S.rows[i][0]["text"])).split()),
+                        "old": a,
+                        "new": b,
+                        "sure": True,
+                        "clear": True,
+                    }
+                    for i, a, b in F
+                ],
+            )[1]
+            or I
+        )
+    if not q["do"] and (q["to"] or h.get("step")) and q["kind"] in ("改", "") and t:
         I = change(R, q, h, S, I, t, T[0] if len(T) == 1 else None)
+        if q["to"] and literal.plain(q["to"]) and not (q["do"] or q["ask"]):  # 指到的這幾個字裡沒有數字可以改
+            c, mid = S.box[t[0]], lambda b: (b[:2] + b[2:]) / 2
+            near = sorted(
+                (float(np.hypot(*(mid(S.box[i]) - mid(c)))), i)
+                for i, (r, _) in enumerate(S.rows)
+                if r["text"] and r["kind"] in TEXTS and re.search(r"\d", r["text"]) and i not in t
+            )
+            q["opts"] = [option(R, S.name, [i]) for d, i in near[:6] if d < 60]
+            q["ask"] = (
+                f"「{' '.join(clean(S.rows[t[0]][0]['text']).split())[:20]}」這裡沒有數字，要改成 {q['to']} 的是哪一個？"
+            )
     if (
         q["kind"] == "刪"
         and q.get("area")
@@ -594,14 +745,35 @@ def settle(R, q):
         if n > 1:  # 刪錯救不回他的意思，圈到不只一個就先問
             q["ask"] = q["ask"] or f"圈到 {n} 個東西，要刪的是哪一個？還是全部？"
             q["opts"] = q["opts"] or [option(R, S.name, [i]) for i in I if S.rows[i][0]["parent"] is None][:6]
-    if q["kind"] == "改" and not q["to"] and not h.get("step") and re.search(VAGUE, clean(say)):
-        q["ask"], q["opts"] = "要改到多少？" + current(R, say), []
-    elif (
+    if (
+        (loose or free and lit and not single_place(q, S, I))
+        and q["kind"] in ("改", "")
+        and not (q["do"] or q.get("like"))
+        and (not q["ask"] or weak and not any("was" in o for o in q["opts"]))
+    ):
+        if weak:
+            letters(
+                R,
+                q,
+                None,
+                [
+                    {"r": r, "x": x, "old": weak["old"], "new": weak["new"], "sure": False, "clear": True}
+                    for r, x in weak["rows"][:8]
+                ],
+            )
+        else:
+            P = [p for p in places(R, literal.split(say)[0] or say)[:5] if p[0] >= 1.5]
+            q["ask"] = f"要換成「{said[1][:40]}」的是哪一段字？圖上找不到他說的那一段"
+            q["opts"] = [option(R, *p[1:]) for p in P]
+        q["to"], I = "", []
+    if (
         q["kind"] in ("改", "")
         and say
         and not (q["to"] or h.get("step") or q.get("like") or q["do"] or re.search(HOW, clean(say), re.I))
     ):
-        q["ask"] = q["ask"] or "哪裡不對、要改成什麼？他沒有說"
+        q["ask"] = q["ask"] or "哪裡不對、要改成什麼？他沒有說" + (
+            f"。圖上現在是 {T[0]['src'][0][1]}" if len(T) == 1 and T[0]["src"] else ""
+        )
     if not say and not q.get("strike") and q["kind"] not in ("刪",) and not q["to"]:
         q["ask"] = q["ask"] or (
             "上面寫的字程式讀不出來，看小圖唸出來" if q.get("pic") and q.get("wrote") else "只有圈起來，沒有寫要怎麼改"
@@ -618,7 +790,7 @@ def settle(R, q):
         x, y = q["point"]
         q["box"] = [round(v, 1) for v in (x - 12, y - 8, x + 12, y + 8)]
     elif I:
-        b = np.array([S.box[i] for i in I if S.box[i][0] < S.size[0]][: 1 if q["thing"] else 12])
+        b = np.array([S.box[i] for i in I if S.box[i][0] < S.size[0]][: 1 if q["thing"] else 12] or [S.box[I[0]]])
         q["box"] = [round(float(v), 1) for v in (*b[:, :2].min(0), *b[:, 2:].max(0))]
     if not q["do"]:
         q["ents"] = list(dict.fromkeys(R.tag(S.rows[i][0]) for i in I[:40]))
@@ -634,6 +806,61 @@ def settle(R, q):
     if not I and q["kind"] not in ("加", "照", "問") and not q["ask"]:
         q["ask"] = "這個位置沒有東西，是指旁邊的哪一個？"
     return q
+
+
+single_place = lambda q, S, I: bool(S and I and not any(S.rows[i][0]["text"] for i in I))  # 指到的是圖形，不是字
+
+
+part_of_page = lambda q: (
+    q.get("how") == "審圖頁" and bool(q.get("was"))
+)  # 審圖頁點一下，原本的整句和要變成的整句都帶過來了
+
+
+def letters(R, q, S, F):
+    """照字面對到的：剛好一個就換；好幾個一樣的、一行裡有好幾個數字的、他可能不是在講字的，列出來問。回傳 (那一張, [第幾列])。"""
+    one = {}
+    for o in F:
+        one.setdefault((o["r"]["id"], o["old"], o["new"]), o)
+    L, at = [], S
+    for o in one.values():
+        s = S if S and any(r["id"] == o["r"]["id"] for r, _ in S.rows) else next(iter(homes(R, [o["r"]])), None)
+        if s:
+            L.append((o, s, next(i for i, (r, _) in enumerate(s.rows) if r["id"] == o["r"]["id"])))
+    if not L:
+        return S, []
+    o, at, i = L[0]
+    q["kind"], q["was"], q["to"], q["thing"] = "改", o["old"], o["new"], ""
+    if len(L) == 1 and o["sure"]:
+        tag = R.tag(o["r"])
+        o["new"] = q["to"] = literal.typed(q.get("say", ""), o["new"])
+        q["do"], q["ents"] = [[tag, *literal.raw_of(o["r"]["text"], o["old"], o["new"])]], [tag]
+        n = shared(R, o["r"]) if "." in tag else 1
+        if n > 1:
+            q["ask"] = f"這個字在圖塊裡面，圖上有 {n} 個一樣的圖塊，改了全部都會變。全部都改，還是只改這一個？"
+        X = [(r, x) for r, x in literal.lines(R) if r["id"] != o["r"]["id"]]
+        kin = [R.tag(r) for r, x in X if x.casefold() == o["x"].casefold()][:20]
+        rest = [
+            R.tag(r) for r, x in X if (literal.worth(o["old"]) or len(o["old"]) > 3) and literal.within(o["old"], x)
+        ]
+        q["also"] = {k: v for k, v in ((KIN, kin), (JUST, [t for t in rest if t not in kin][:20])) if v}
+        return at, [i]
+    q["opts"] = [
+        option(R, s.name, [j], "" if len({p["x"] for p, *_ in L}) == len(L) else p["old"])
+        | ({"was": p["old"], "to": p["new"]} if len({p["old"] for p, *_ in L}) > 1 or len(L) == 1 else {})
+        for p, s, j in L[:8]
+    ]
+    q["ask"] = (
+        f"圖上有 {len(L)} 處寫「{o['old']}」，是哪一個？還是全部都改？"
+        if len(L) > 1 and len({p["old"] for p, *_ in L}) == 1
+        else f"有 {len(L)} 個地方都像，要改的是哪一個？"
+        if len(L) > 1
+        else f"這一行有好幾個數字，是把「{o['old']}」改成「{o['new']}」嗎？"
+        if not o["clear"]
+        else f"是把圖上的字「{o['old']}」改成「{o['new']}」嗎？還是要動圖？"
+    )
+    if len({(p["old"], p["new"]) for p, *_ in L}) > 1 or len(L) == 1:
+        q["was"] = q["to"] = ""
+    return at, []
 
 
 def by_old(R, say, was, most=None):
@@ -720,12 +947,14 @@ def change(R, q, h, S, I, t, T):
             ids = {r["id"] for e in q["ents"] for r in R.tagged(e[1:])}
             first = [i for i in I if row(i)["id"] in ids]
             I = [*first, *(i for i, (r, _) in enumerate(S.rows) if r["id"] in ids and i not in first)] or I
-    whole = [i for i in t if q["was"] and " ".join(clean(q["was"]).split()) == " ".join(clean(row(i)["text"]).split())]
+    flat = lambda x: " ".join(clean(trad(x)).split())
+    whole = [i for i in t if q["was"] and flat(q["was"]) == flat(row(i)["text"])]
     if (
         not q["do"] and q["to"] and whole and not re.fullmatch(rf"[φΦ⌀]?{NUM}", clean(q["was"]))
     ):  # 整句給的：審圖頁點一下就會帶出整句
         q["kind"], I = "改", whole[:1]
-        q["do"] = [[R.tag(row(I[0])), a, b] for a, b in pieces(row(I[0])["text"].strip(), q["to"])]
+        tidy = lambda t: " ".join(clean(t).split())  # 換行和空格不算改
+        q["do"] = [[R.tag(row(I[0])), a, b] for a, b in pieces(tidy(row(I[0])["text"]), tidy(q["to"]))]
         for a, b in [d[1:] for d in q["do"]]:  # 只改了一個數字的，別的地方同一個數字一起
             if len(q["do"]) == 1 and re.fullmatch(NUM, a) and re.fullmatch(NUM, b) and len(a) > 2:
                 q["do"] += [
@@ -755,6 +984,8 @@ def change(R, q, h, S, I, t, T):
             q["ask"] = q["ask"] or f"這裡沒有「{q['was']}」，是不是別的地方？"
     if h.get("step") and not q["do"]:
         q["ask"] = q["ask"] or "看不出來原本是多少，沒辦法算"
+    text_ = lambda t: next((r["text"] for r in R.tagged(t.lstrip("#")) if r["text"]), "")
+    q["do"] = [[t, *(literal.raw_of(x, a, b) if (x := text_(t)) else (a, b))] for t, a, b in q["do"]]  # 圖上寫 Ø 就用 Ø
     for d in q["do"]:
         r = next(iter(R.tagged(d[0][1:])), None) if "." in d[0] else None
         n = shared(R, r) if r else 1
@@ -770,8 +1001,11 @@ KIN, SIZE, JUST = "同一樣東西", "標註", "剛好一樣"
 
 def elsewhere(R, q):
     """舊的數字還寫在哪。同一段話裡也在講同一樣東西的排前面，那些多半要一起改；其他只是剛好一樣的數字。"""
-    me = {r["id"] for e in q["ents"] for r in R.tagged(e[1:])}
-    first = next((r for e in q["ents"] for r in R.tagged(e[1:]) if r["text"]), None)
+    mine = [r for e in q["ents"] for r in R.tagged(e[1:])]
+    me = {r["id"] for r in mine} | {
+        r["parent"] for r in mine if r["kind"] == "ATTRIB"
+    }  # 圖塊的屬性字，圖塊本身也算自己
+    first = next((r for r in mine if r["text"]), None)
     m = re.search(DIGITS, q["was"])
     if not (m and first):
         return {}
@@ -790,6 +1024,12 @@ def elsewhere(R, q):
         if any(common(w, t) >= min(2, len(w)) for w in B):
             kin.append(R.tag(r))
     same = {R.tag(r): r["kind"] for w, L in R.again(first, me) for r in L if num in w}
+    if "." not in num and len(re.sub(r"\D", "", num)) > 2:  # 8000、1200 這種整數
+        same |= {
+            R.tag(r): r["kind"]
+            for r in R.equal(val(num))
+            if r["id"] not in me and r["parent"] not in me and r["kind"] != "INSERT"
+        }
     kin = list(dict.fromkeys(kin))[:20]
     size = [t for t, k in same.items() if k == "DIMENSION"][:20]
     rest = [t for t in same if t not in kin and t not in size][:20]
@@ -947,7 +1187,9 @@ def gather(shapes, words):
         if t := w.get("tip"):
             near = [s for s in free if gap((*t, *t), box(s)) < 6]
         else:
-            near = [s for s in free if gap(w["box"], box(s)) < 35]
+            near = [s for s in free if gap(w["box"], box(s)) < max(35, 3 * (w["box"][3] - w["box"][1]))]
+            if not near and len(free) == 1 and len(loose) == 1:
+                near = free
         if near:
             at = (*w["tip"], *w["tip"]) if w.get("tip") else w["box"]
             min(near, key=lambda s: (gap(at, box(s)), len(s["words"])))["words"].append(w)
@@ -1063,6 +1305,10 @@ def from_pdf(f, R):
                 s["say"] = clean(f"{s.get('say', '')} {say}")
         out += [{**q, "sheet": name} for q in gather(shapes, words)]
     if not out:
+        import pdftable
+
+        if not mine_(pdf) and (T := pdftable.tables(pdf, f)):  # 別人的意見表存成 PDF，不是我們的圖
+            return from_table(f, R, T), note
         L = from_image(f, R, bare) if bare else []
         if not L:
             raise Lost(f"{f.name} 裡沒有註解，也看不出有人畫過。平板畫的要存成「含註記」的 PDF，或直接截圖給我")
@@ -1092,15 +1338,19 @@ def stroke(V):
     return {"line": V, "strike": bool(d > 0.8 * n)}
 
 
+def mine_(pdf):
+    """我們自己印出去的 PDF，裡面記著每一頁是哪一張。"""
+    try:
+        d = json.loads((pdf.metadata or {}).get("/Keywords") or "{}")
+    except ValueError:
+        return []
+    return d.get("sheets", []) if isinstance(d, dict) else []
+
+
 def pick_pages(pdf, f, R):
     """PDF 的每一頁是哪一張圖、頁面的坐標怎麼換成圖紙 mm。先看頁裡的字和我們自己寫進去的圖名，再比圖，最後才照順序。"""
     S = R.sheets
-    mine = {}
-    try:
-        mine = json.loads((pdf.metadata or {}).get("/Keywords") or "{}")
-    except ValueError:
-        pass
-    mine = mine.get("sheets", []) if isinstance(mine, dict) else []
+    mine = mine_(pdf)
     H = {}
 
     def one(n):
@@ -1166,14 +1416,14 @@ def from_cad(f, R, path):
     c = dxf_diff.compare(a, b)
     N = Reader(p, quiet=True)
     old = {r[0] for r in R.I.db.execute("select distinct layer from obj")}
-    share = len(
-        {r[0] for r in R.I.db.execute("select handle from obj where parent is null")}
-        & {r[0] for r in N.I.db.execute("select handle from obj where parent is null")}
-    )
-    if (
-        share < 0.3 * max(1, R.I.db.execute("select count(*) from obj where parent is null").fetchone()[0])
-        and len(c["added"]) > 50
-    ):
+    what = lambda Q: {
+        tuple(r)
+        for r in Q.I.db.execute(
+            "select kind, layer, coalesce(text, name), round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2) from obj where parent is null and x0 is not null"
+        )
+    }
+    ours_, his_ = what(R), what(N)
+    if len(ours_ & his_) < 0.3 * min(len(ours_), len(his_)):
         raise Other()  # 不是從我們這張改出來的，是參考圖
     new = [r for h in c["added"] for r in N.rows("handle = ? and parent is null", h.split("/")[-1])]
     shapes, words, used = [], [], set()
@@ -1186,6 +1436,27 @@ def from_cad(f, R, path):
                 if q["id"] == r["id"]:
                     return S, v, S.box[i]
         return None
+
+    seen = [z for r in new if r["kind"] not in ("TEXT", "MTEXT", "MULTILEADER") and (z := paper(r))]
+
+    def nearby(r):
+        """字寫在圖紙視窗外面、哪一張都照不到的：照他畫的圈所在的那一張換算，是在講旁邊那個圈。"""
+        if r["x0"] is None or not seen:
+            return None
+        b, best = [r["x0"], r["y0"], r["x1"], r["y1"]], None
+        for S, v, w in seen:
+            if (
+                (S.sh["space"] == "Model" or v is not None)
+                and r["space"] == "Model"
+                or S.sh["space"] == r["space"]
+                and v is None
+            ):
+                p = S.to(np.array([b[:2], b[2:]], float), v)
+                p = np.r_[p.min(0), p.max(0)]
+                d = math.hypot(*np.maximum(0, np.maximum(w[:2] - p[2:], p[:2] - w[2:])))
+                if best is None or d < best[0]:
+                    best = d, (S, v, p)
+        return best and best[1]
 
     for r in new:
         on = r["layer"] not in old or MARK.search(r["layer"]) or r["color"] == 1
@@ -1206,7 +1477,7 @@ def from_cad(f, R, path):
                 {"line": V, "sheet": S.name, "id": r["id"], "on": True}
                 | ({"tip": V[0]} if k == "LEADER" else {"strike": True})
             )
-        elif k in ("TEXT", "MTEXT", "MULTILEADER") and r["text"] and (at := paper(r)):
+        elif k in ("TEXT", "MTEXT", "MULTILEADER") and r["text"] and (at := paper(r) or nearby(r)):
             S, v, b = at
             w = {
                 "box": b.tolist(),
@@ -1258,7 +1529,8 @@ def from_cad(f, R, path):
         "say": {
             h: " → ".join(x for x in c["say"][h] if x) + ("（刪掉）" if h in c["deleted"] else "")
             for h in (*c["changed"], *c["deleted"])
-        },
+        }
+        | {N.tag(r): f"加了 {N.name(r, more=False)}" for r in new if r["id"] not in used},
     }
     return out, his
 
@@ -1298,11 +1570,11 @@ def bumpy(V):
 
 
 # ---- 意見表、一串文字 ----
-def from_table(f, R):
-    """審查意見：表格一列一件；沒有表格，就一條編號一件。"""
+def from_table(f, R, T=None):
+    """審查意見：表格一列一件；沒有表格，就一條編號一件。T 是已經讀好的表格。"""
     import ledger
 
-    T = tables(f)
+    T = T or tables(f)
     out = []
     want = r"意\s*見|說\s*明|內\s*容|事\s*項|修\s*正|建\s*議|comment|remark|description|issue"
     reply = r"回\s*覆|答\s*覆|辦\s*理|處\s*理|response|reply|status"
@@ -1478,6 +1750,23 @@ def recipe(old, new):
             return m and "".join(m[slot[x] + 1] if x in slot else x for x in B)
 
         return go
+    if (
+        len(na) == len(nb)
+        and na
+        and (
+            P := [
+                (re.fullmatch(r"([A-Z]{1,3}-?)(\d{1,3}[a-z]?)", x), re.fullmatch(r"([A-Z]{1,3}-?)(\d{1,3}[a-z]?)", y))
+                for x, y in zip(na, nb)
+            ]
+        )
+        and all(x == y or p and q and p[2] == q[2] for x, y, (p, q) in zip(na, nb, P))
+    ):
+        head = {p[1]: q[1] for x, y, (p, q) in zip(na, nb, P) if x != y}  # 代號只換前面的字母，號碼照舊
+        rx = re.compile(rf"(?<![A-Za-z0-9])({'|'.join(map(re.escape, head))})(?=\d{{1,3}}[a-z]?(?![\d.A-Za-z]))")
+        rest = (
+            recipe(rx.sub(lambda m: head[m[1]], old), new) if rx.sub(lambda m: head[m[1]], old) != new else lambda t: t
+        )
+        return lambda t: rest(rx.sub(lambda m: head[m[1]], t)) if rx.search(t) else None
     return lambda t: new if t == old else None  # 數字也改了的，只有原本寫一樣的才算同一種
 
 
@@ -1565,7 +1854,13 @@ def snug(raw, a, b):
     if a in raw:
         return a, b
     i = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    while (
+        i and re.match(r"[\d.,]", a[i - 1]) and (re.match(r"[\d.,]", a[i : i + 1]) or re.match(r"[\d.,]", b[i : i + 1]))
+    ):
+        i -= 1  # 不要從數字中間切開
     j = next((j for j, (x, y) in enumerate(zip(a[i:][::-1], b[i:][::-1])) if x != y), min(len(a), len(b)) - i)
+    while j and re.match(r"[\d.,]", a[len(a) - j]) and re.match(r"[\d.,]", a[len(a) - j - 1 : len(a) - j]):
+        j -= 1
     for k in range(0, len(a)):
         for l, r in ((k, 0), (0, k), (k, k)):
             p, q = max(0, i - l), min(len(a), len(a) - j + r)
@@ -1686,7 +1981,8 @@ def take(path, things, R=None, by="", want=None, pair=None):
                 new += once(L, text, R, "審圖頁", note)
             else:
                 new += [
-                    {"how": "一句話", "file": "", "at": "", "by": "", "time": now(), "say": x} for x in sentences(text)
+                    {"how": "一句話", "file": "", "at": "", "by": "", "time": now(), "say": x}
+                    for x in sentences(text, R)
                 ]
             continue
         c = code(p)
@@ -1739,7 +2035,8 @@ def take(path, things, R=None, by="", want=None, pair=None):
                     once(L, t, R, p.name, note)
                     if "審圖回覆" in t
                     else [
-                        {"how": "文字", "file": p.name, "at": "", "by": "", "time": "", "say": x} for x in sentences(t)
+                        {"how": "文字", "file": p.name, "at": "", "by": "", "time": "", "say": x}
+                        for x in sentences(t, R)
                     ]
                 )
             elif x in (".xls", ".doc"):
@@ -1751,8 +2048,7 @@ def take(path, things, R=None, by="", want=None, pair=None):
                 raise
             note.append(f"**{p.name} 沒有收進來**：{e}")
             continue
-        if x == ".pdf" and not got:
-            got = from_table(p, R)
+
         L.files.append({"name": p.name, "sha": c, "time": now(), "n": len(got)})
         new += got
     n = max((q["n"] for q in L.items), default=0)
@@ -1775,7 +2071,7 @@ def take(path, things, R=None, by="", want=None, pair=None):
             q["box"] = [round(float(v), 1) for v in (*b[:, :2].min(0), *b[:, 2:].max(0))] if I else None
             continue
         if ref and re.search(LIKE, q["say"]) or ref and len(new) == 1:
-            q["like"] = {"file": str(ref[0]), "say": f"參考圖 {ref[0].name}"}
+            q["like"] = shown(ref[0], q["say"])
         if (w := q.pop("where", "")) and not q.get("sheet"):
             if sh := next(
                 (R.sheet(x) for x in re.findall(r"[A-Za-z]{1,3}-?\d{1,3}", w) if R.sheet(x)), None
@@ -1784,6 +2080,11 @@ def take(path, things, R=None, by="", want=None, pair=None):
             else:
                 q["say"], q["said"] = f"{w} {q['say']}", q["say"]
         settle(R, q)
+        if (
+            (q.get("like") or {}).get("file") and not q["ents"] and q["kind"] in ("加", "照")
+        ):  # 照參考圖加一樣東西，他沒說放哪裡
+            q["ask"], q["opts"] = "", []
+            note.append(f"第 {q['n']} 件他沒說放在哪裡：找空的地方放，回覆的時候講清楚放在哪")
         if s := q.pop("said", ""):
             q["say"] = s
         twice(q, [*L.items, *new[: new.index(q)]])
@@ -1793,6 +2094,28 @@ def take(path, things, R=None, by="", want=None, pair=None):
     return L, new, note
 
 
+def shown(f, say):
+    """參考圖裡，他講的那個東西在哪：「照這張的門窗表做」。照片就只記檔名，要自己看。"""
+    out = {"file": str(f), "say": f"參考圖 {f.name}"}
+    if f.suffix.lower() not in CAD:
+        return out
+    from read import Reader
+
+    try:
+        N = Reader(f, quiet=True)
+        P = [p for p in places(N, say) if p[0] >= 3][:3]
+    except Exception:  # 參考圖讀不好，不要連交辦都收不進來
+        return out
+    if P:
+        o = option(N, *P[0][1:])
+        out |= {
+            "say": f"參考圖 {f.name} 的{o['say']}",
+            "there": [option(N, *p[1:])["ents"][0] for p in P],
+            "look": f'python cad.py look {f} "{o["ents"][0]}" --pad 3',
+        }
+    return out
+
+
 def once(L, text, R, name, note):
     """同一份回覆貼兩次只收一次。"""
     c = hashlib.sha256(text.strip().encode()).hexdigest()
@@ -1800,6 +2123,8 @@ def once(L, text, R, name, note):
         note.append("這份回覆收過了，沒有再收一次")
         return []
     out = from_reply(text, R, name)
+    if not out and (m := re.search(r"另外標出來的[：:]?\s*(\S.*)", text, re.S)):
+        note.append(f"**回覆裡另外標出來的看不懂，沒有收**：{' '.join(m[1].split())[:80]}")
     L.files.append({"name": name, "sha": c, "time": now(), "n": len(out)})
     return out
 
@@ -1848,10 +2173,17 @@ def twice(q, old):
             return
 
 
-def sentences(t):
-    """一段話拆成一件一件：換行、分號、編號。"""
-    out, at = [], ""
-    for x in re.split(r"\n+|；|;", t):
+def sentences(t, R=None):
+    """一段話拆成一件一件：換行、分號、編號。照著圖上的字唸、字裡面本來就有分號的，不拆。"""
+    out, at, L = [], "", []
+    for x in re.split(r"\n+", t):
+        E = R and re.search("[；;]", x) and literal.exact(R, x)
+        L += (
+            [x]
+            if E and re.search("[；;]", E["old"] + E["new"]) and not re.search("[；;]", E["rest"])
+            else re.split("；|;", x)
+        )
+    for x in L:
         x = clean(re.sub(r"^\s*(?:[(（]?\d{1,2}(?:[)）、]|[.．](?!\d))|[-•・*])\s*", "", x))
         if re.fullmatch(r"[^，。]{1,24}[:：]", x):  # 「D-03：」底下的每一行都是那一張
             at = x[:-1] + " "
@@ -1980,6 +2312,8 @@ def mean(q):
             return f"{at} 的{old}，「{q['was']}」改成「{q['to']}」{more}"
         return f"{q['thing'] + '：' if q.get('thing') else at + ' 的'}「{q['was']}」改成「{q['to']}」{more}"
     if not q.get("what") and not q.get("box"):
+        if k in ("加", "照") and (q.get("like") or {}).get("file"):
+            return f"照{q['like']['say']}做：「{q.get('say', '')[:60]}」，放哪裡他沒說"
         return "還不知道他指的是哪裡"
     w = "、".join(re.sub(r"^#\S+ |［[^］]*］$", "", x) for x in q.get("what", [])[:3]) + (
         f" 等 {n} 個" if n > 3 else ""
@@ -2031,6 +2365,8 @@ def tell(L, D=None, new=None, note=()):
             )
         elif q.get("box"):
             out.append(f"   位置 {','.join(f'{v:g}' for v in q['box'])}@{short(q['sheet'])}")
+        if (q.get("like") or {}).get("look"):
+            out.append(f"   參考圖裡的在 {'、'.join(q['like']['there'])}，看長相：{q['like']['look']}")
         if q["ask"]:
             out.append(f"   **要問**：{q['ask']}")
             out += [f"      {chr(65 + i)}. {o['say']}　{o['ents'][0]}" for i, o in enumerate(q["opts"])]
@@ -2210,14 +2546,11 @@ def do(path, L, n, by=""):
     from records import Dxf
 
     D = Dxf.open(path)
-    raw = (
-        {
-            h: getattr(e, "text", None) or e.dxf.get("text", "")
-            for h, e in real(D, [d[0].lstrip("#") for d in q.get("do", [])]).items()
-        }
-        if q["how"] == "他改好一處"
-        else {}
-    )
+    raw = {
+        h: getattr(e, "text", None) or e.dxf.get("text", "")
+        for h, e in real(D, [d[0].lstrip("#") for d in q.get("do", [])]).items()
+        if e.dxftype() in ("TEXT", "MTEXT", "ATTRIB")
+    }
     code = [
         f"swap({h!r}, {', '.join(map(repr, snug(raw[h[1:]], a, b) if raw.get(h[1:]) else (a, b)))})"
         for h, a, b in q.get("do", [])

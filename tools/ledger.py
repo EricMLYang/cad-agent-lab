@@ -526,11 +526,13 @@ def parse(text):
             "at": [float(v) for v in re.findall(r"[xy]\s*(-?[\d.]+)", q[2])],
             "ring": nums(r"圈\s*", q[2], 4),
             "paper": nums(r"紙\s*", q[2], 2),
-            "what": q[3].strip(),
+            "what": " ".join(q[3].split()),
             **order(" ".join(q[4].split())),
         }
         for q in re.finditer(
-            r"標\d+(〔[^〕]*〕)?（([^）]*)）([^\n]*)\n\s*(?:→|->|＞)\s*(.*?)(?=\n\s*標\d+|\Z)", pins, re.S
+            r"標\d+(〔[^〕]*〕)?（([^）]*)）((?:(?!\n\s*(?:標\d+|→|->|＞)).)*)\n\s*(?:→|->|＞)\s*(.*?)(?=\n\s*標\d+|\Z)",
+            pins,
+            re.S,
         )
     ]
     by = re.search(r"看的人[：:]\s*(.+)", text)

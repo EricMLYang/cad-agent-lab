@@ -324,8 +324,74 @@ def span(lo, hi):
     return lo[k].min(0), hi[k].max(0)
 
 
-def sheets(E, texts):
-    """模型空間常常並排好幾張圖：先照圖框切，剩下的塗在格子上，連在一起的算一塊。回傳（[(線段數, 左下, 右上, 圖名, 是不是圖框)], 離很遠的線段數, 沒歸到哪一塊的）。"""
+LIKE_PAPER = ((1.36, 1.46), (1.27, 1.32), (1.47, 1.57))  # A 系列、美國的 Letter、Arch 和 Tabloid：長邊除以短邊
+
+
+def grow(out, B):
+    """分完塊，圖名、標題欄、旁邊的說明常常掉在外面，那樣審圖的人就看不到了。離哪一塊近、不會碰到別塊的，就算那一塊的。
+    框像一張紙的不動：紙外面的本來就印不出來。B 是每個東西的外框。"""
+    X = np.array([[*a, *b] for _, a, b, *_ in out], float).reshape(-1, 4)
+    if not len(X) or not len(B):
+        return out
+    size = np.maximum((X[:, 2:] - X[:, :2]).max(1), 1e-9)
+    side = [sorted(np.maximum(x[2:] - x[:2], 1e-9)) for x in X]
+    fixed = np.array(
+        [f[4 if len(f) > 4 else 3] and any(a < s[1] / s[0] < b for a, b in LIKE_PAPER) for f, s in zip(out, side)], bool
+    )
+    reach = 0.5 if len(X) == 1 else 0.12
+    mid = (B[:, :2] + B[:, 2:]) / 2
+    left = np.ones(len(B), bool)
+    clear = lambda i, x: (
+        not any(
+            (np.minimum(x[2:], q[2:]) > np.maximum(x[:2], q[:2])).all()
+            and not (np.minimum(X[i][2:], q[2:]) > np.maximum(X[i][:2], q[:2])).all()
+            for j, q in enumerate(X)
+            if j != i
+        )
+    )
+    for _ in range(60):
+        for x in X:
+            left &= ~((mid >= x[:2]) & (mid <= x[2:])).all(1)
+        J = np.flatnonzero(left)
+        if not len(J):
+            break
+        D = (
+            np.array([np.hypot(*np.maximum(0, np.maximum(x[:2] - B[J, 2:], B[J, :2] - x[2:])).T) for x in X])
+            / size[:, None]
+        )
+        D[fixed] = np.inf
+        near, d = D.argmin(0), D.min(0)
+        if d.min() > reach:
+            break
+        take = d <= min(reach, d.min() * 1.2 + 0.01)
+        for i in np.unique(near[take]):
+            K = J[take & (near == i)]
+            all_ = np.r_[np.minimum(X[i][:2], B[K, :2].min(0)), np.maximum(X[i][2:], B[K, 2:].max(0))]
+            if clear(i, all_):
+                X[i] = all_
+            else:
+                for k in K[:200]:
+                    one = np.r_[np.minimum(X[i][:2], B[k, :2]), np.maximum(X[i][2:], B[k, 2:])]
+                    if clear(i, one):
+                        X[i] = one
+            left[K] = False
+    return [(f[0], x[:2].copy(), x[2:].copy(), *f[3:]) for f, x in zip(out, X)]
+
+
+def room(t):
+    """字大概佔多大：中文一個字一個字高，英文和數字六成。"""
+    L, h = t[4].split("\n"), t[3] or 0
+    return (
+        t[1],
+        t[2] - 1.5 * h * (len(L) - 1),
+        t[1] + h * max(sum(1 if ord(c) > 0x2E80 else 0.6 for c in l) for l in L),
+        t[2] + h,
+    )
+
+
+def sheets(E, texts, boxes=None):
+    """模型空間常常並排好幾張圖：先照圖框切，剩下的塗在格子上，連在一起的算一塊。boxes 是每個字的外框，沒有就照字高估。
+    回傳（[(線段數, 左下, 右上, 圖名, 是不是圖框)], 離很遠的線段數, 沒歸到哪一塊的）。"""
     P = (E[:, :2] + E[:, 2:]) / 2
     lo, hi = span(P, P)
     w = (hi - lo).max() or 1
@@ -395,6 +461,12 @@ def sheets(E, texts):
             w, h = inner[0][2] - inner[0][1]
             paper = 1.36 < max(w, h) / min(w, h) < 1.46  # 像紙的，外面是零星的東西；不像的是圖廓，圖名和說明在它外面
             out = [g for g in out if g is not (f if paper else inner[0])]
+    T = np.array([room(t) for t in texts] if boxes is None else boxes, float).reshape(-1, 4)
+    s = E[ok]
+    s = np.c_[np.minimum(s[:, :2], s[:, 2:]), np.maximum(s[:, :2], s[:, 2:])]
+    if len(s) > 60000 and len(out) > 1:  # 很大的檔：已經在塊裡面的先拿掉
+        s = s[~np.any([into(a, b) for _, a, b, _ in out], 0)]
+    out = grow(out, np.r_[s, T])
     lost = int(sum(1 for q in Q if not any((q >= a).all() and (q <= b).all() for _, a, b, _ in out)))
     done = []
     for c, a, b, framed in out:

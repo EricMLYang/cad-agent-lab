@@ -1950,6 +1950,16 @@ class Reader:
         inner = "space = 'Model' and vis = 1 and parent is null and ref is null and x is not null"
         if o := sum(not s.block(r["x"], r["y"]) for r in s.unseen(s.rows(inner))) if s.views else 0:
             out["odd"].append(f"模型裡有 {o} 個物件印不出來（在每個視窗外面，或圖層在視窗裡凍結）")
+        L = [b["box"] for b in s.sheets if b["space"] == "Model"]
+        if L and not s.views and (h := s.rows(inner + " and x0 is not null")):
+            C = np.array([((r["x0"] + r["x1"]) / 2, (r["y0"] + r["y1"]) / 2) for r in h])
+            away = [r for r, no in zip(h, ~np.any([((C >= b[:2]) & (C <= b[2:])).all(1) for b in L], 0)) if no]
+            if away:
+                t = [f"「{' '.join(r['text'].split())[:16]}」" for r in away if r["text"]][:4]
+                out["odd"].append(
+                    f"有 {len(away)} 個東西在圖框外面，沒有算進任何一塊圖"
+                    + (f"，裡面有字：{'、'.join(t)}" if t else "")
+                )
         if s._bub:
             out["axes"] = [
                 f"{'直' if b['dir'] == 'V' else '橫'}：{'、'.join(t for _, t in b['ticks'][:14])}" for b in s._bub[:6]

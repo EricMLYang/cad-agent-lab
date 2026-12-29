@@ -15,7 +15,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
 
-VERSION = 37
+VERSION = 38
 CAP = 100e6
 CACHE = Path(os.environ.get("CAD_CACHE") or Path(__file__).resolve().parents[1] / ".cache")
 SCHEMA = {
@@ -1026,7 +1026,12 @@ def scan(I, rows, S, head):
 
         C = Counter(round(v["scale"] * s["mm"], 6) for s in sheets for v in s["views"])
         u, _, clue, grid = bm.units(Doc, B, E, C.most_common(1)[0][0] if C else 0)
-        parts, far, lost = bm.sheets(E, B.txt) if len(E) >= 20 else ([], 0, 0)
+        box = [
+            (r["x0"], r["y0"], r["x1"], r["y1"]) if r.get("x0") is not None else (r["x"], r["y"]) * 2
+            for r in M
+            if r["kind"] in ("TEXT", "MTEXT", "ATTRIB") and r.get("text")
+        ]
+        parts, far, lost = bm.sheets(E, B.txt, box) if len(E) >= 20 else ([], 0, 0)
         said = Doc.header.get("$INSUNITS", 0)
         page = bm.plotted(said, E, [t[3] for t in B.txt if t[3] > 0], [t[4] for t in B.txt])
         page = page if u == (1 if said == 1 else 4) and not C else ""
@@ -1059,9 +1064,11 @@ def scan(I, rows, S, head):
         x, y = v["target"][0] + v["center"][0], v["target"][1] + v["center"][1]
         seen.append((x - w, y - h, x + w, y + h))
     W = [r for r in M if r["kind"] in ("TEXT", "MTEXT", "ATTRIB") and r.get("text") and r.get("x") is not None]
-    for i, (_, (x0, y0), (x1, y1), T, framed) in enumerate(parts, 1):
+
+    def fit(part):  # 這一塊像哪一種紙、什麼比例
+        _, (x0, y0), (x1, y1), _, framed = part
         t = [r for r in W if x0 <= r["x"] <= x1 and y0 <= r["y"] <= y1]
-        g = pages.guess(
+        return pages.guess(
             (x1 - x0) * k,
             (y1 - y0) * k,
             [r["text"] for r in t],
@@ -1069,6 +1076,21 @@ def scan(I, rows, S, head):
             framed,
             u in (1, 2),
         )
+
+    fits = [fit(p) for p in parts]
+    if odd := [
+        i for i, (p, g) in enumerate(zip(parts, fits)) if p[4] and not g["paper"]
+    ]:  # 長寬像紙的框，對不上任何一種紙：那是房子的外牆，旁邊的說明也是它的
+        near = np.array(
+            [[r["x0"], r["y0"], r["x1"], r["y1"]] for r in M if r.get("x0") is not None and r.get("parent") is None],
+            float,
+        )
+        more = bm.grow([(*p[:4], i not in odd and p[4]) for i, p in enumerate(parts)], near)
+        for i in odd:
+            if (more[i][1] != parts[i][1]).any() or (more[i][2] != parts[i][2]).any():
+                parts[i] = more[i]
+                fits[i] = fit(parts[i])
+    for i, ((_, (x0, y0), (x1, y1), T, framed), g) in enumerate(zip(parts, fits), 1):
         part = [
             (min(x1, q[2]) - max(x0, q[0])) * (min(y1, q[3]) - max(y0, q[1]))
             for q in seen

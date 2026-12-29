@@ -66,6 +66,23 @@ with tempfile.TemporaryDirectory() as T:
     t("真的圖框照樣切得開", len(many()) == 4, [(a.round(), b.round()) for _, a, b, *_ in many()])
     box(195, -5, 347, 35)
     t("把一排圖包起來的長框不算一張", len(many()) == 4, [(a.round(), b.round()) for _, a, b, *_ in many()])
+    X = lambda L: [[float(v) for v in (*a, *b)] for _, a, b, *_ in L]
+    B = lambda *L: np.array(L, float)
+    one = [(90, np.array([0.0, 0]), np.array([100.0, 80]), [], True)]
+    t(
+        "圖名寫在圖框下面、標題在上面，都算這張圖的",
+        X(base_map.grow(one, B([30, -12, 70, -8], [10, 84, 60, 90]))) == [[0, -12, 100, 90]],
+        X(base_map.grow(one, B([30, -12, 70, -8], [10, 84, 60, 90]))),
+    )
+    t("離很遠的不算", X(base_map.grow(one, B([30, -300, 70, -290]))) == [[0, 0, 100, 80]])
+    a3 = [(90, np.array([0.0, 0]), np.array([420.0, 297]), [], True)]
+    t("框像一張紙的，紙外面的字不收", X(base_map.grow(a3, B([30, -12, 70, -8]))) == [[0, 0, 420, 297]])
+    two = [
+        (90, np.array([0.0, 0]), np.array([100.0, 80]), [], True),
+        (90, np.array([110.0, 0]), np.array([210.0, 80]), [], True),
+    ]
+    g = X(base_map.grow(two, B([30, -9, 70, -5], [140, -9, 180, -5], [102, 30, 125, 34])))
+    t("兩張圖各收各的圖名，不會疊到隔壁", g[0][1] == g[1][1] == -9 and g[0][2] <= g[1][0], g)
     want = {
         "地界線": "地界",
         "建築線": "建築線",

@@ -12,12 +12,18 @@ from pathlib import Path
 from han import trad
 
 TEXTS_ = ("TEXT", "MTEXT", "ATTRIB")
-clean = lambda t: (
-    re.sub(r"[ \t　]+", " ", unicodedata.normalize("NFKC", (t or "").replace("，", "\ue000")))
-    .replace("−", "-")
-    .replace("\ue000", "，")
-    .strip()
-)  # 中文的逗號留著：變成半形的話，「寬 200，150 厚」會看成二十萬
+FLAT = str.maketrans(
+    {"，": "\ue000", "−": "-", "″": '"', "′": "'", "’": "'"} | dict.fromkeys("Φ⌀∅Øø", "φ")
+)  # 同一個意思的寫法，換成同一個
+
+
+def clean(t):
+    """寫法統一：全形變半形、⌀ 和 Ø 都是 φ、英呎英吋用 ' 和 "。中文的逗號留著：變成半形的話，「寬 200，150 厚」會看成二十萬。"""
+    t = unicodedata.normalize("NFKC", (t or "").translate(FLAT)).replace("\ue000", "，")
+    return re.sub(r"(?<=\d)''", '"', re.sub(r"[ \t　]+", " ", t)).strip()
+
+
+FEET = r"""[-+±]?(?:\d+'(?:\s*-?\s*\d+(?:\s+\d+/\d+|\.\d+)?")?|\d+(?:\s+\d+/\d+|\.\d+|/\d+)?")"""  # 10'-6"、4 1/2"
 DIGITS = r"(?:(?<!\()\d{1,3}(?:,\d{3})+(?!\d|,\d)(?:\.\d+)?|\d+(?:\.\d+)?)"  # 1200、1,200、22.70；(300,150) 是坐標，不是三十萬
 NUM = rf"[-+±]?{DIGITS}"
 val = lambda x: float(re.sub(r"[,+±\s]", "", x))
@@ -68,6 +74,11 @@ def spoken(text):
     """一段字裡每個數字叫什麼：「西入池口 寬 0.40 m／溝底 EL.102.35」→ 西入池口的寬、西入池口的溝底。
     回傳 [{"who", "sort", "sym", "raw", "unit"}]；看不出是誰的 who 是空的。"""
     t = re.sub(r"(?i)(?<![a-z])([EIGF])\.?L\.?\s*[=:]?\s*(?=[+±-]?\d)", r" \1L ", clean(trad(text or "")))
+    if re.fullmatch(r"[A-Za-z][A-Za-z ./&-]*[ -]\d{1,3}|[\u4e00-\u9fff]{1,6} ?\d{1,2}", t) and not sort_of(
+        re.sub(r"\d+$", "", t).strip()
+    ):
+        return []  # OUTFALL 1、LOT 12、陰井 3：是第幾個，不是多少
+    t = re.sub(FEET, "▯", t)  # 英呎英吋不拆開讀，照字面換
     out, who = [], ""
     named_ = lambda L: [w for w in L if re.search(NAME, w) and not re.fullmatch(BARE, w)]
     for part in re.split(r"[\n；;。]|[，、,](?!\d)", t):
@@ -242,17 +253,21 @@ def wanted(t, h):
     return sort_of(w) or ("徑" if re.match("[φΦ⌀∅]", h.get("to") or "") else "")
 
 
-def told(R, say, h):
+def told(R, say, h, where=False):
     """不靠領域包，照圖上的字找「誰的什麼」。回傳跟 named() 一樣的寫法，同樣的數字算同一件；找不到就是空的。
-    只對到半個名字、圖上又有別的也這樣叫的，"rivals" 會列出來：那就要問，不能自己挑。"""
+    只對到半個名字、圖上又有別的也這樣叫的，"rivals" 會列出來：那就要問，不能自己挑。
+    where：他沒說要改成多少，只是要知道他在講哪裡，名字和哪一種量都要對得上才算。"""
     t = clean(trad(re.split(LIKEWISE, say)[0]))
     want = wanted(t, h)
     new, old = re.search(NUM, h.get("to") or ""), re.search(NUM, h.get("was") or "")
-    if not (new or h.get("step")):
+    if re.search(FEET, clean(h.get("to") or "")) or not (new or h.get("step") or where and want):
         return []
     u = UNIT.get(h.get("unit"), 0)
     aim = val(new[0]) * (u or 1) if new else None
-    codes = [c for c in dict.fromkeys(re.findall(CODE, t)) if c in labels(R)[0]]
+    from pages import short
+
+    page = {clean(short(s["name"])) for s in R.sheets}  # 「D-02 欄杆高度」：D-02 是哪一張，不是東西的代號
+    codes = [c for c in dict.fromkeys(re.findall(CODE, t)) if c in labels(R)[0] and c not in page]
     sta = {x.upper() for x in re.findall(STA, t)}
 
     def who(w):
@@ -304,7 +319,9 @@ def told(R, say, h):
             gap = lambda a, b: abs(math.log(max(abs(a), 1e-9) / max(abs(b), 1e-9)))
             if not k and u:
                 k = min((1, 0.01, 0.001), key=lambda x: gap(aim, v * x))
-            if not u and gap(aim, v * (k or 1)) > 1.2:  # 圖上寫 0.30，他說改 350：講的是公釐
+            if (
+                not u and q["sort"] in tuple("徑寬厚深長高距") and gap(aim, v * (k or 1)) > 1.2
+            ):  # 圖上寫 0.30，他說改 350：講的是公釐
                 far = 3
                 k = v and min((100, 1000), key=lambda x: gap(aim, v * x)) * 1.0
             if gap(aim, v * (k or 1)) > 1.2 or abs(aim - v * (k or 1)) < 1e-9:
@@ -318,6 +335,7 @@ def told(R, say, h):
         if (q["tag"][1:], q["raw"]) not in g["src"]:
             g["src"].append((q["tag"][1:], q["raw"]))
         g["of"].add(q["who"])
+        g.setdefault("by", {}).setdefault(q["who"], []).append((q["tag"][1:], q["raw"]))
         s += (
             2 * common(q["label"], t)
             + 2 * common(q.get("head", ""), t)
@@ -340,15 +358,71 @@ def told(R, say, h):
             if L_ := others(R, part, g["of"]):
                 g["rivals"] = L_
     L = [g for g in L if g["best"] == L[0]["best"]]
+    if len(L) > 1 and (near := beside(R, t, L)):
+        L = near
+    if len(L) == 1 and not weak and (two := apart(L[0], t)):
+        return two
     if len(L) > 1 and new and not any("rivals" in g and not weak for g in L):
         d = sorted(L, key=lambda g: abs(g["v"] - aim))
         L = d[:1] if abs(d[0]["v"] - aim) * 3 < abs(d[1]["v"] - aim) else d
     return L
 
 
+def apart(g, t):
+    """「入池口的溝底」：圖上有西入池口、北入池口，數字剛好一樣。兩個東西不能當成一個，分開列出來問。他說「兩個」「都」就不用。"""
+    if re.search(r"[兩二三四]個|都|各|全部|每|所有|both|all|each", t, re.I):
+        return []
+    P = {}
+    for n in g["of"]:
+        for w in bits(n):
+            c = common(w, t)
+            at = next((i for i in range(len(w)) if c >= 2 and w[i : i + c] in t), None)
+            if at and not w[:at].isspace():
+                P.setdefault(w[:at], set()).add(n)
+    if len(P) < 2 or any(p in t for p in P):
+        return []
+    out = []
+    for p, N in P.items():
+        src = list(dict.fromkeys(x for n in N for x in g["by"].get(n, [])))
+        out.append(
+            {**g, "node": next(w for n in N for w in bits(n) if w.startswith(p)), "of": N, "src": src} | {"rivals": []}
+        )
+    return out
+
+
+def beside(R, t, L):
+    """「OUTFALL 1 的 INV」：INV 有好幾個，離 OUTFALL 1 這幾個字最近的那一個。差不多近的不算，還是要問。"""
+    mine = {w for g in L for n in g["of"] for w in bits(n)}  # 東西自己的名字不算，要另外一個代號
+    names_ = [
+        r
+        for w, Q in labels(R)[1].items()
+        if len(w) > 2 and w in t and not any(w in m or m in w for m in mine)
+        for r in Q
+    ]
+    if not names_:
+        return []
+    D = []
+    for g in L:
+        P = [r for h, _ in g["src"] for r in R.tagged(h)]
+        d = min(
+            (
+                math.hypot(r["x0"] - q["x0"], r["y0"] - q["y0"])
+                for r in P
+                for q in names_
+                if r["space"] == q["space"] and r["id"] != q["id"] and None not in (r["x0"], q["x0"])
+            ),
+            default=None,
+        )
+        if d is not None:
+            D.append((d, id(g), g))
+    D.sort(key=lambda q: q[:2])
+    return [D[0][2]] if D and (len(D) == 1 or D[0][0] * 1.6 < D[1][0]) else []
+
+
 def which(R, say, h):
     """話裡講的是哪一個數字：領域包認得的名字，加上圖上的字自己講的。兩邊講的是同一件就合起來。"""
-    T, G = thing(R, say, h), told(R, say, h)
+    where = not h.get("to") and not h.get("step")
+    T, G = thing(R, say, h), told(R, say, h, where)
     want = wanted(clean(trad(re.split(LIKEWISE, say)[0])), h)
     if G and want and T and all(sort_of(q["name"]) not in ("", want) for q in T):  # 領域包認到的是寬，他講的是厚
         T = []

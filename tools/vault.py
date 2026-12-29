@@ -515,7 +515,11 @@ def modern(p):
     n = V.save(f"{Path(p).name} {'每個物件加上編號' if bare else '換成 R2000 的格式'}", by="自動", check=False)["v"]
     if bare:  # 沒有編號可以一個對一個，比種類和數量
         N = [
-            Counter(u.kind for u in d.units if u.sec in ("ENTITIES", "BLOCKS") and u.kind not in ("SECTION", "ENDSEC"))
+            Counter(
+                u.kind
+                for u in d.units
+                if u.sec in ("ENTITIES", "BLOCKS") and u.kind not in ("SECTION", "ENDSEC", "EOF")
+            )
             for d in (src, Dxf(b))
         ]
         miss = "、".join(
