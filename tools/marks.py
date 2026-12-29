@@ -239,6 +239,7 @@ KIND = (
     ("加", r"加|增|補|標示|標註|註明|畫上|add|insert|provide|show|missing|少了?|漏"),
 )
 HOW = r"粗|細|顏色|圖層|線型|虛線|實線|字高|字型|移|搬|挪|轉|翻|對齊|置中|放大|縮小|延長|縮短|接到|連到|斷開|打開|關掉|往[東西南北左右上下]|[改換]用|[改換畫標寫註][成為在到]|重[畫標寫排]|分開|合併|隱藏|move|rotate|align|bold|dash|colou?r|layer"  # 不是換數字，但說得出要怎麼改
+MOVE = r"(?:移|挪|搬)(?:動|開|走|過去|過來)?(?:一下|一點|些|$|[，。])|往旁邊"  # 說要移，沒說移到哪、移多少
 VAGUE = r"(?:大|小|長|短|高|低|寬|窄|深|淺|多|少|厚|薄|粗|細|密|疏)一?[點些]|適當|酌予|左右|再看看|怪怪的|看起來不|太[大小長短高低寬窄深淺多少厚薄粗細密疏]|[加放](?:大|寬|高|深|長|厚)(?!\s*(?:到|成|為|至)?\s*\d)"
 
 
@@ -271,7 +272,10 @@ def hear(say):
     elif m := re.search(rf"(?:{SAME})\s*({X}){M}", t, re.I) or re.fullmatch(rf"\s*({X}){M}\s*", t):
         out |= {"to": bare(m[1])} | ({"unit": m[2].lower()} if m[2] else {})
     if (
-        out["kind"] == "改" and not out.get("to") and "step" not in out
+        out["kind"] == "改"
+        and not out.get("to")
+        and "step" not in out
+        and not re.search(r"移|挪|搬|往[東西南北左右上下]", o)
     ):  # 「進池孔改寬 50 公分」：句子裡只有一個帶單位的數字
         U = re.findall(rf"([φΦ⌀]?{NUM})\s*(公尺|公分|公釐|cm|mm|m)(?![a-z])", t, re.I)
         if len(U) == 1:
@@ -427,6 +431,9 @@ def ids(R, t):
     return out
 
 
+tilde = lambda t: re.sub(r"\s*[~～〜]\s*", "~", t)
+
+
 def places(R, say, old=None, tries=60):
     """一句話裡提到的圖號、代號、數字、東西的名字，圖上哪一處最符合。回傳 [(幾分, 圖名, [列…])]，同一處的字放一起。"""
     t = clean(trad(say))
@@ -441,6 +448,7 @@ def places(R, say, old=None, tries=60):
     code += re.findall(r"\d+K?\+\d+(?:\.\d+)?", t)
     nums = [n for n in re.findall(rf"(?<![\d.A-Za-z#+-]){NUM}(?![\d.])", t) if n != old.get("to") and "." in n]
     quote = [a for a in re.findall(r"「([^」]+)」", literal.quotes(trad(say))) if a != old.get("to")]
+    quote = [re.sub(r"\s*(?:…+|\.{2,}|⋯+)$", "", a) for a in quote]  # 「E7～北入池…」：後面省略了
     eng = [
         u
         for u in re.findall(r"[A-Za-z][A-Za-z0-9&/.'-]*(?: [A-Za-z0-9&/.'-]+)*", re.sub(r"「[^」]*」", " ", t))
@@ -497,7 +505,11 @@ def places(R, say, old=None, tries=60):
                 )  # 同一層的線是同一樣東西，最長的在前面，不是圖例裡那一小段
                 out.append((3.2, S.name, I[:40]))
         for i, x in W:
-            [add(i, 6 + 2 * (q == x), q) for q in quote if q in x]
+            [
+                add(i, 6 + 2 * (tilde(q) == tilde(x)) + (tilde(x).startswith(tilde(q))), q)
+                for q in quote
+                if q and tilde(q) in tilde(x)
+            ]
             for u in eng:  # 英文：連著幾個字都有，才算在講它
                 W_ = u.split()
                 n = max(
@@ -580,6 +592,9 @@ def settle(R, q):
     for k in ("kind", "was", "to"):
         q[k] = q.get(k) or h.get(k, "")
         h[k] = q[k]
+    if not E and not q["to"] and "step" not in h and q["kind"] in ("改", "", "問") and (two := swapped(R, say)):
+        q["kind"], q["was"], q["to"] = h["kind"], h["was"], h["to"] = "改", *two
+        say = f"{re.sub('|'.join(map(re.escape, two)), ' ', re.split(LIKEWISE, say)[0])} {two[0]} 改成 {two[1]}"
     q |= {"ask": "", "opts": [], "do": [], "thing": "", "also": {}, "else": [], "rest": []}
     q |= {"all": h["all"], "unit": h.get("unit", "")}
     [q.pop(k, None) for k in ("set", "many", "via")]
@@ -819,6 +834,13 @@ def settle(R, q):
         q["ask"] = q["ask"] or "哪裡不對、要改成什麼？他沒有說" + (
             f"。圖上現在是 {T[0]['src'][0][1]}" if len(T) == 1 and T[0]["src"] else ""
         )
+    if (
+        q["kind"] == "改"
+        and not (q["do"] or q["ask"] or q["to"])
+        and re.search(MOVE, clean(say))
+        and not re.search(r"\d", re.split(MOVE, clean(say))[-1] or "")
+    ):
+        q["ask"] = "要移到哪裡、移多少？他沒有說"
     if not say and not q.get("strike") and q["kind"] not in ("刪",) and not q["to"]:
         q["ask"] = q["ask"] or (
             "上面寫的字程式讀不出來，看小圖唸出來" if q.get("pic") and q.get("wrote") else "只有圈起來，沒有寫要怎麼改"
@@ -839,6 +861,10 @@ def settle(R, q):
         q["box"] = [round(float(v), 1) for v in (*b[:, :2].min(0), *b[:, 2:].max(0))]
     if q["kind"] == "照" and not q["ask"]:
         match_(R, q, S, I, say)
+        if q.get("set"):
+            h["like"] = [
+                r["text"] for e in q["like"].get("ents", [])[:1] for r in R.tagged(e.lstrip("#"))[:1] if r["text"]
+            ]
     if not q["do"]:
         q["ents"] = q.pop("many", None) or list(dict.fromkeys(R.tag(S.rows[i][0]) for i in I[:40]))
     q["what"] = [R.name(S.rows[i][0], more=False) for i in list(dict.fromkeys(I))[:6]]
@@ -893,7 +919,7 @@ def unsaid(R, q, S, I, T, h):
         return
     tags = list(dict.fromkeys([*(d[0] for d in q["do"]), *(d[0] for d in q.get("set", [])), *q["ents"]]))
     mine = [r for e in tags[:40] for r in R.tagged(e.lstrip("#"))[:1]]
-    own = [r["text"] for r in mine if r["text"]]
+    own = [r["text"] for r in mine if r["text"]] + h.get("like", [])
     words = [S.name, q.get("thing", ""), *(w for r in mine[:12] for w in cell(R, r)), *(r["name"] or "" for r in mine)]
     words += [R.I.meta["layers"].get(r["layer"], {}).get("note") or "" for r in mine]
     words += q.pop("via", [])
@@ -937,9 +963,19 @@ def unsaid(R, q, S, I, T, h):
         whole=not loose or q["how"] == "他改好一處",
         step=bool(h.get("step")),
         like=bool(q.get("set")) or q["how"] == "他改好一處",
+        kind=q["kind"],
         placed="圈" if q.get("area") or q.get("line") or q.get("point") else q["was"] if len(q["was"]) > 2 else "",
         touch=[*dict.fromkeys(own), q.get("thing", ""), *(w for r in mine for w in cell(R, r)), *(r["name"] or "" for r in mine if r["kind"] == "INSERT"), *(s.name for s in homes(R, mine))],
     )  # fmt: skip
+
+
+def swapped(R, say):
+    """「現在寫 11.270，我重算過是 10.543」「10.543 才對，圖上還寫 11.270」：剛好兩個數字，一個圖上有、一個沒有，就是舊的和新的。"""
+    U = list(dict.fromkeys(re.findall(r"(?<![\d.A-Za-z+#-])\d+\.\d+(?![\d.])", clean(trad(say)))))
+    if len(U) != 2:
+        return None
+    on = [any(literal.within(u, x) for _, x in literal.lines(R)) for u in U]
+    return None if on[0] == on[1] else (U[0], U[1]) if on[0] else (U[1], U[0])
 
 
 single_place = lambda q, S, I: bool(S and I and not any(S.rows[i][0]["text"] for i in I))  # 指到的是圖形，不是字
@@ -1888,7 +1924,7 @@ def from_reply(text, R, name="審圖頁"):
 
 
 # ---- 他改好一處，其他的照這樣 ----
-REST = r"(其他|其餘|剩下|別的|另外).{0,8}(照|一樣|比照|同)|都(照|比照)(這|他)|(rest|others?).{0,12}(same|like|too)|same for"
+REST = r"(其[他它餘]|剩下|別的|另外|同樣的?|一樣的|類似的).{0,8}(照|一樣|比照|同)|都(照|比照)(這|他|辦|此)|(先|已經?|只)改(好|了)?一[個處].{0,12}(照|一樣|比照|同)|(rest|others?).{0,12}(same|like|too)|same for"
 FIELD = {
     "圖層": "layer",
     "字高": "char_height",
@@ -2175,6 +2211,9 @@ def take(path, things, R=None, by="", want=None, pair=None):
                 ]
             continue
         c = code(p)
+        L.files = [
+            q for q in L.files if q["sha"] != c or any(o.get("file") == q["name"] for o in L.items)
+        ]  # 收過又全部拿掉的，可以重收
         if any(q["sha"] == c for q in L.files):
             note.append(f"{p.name} 收過了，沒有再收一次")
             continue
@@ -2773,7 +2812,7 @@ def do(path, L, n, by=""):
     code += [f"drop({','.join(q['ents'])!r})"] if q["kind"] == "刪" and q["ents"] else []
     if not code:
         raise Lost(f"第 {n} 件不只是換字或刪掉，要自己改：{mean(q)}")
-    if q.get("rest") and not q.get("yes"):
+    if q.get("rest") and not (q.get("yes") or q.get("fixed")):
         raise Lost(
             f"第 {n} 件先不要直接改，他還說了{'、'.join(f'「{x}」' for x in q['rest'])}，程式沒有用到。看過原話：真的沒有影響，或意思要補進去，"
             f'用 --say {n} "…" 講清楚；要換的是別的幾個，用 --at {n} "#…,#…"；要動圖的自己用 edit 改'

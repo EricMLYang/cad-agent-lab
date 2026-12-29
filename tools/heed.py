@@ -12,6 +12,7 @@ from names import BARE, CODE, FEET, NUM, SAME, UNIT, val
 
 IDLE = """煩請 麻煩 請問 請 謝謝 感謝 拜託 幫我 幫忙 您好 你好
 我們 我 你們 你 您 這個 那個 這裡 那裡 這邊 那邊 那行 那句 那一行 那一句 此處 該處 這 那 此 該 其
+辦理 處理 重算過 重算 算過 確認過 更新 最新
 應該 應當 應 必須 需要 須 需 要 得 可以 可 希望 建議
 的 之 了 著 嗎 呢 吧 啦 喔 是 為 把 將 由 從 自 在 於 到 至 與 和 及 以 就 才 也 再 還 已經 已 則 即 並 而 且 對
 圖上 圖中 圖面 圖說 圖紙 圖框裡 圖 表格 表 欄位 欄 列 行 格 處 個 字樣 文字 兩個字 幾個字 這幾個字 四個字 三個字 字 數字 數值 數量 值 寫成 寫錯 寫的 寫 標示 標註 標的 標 內容 名稱 名字 尺寸 規格 數據
@@ -36,7 +37,9 @@ def plain(say):
 RISK = r"[不別只除非勿先暫另未以而或]|其[他它餘]|全|每|兩|各|只有"  # 這些字會改變意思，不能當成形容詞放過
 
 
-def rest(say, words=(), own=(), done=(), nums=(), size=0, whole=True, step=False, like=False, placed="", touch=()):
+def rest(
+    say, words=(), own=(), done=(), nums=(), size=0, whole=True, step=False, like=False, placed="", kind="", touch=()
+):
     """他的話裡還沒有著落的幾段。
     words 是指到的地方附近看得到的字和名字；own 是指到的那幾個字本身；done 是照字面換掉的那幾段（舊的、新的）；
     nums 是 [(圖上的數字, 圖上寫的單位)]，新舊都給；size 是新的對舊的幾倍；whole 是每一處都改了；
@@ -90,7 +93,7 @@ def rest(say, words=(), own=(), done=(), nums=(), size=0, whole=True, step=False
             i += n or 1
     for m in re.finditer(BARE, t):
         strike(*m.span())
-    for p in [ALL] * whole + [LIKE] * like:
+    for p in [ALL] * whole + [LIKE] * like + [r"不(?:用|要|需要?)了?(?!動|改|刪|移)|多餘|重複"] * (kind == "刪"):
         for m in re.finditer(p, t, re.I):
             strike(*m.span())
     for m in RX.finditer(t):
