@@ -344,7 +344,7 @@ class Domain:
         return out
 
     def know(s, q):
-        """領域包裡的規定、該附的圖、圖層顏色。文件和需求用 written 查。"""
+        """領域包裡的規定、最低標準、該附的圖、檢查表、圖層顏色。文件和需求用 written 查。"""
         hit = s.hit(q)
         out = []
         out += [
@@ -374,8 +374,24 @@ class Domain:
                 "check": "程式",
             }
             for r in s.sheets
-            if hit(r["name"], r.get("shows", "")) or r.get("scale") and hit(r["name"], "比例") and not hit("比例")
+            if hit(r["name"], r.get("shows", ""), *([f"1/{r['scale']}"] if r.get("scale") else []))
+            or r.get("scale")
+            and hit(r["name"], "比例")
+            and not hit("比例")
         ]
+        for f in s.forms:  # 審查單位的檢查表：同一項裡提到的那幾格併成一行
+            for p in f["part"]:
+                L = [b["q"] for b in p["box"] if hit(b["q"], p["name"]) and (hit(b["q"]) or not hit(p["name"]))]
+                if L or hit(p["name"]):
+                    out.append(
+                        {
+                            "what": "檢查表",
+                            "say": f"{p['name']}：{'；'.join(L or [b['q'] for b in p['box']])}",
+                            "when": "",
+                            "from": s.cite({**f, "at": f"第 {p['n']} 項"}),
+                            "check": "程式",
+                        }
+                    )
         if hit("比例"):  # 只問比例，同樣比例的併成一行
             G = OrderedDict()
             [

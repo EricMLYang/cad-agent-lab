@@ -1060,7 +1060,7 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
                     r["say"],
                     next(filter(None, (seat(g, h.lstrip("#")) for h in r["at"])), None),
                 ]
-                for r in f["rows"]
+                for r in form.brief(f["rows"])
             ],
         ]
         for f in V.get("forms", [])

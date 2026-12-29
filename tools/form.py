@@ -14,6 +14,7 @@
     [[form]]
     name = "表的名字"
     source = "代號"
+    when = '出流管制'                          圖上有這些字才用這張表，沒寫就是都用；why 是沒用到的時候要講什麼
     [[form.part]]
     n = "七"
     name = "排水系統縱斷面圖"
@@ -32,6 +33,7 @@
 
 import argparse, csv, json, re, sys, unicodedata
 from collections import Counter, defaultdict
+from itertools import groupby
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -167,11 +169,23 @@ class Set:
         return "要人看", f"看 {s.quote(hit)}" if hit else "程式看不出來", [s.R.tag(hit[2])] if hit else []
 
 
-def fill(path, trial=None):
-    """[{name, cite, rows: [{n, part, q, state, say, at}], count}]。沒有哪一包有檢查表就是空的。"""
+def fill(path, trial=None, all_=False):
+    """[{name, cite, rows: [{n, part, q, state, say, at}], count}]。沒有哪一包有檢查表就是空的。用不到的那張有 skip，all_ 是照樣對。"""
     S = Set(path, trial)
     out = []
     for f in S.R.D.forms:
+        if f.get("when") and not all_ and not re.search(f["when"], S.all, re.I):
+            out.append(
+                {
+                    "name": f["name"],
+                    "cite": S.R.D.cite(f),
+                    "rows": [],
+                    "count": {},
+                    "lost": [],
+                    "skip": f.get("why") or "圖上沒有寫到，沒有用這張表",
+                }
+            )
+            continue
         rows = []
         for p in f["part"]:
             names = S.titles(p["sheet"]) if p.get("sheet") else []
@@ -220,6 +234,8 @@ def report(path):
     out += [(None, f"圖畫得太小：{'、'.join(L)}，要 1:{m} 或更大。出處：{src}") for (m, src), L in G.items()]
     F = fill(path, t)
     for f in F:
+        if f.get("skip"):
+            continue
         bad = f["count"].get("不合", 0) + f["count"].get("沒找到", 0)
         out.append(
             (
@@ -260,6 +276,7 @@ def faults(p):
                 for rx in filter(
                     None,
                     (
+                        f.get("when"),
                         q.get("sheet"),
                         b.get("when"),
                         b.get("see"),
@@ -275,12 +292,30 @@ def faults(p):
 
 def head(f):
     c = f["count"]
+    if f.get("skip"):
+        return f"{f['name']}：沒有用。{f['skip']}"
     return f"{f['name']}：{sum(c.values())} 格，" + "、".join(f"{k} {c[k]}" for k in STATES if c.get(k))
 
 
+def brief(rows):
+    """給人看的：整張圖都沒附的那一項併成一行，不用一格一格說沒有。"""
+    out = []
+    for _, g in groupby(rows, key=lambda r: (r["n"], r["part"])):
+        g = list(g)
+        if gone := [r for r in g if r["say"] == "沒有這張圖"]:
+            n = len(g) - sum(r["state"] in ("有", "另外附") for r in g)
+            g = [{**gone[0], "q": "已檢附", "say": "沒有這張圖" + f"，這一項的 {n} 格都要等圖補上才能對" * (n > 1)}] + [
+                r for r in g if r["state"] in ("有", "另外附")
+            ]
+        out += g
+    return out
+
+
 def tell(f, all_=False):
+    if f.get("skip"):
+        return head(f) + "。要照樣對，加 --all"
     out, last = [head(f), *([f"  缺的圖：{'、'.join(f['lost'])}"] if f["lost"] else []), f"  依據：{f['cite']}"], None
-    for r in f["rows"]:
+    for r in brief(f["rows"]):
         if not all_ and r["state"] in ("有", "不適用"):
             continue
         if r["n"] != last:
@@ -295,11 +330,11 @@ def tell(f, all_=False):
 def main(argv=None):
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("dxf", metavar="圖", help="一張圖，DXF 或 DWG")
-    a.add_argument("--all", action="store_true", help="「有」和「不適用」的也列出來")
+    a.add_argument("--all", action="store_true", help="「有」和「不適用」的也列出來，用不到的表也照樣對")
     a.add_argument("--json", action="store_true", help="給程式讀的")
     a.add_argument("--csv", help="存成表格，Excel 打得開")
     a = a.parse_args(argv)
-    F = fill(a.dxf)
+    F = fill(a.dxf, all_=a.all)
     if a.csv:
         with open(a.csv, "w", encoding="utf-8-sig", newline="") as o:
             w = csv.writer(o)
