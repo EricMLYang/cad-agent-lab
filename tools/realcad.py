@@ -460,7 +460,8 @@ def run(path, out=None, engine=None):
             )
         if g.suffix == ".dxf" and (P := pages.find(g)):  # 圖框在模型空間的，另外做一份排好圖紙的來印
             doc = handoff_check.read(g)
-            pages.lay_out(doc, got=P)
+            for n in pages.lay_out(doc, got=P):  # 比例猜的那幾張，放一個不會印的點，才不會被當成沒人用的圖紙，再排一次
+                doc.paperspace(n).add_point((0, 0), dxfattribs={"layer": "Defpoints"})
             r["in_model"] = len(P)
             to = W / "印"  # CAD 只准讀寫這個資料夾，檔案和底圖都要放進去
             to.mkdir()

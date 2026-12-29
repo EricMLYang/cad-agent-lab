@@ -630,7 +630,11 @@ class Index:
         s._first = {}
 
     def sql(s, q, *a):
-        return [dict(r) for r in s.db.execute(q, a)]
+        c = s.db.cursor()
+        c.row_factory = None  # 先包成 Row 再轉字典，四十萬列要多一秒半
+        c.execute(q, a)
+        names = [d[0] for d in c.description or ()]
+        return [dict(zip(names, r)) for r in c]
 
     def first(s, h):
         """這個編號在索引裡的第一列；圖塊拆開的內容接在它後面。"""
@@ -1033,9 +1037,7 @@ def patch(path, a, b, c):
         J.db.execute("update meta set v = ? where k = 'sha'", (json.dumps(sha),))
         J.db.execute("update meta set v = ? where k = 'bytes'", (json.dumps(p.stat().st_size),))
         J.db.commit()
-        J.db.row_factory = None
-        L = [dict(zip(USED, r)) for r in J.db.execute(f"select {', '.join(USED)} from obj order by id")]
-        J.db.row_factory = sqlite3.Row
+        L = J.sql(f"select {', '.join(USED)} from obj order by id")
         for r in L:
             r["parent"] = None if r["parent"] is None else r["parent"] - 1
             r["extra"] = json.loads(r["extra"]) if r["extra"] else None

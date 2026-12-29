@@ -159,6 +159,21 @@ if mine and shutil.which("pdftotext"):  # 真的開：一張好的，一張故�
         "真的 CAD：圖框在模型空間的，一個圖框印成一張",
         C.say(g),
     )
+    # 英吋的圖，1:96 在圖紙上是 3.78，看起來像沒人用的圖紙：以前會再排一次，當掉
+    d = ezdxf.new("R2018", setup=True)
+    d.units = 1
+    m = d.modelspace()
+    for a, w, h in ((0, 1632, 1056), (48, 1536, 960)):
+        m.add_lwpolyline([(a, a), (a + w, a), (a + w, a + h), (a, a + h)], close=True)
+    for t, h, u, v in (("FLOOR PLAN", 16, 1200, 60), ("OFFICE 101", 9, 400, 600), ("CORRIDOR", 9, 900, 600)):
+        m.add_text(t, height=h, dxfattribs={"insert": (u, v)})
+    [m.add_line((200 + 60 * i, 200), (200 + 60 * i, 500 + 9 * i)) for i in range(20)]
+    d.saveas(T / "模型/英吋.dxf")
+    try:
+        g = C.run(T / "模型/英吋.dxf")
+    except Exception as x:
+        g = {"ok": False, "errors": [repr(x)]}
+    say(g["ok"] and g.get("in_model") == 1 and len(g["sheets"]) == 1, "真的 CAD：英吋的圖框也印得完", g)
 
     # 對方拿我們的 DWG，在真的 CAD 裡改完另存再寄回來：開了存、存了開 5 次不能變樣；改了哪四處，要剛好列得出來
     import dwg, dxf_diff
