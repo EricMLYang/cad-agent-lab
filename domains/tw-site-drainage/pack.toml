@@ -1,7 +1,7 @@
 id = "tw-site-drainage"
 name = "基地排水（出流管制）"
 version = "2026.12"
-checked = 2026-12-29
+checked = 2026-12-30
 scope = "未滿 2 公頃、重力排水的建築基地，和小型排水溝。不含抽水、結構計算和邊坡穩定"
 detect = '出流管制|基地排水'   # 圖名或圖上有這幾個字，就知道是這一種
 maybe = '(?<![給內])排水(?:平面|系統|設施|配置|縱|溝|暗|明)|[截側邊明暗洩草集]水?溝|溝[底頂深寬]|U ?\d{2,3} ?溝|\d ?cms\b|管底|滯洪|沉砂|放流|陰井|集水井|(?:雨水|[污汙]水|排水).{0,4}人孔|HWL|滿水位|調蓄|檢查井|雨水[口井管]|DETENTION|STORM ?(?:DRAIN|SEWER|WATER)|DRAINAGE (?:PLAN|AREA|DITCH|SYSTEM|EASEMENT)|CULVERT|CATCH BASIN|OUTFALL|SWALE|DRAN|STRM'   # 圖上有這些字，先當成這一種來查，會說是猜的；一個都沒有，就只做共通的檢查。只有「排水」「DRAIN」「人孔」不算：壓力槽、廚房、給水圖也有
@@ -298,6 +298,13 @@ say = "排水平面圖要有圖例和排水設施一覽表：編號、型式、�
 about = "一覽表 圖例 編號 材質 數量"
 source = "tpe-check"
 at = "附圖六-3、6"
+check = "人"
+
+[[rule]]
+say = "臺北市的排水平面圖用顏色分：計畫範圍紅色，排水設施（含集水井）藍色，流出抑制設施綠色"
+about = "顏色 紅色 藍色 綠色 上色"
+source = "tpe-check"
+at = "附圖六-2"
 check = "人"
 
 [[rule]]

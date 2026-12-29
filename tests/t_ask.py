@@ -361,14 +361,14 @@ say("--try 孔口直徑=0.11 池底=21.23" in o and "沒有看到結果" in o, "
 
 # ---- 什麼都沒準備的圖，每一題也要有位置和依據。問感想的不用 ----
 def bare(f):
-    """只給圖跑一次指令，回傳沒有位置或沒有依據的題目。圖上待決定的，題目就是圖上的原文；放水的指到水路上，附算式。"""
+    """只給圖跑一次指令，回傳沒有位置或沒有依據的題目。圖上待決定的，要寫在哪張、第幾條；放水的指到水路上，附算式。"""
     d = Path(tempfile.mkdtemp(dir=T))
     shutil.copy(R / "cases" / f / "output.dxf", d / "圖.dxf")
     c, o, e = cad("review", d / "圖.dxf")
     x = re.search(r'<script id="data"[^>]*>([^<]+)<', (d / "圖_審圖.html").read_text(encoding="utf-8"))
     L = [q for q in json.loads(gzip.decompress(base64.b64decode(x[1])))["items"] if not q["open"]]
     at = lambda q: q["sheet"] is not None or q.get("w") or q.get("nums")
-    why = lambda q: q["facts"] or q["cite"] or q.get("w") or q["kind"] == "圖上待決定的"
+    why = lambda q: q["facts"] or q["cite"] or q.get("w")
     return f, len(L), [q["q"] for q in L if not at(q) or not why(q)]
 
 

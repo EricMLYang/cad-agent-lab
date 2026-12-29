@@ -622,7 +622,10 @@ def pending(R, g, items, water):
             "type": "決定",
             "kind": "圖上待決定的",
             "q": say,
-            "facts": more,
+            "facts": [
+                *more,
+                f"圖上寫在 {sheet or '模型空間'}" + (f"，待決定的第 {no} 條" if no else "") + f"（#{q['id']}）",
+            ],
             "answers": [["照圖上這樣", 0], ["要改", 1], ["看不出來", 0]],
             "stop": any(f["ok"] is False for f in F if f["k"] in K),
             "auto": True,
@@ -814,7 +817,9 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         checks.append([False, f"有 {len(off)} 個物件所在圖層關掉了，圖上看不到（{by(off)}）"])
     if out:
         more = "。太多了，這一頁沒有放，要看的話用 python cad.py look" if g.heavy else ""
-        checks.append([False, f"模型裡有 {len(out):,} 個物件在圖紙視窗外，印不出來（{by(out)}）{more}"])
+        checks.append(
+            [False, f"模型裡有 {len(out):,} 個物件印不出來：在圖紙視窗外面，或圖層在視窗裡關掉（{by(out)}）{more}"]
+        )
     checks += [
         [
             bool(unit) and not wrote,
