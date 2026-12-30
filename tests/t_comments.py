@@ -432,6 +432,21 @@ else:
 W_ = lambda s: review_page.paths(s, nt=True)
 t("Windows 拖兩個進視窗：有空格的加引號、中間沒有空格", W_(r'"C:\桌面\a b.dwg""D:\紀 錄.pdf"') == [r"C:\桌面\a b.dwg", r"D:\紀 錄.pdf"] and W_(r"C:\a.dwgC:\b.pdf") == [r"C:\a.dwg", r"C:\b.pdf"] and W_(r'C:\a.dwg "\\nas\共用 區\b.pdf"') == [r"C:\a.dwg", r"\\nas\共用 區\b.pdf"], (W_(r'"C:\桌面\a b.dwg""D:\紀 錄.pdf"'), W_(r"C:\a.dwgC:\b.pdf"), W_(r'C:\a.dwg "\\nas\共用 區\b.pdf"')))  # fmt: skip
 
+# ---- 附的範例：照 docs/繪圖員試用.md 的 D 段走一次 ----
+D4 = T / "範例"
+shutil.copytree(ROOT / "cases/04_site_drainage/opus56", D4, ignore=shutil.ignore_patterns("preview", "review*", "判讀"))
+fig, minute = D4 / "output.dxf", D4 / "範例_審查會議紀錄.docx"
+c, o, e = drop(fig, minute)
+t("範例：8 條，三個人", c == 0 and "王委員 3、李委員 3、工務單位 2" in o and "D-06" in json.dumps(json.loads((D4 / "審查意見.json").read_text(encoding="utf-8")), ensure_ascii=False), (c, o, e))  # fmt: skip
+d = ezdxf.readfile(fig)
+m = next(e for e in d.modelspace().query("MULTILEADER") if "陰井 B2" in e.context.mtext.default_content)
+m.context.mtext.default_content = m.context.mtext.default_content.replace("22.72", "22.70")
+d.saveas(fig)
+c, o, e = drop(fig, minute)
+t("範例：只改平面圖那一處，草稿先寫好", c == 0 and "1 條照圖上改過的先寫了草稿" in o, (c, o, e))
+c, o, e = drop(fig, D4 / "output_回覆表.docx")
+t("範例：別的地方還寫著 22.72，核對會說第 1 條對不上", c == 1 and "✗ 第 1 條" in o and "舊的 22.72 還寫在" in o, (c, o, e))  # fmt: skip
+
 # ---- 用錯了要說 ----
 c, o, e = run(H.parent / "沒有這個", "x.pdf")
 t("找不到案子", c == 1 and "找不到" in e, (c, e))
