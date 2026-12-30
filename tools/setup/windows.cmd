@@ -9,11 +9,14 @@ set "UV_CACHE_DIR=%CD%\.cad\cache"
 set "UV_PYTHON_INSTALL_DIR=%CD%\.cad\python"
 set "UV_SYSTEM_CERTS=1"
 set "UV_LINK_MODE=copy"
-chcp 65001 >nul
+rem Full paths: Claude Code runs this from Git Bash, where tar.exe is GNU tar and cannot open a zip.
+if not defined SystemRoot set "SystemRoot=C:\Windows"
+set "SYS=%SystemRoot%\System32"
+"%SYS%\chcp.com" 65001 >nul
 call :say start
 set "UV=%CD%\.cad\uv\uv.exe"
 if exist "%UV%" goto :sync
-where uv >nul 2>nul
+"%SYS%\where.exe" uv >nul 2>nul
 if not errorlevel 1 set "UV=uv" & goto :sync
 call :say 1
 set "ARCH=x86_64"
@@ -21,9 +24,9 @@ set "SUM=4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f"
 if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "ARCH=aarch64"
 if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set "SUM=8499027486706f43a068b484e8ff22cc2eafe84d9207da46de848832544ff404"
 if not exist ".cad\uv" mkdir ".cad\uv"
-curl.exe -sSfL --retry 2 -o ".cad\uv\uv.zip" "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-%ARCH%-pc-windows-msvc.zip" || goto :fail
-certutil -hashfile ".cad\uv\uv.zip" SHA256 | findstr /i "%SUM%" >nul || goto :wrong
-tar.exe -xf ".cad\uv\uv.zip" -C ".cad\uv" || goto :fail
+"%SYS%\curl.exe" -sSfL --retry 2 -o ".cad\uv\uv.zip" "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-%ARCH%-pc-windows-msvc.zip" || goto :fail
+"%SYS%\certutil.exe" -hashfile ".cad\uv\uv.zip" SHA256 | "%SYS%\findstr.exe" /i "%SUM%" >nul || goto :wrong
+"%SYS%\tar.exe" -xf ".cad\uv\uv.zip" -C ".cad\uv" || goto :fail
 del ".cad\uv\uv.zip"
 :sync
 call :say 2

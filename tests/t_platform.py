@@ -109,6 +109,15 @@ say(
     [e[-300:] for _, e, c in Q if c],
 )
 
+# ---- 從 Git Bash 叫安裝檔（Claude Code 在 Windows 就是這樣）：同名的程式會先找到 Git 帶的 ----
+t = (R / "tools/setup/windows.cmd").read_text(encoding="ascii")
+bare = [l for l in t.splitlines() if not l.startswith("rem") and re.search(r"(?<![\w\\.])(?:tar|curl|certutil|findstr|find|sort|where|chcp)(?:\.exe|\.com)? ", l)]  # fmt: skip
+say(
+    not bare and t.count('"%SYS%\\') >= 5,
+    "Windows 的安裝檔指定用 Windows 自己的 tar、curl，不會叫到 Git 帶的那一支",
+    bare,
+)
+
 # ---- 真的拖到 審圖.cmd 上：檔案總管就是這樣叫它的，有空格的才加引號 ----
 if os.name == "nt" and os.environ.get("GITHUB_ACTIONS"):
     K = T / "拖 一次"
