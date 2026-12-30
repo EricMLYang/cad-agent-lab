@@ -605,6 +605,7 @@ def spread(fn, jobs, least=2, most=99):
     Mac 和 Windows 開新程序時，會把呼叫的那支程式從頭再跑一次；改圖的程式被重跑就是改兩次，所以先把它藏起來。"""
     import os, sys
     from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
 
     if len(jobs) < least or most < 2:
         return [fn(j) for j in jobs]
@@ -618,6 +619,9 @@ def spread(fn, jobs, least=2, most=99):
     try:
         with ProcessPoolExecutor(min(len(jobs), most, max(2, (os.cpu_count() or 4) - 3))) as p:
             return list(p.map(_call, [(mod, fn.__name__, j) for j in jobs]))
+    except BrokenProcessPool:  # 記憶體不夠時，系統會終止其中一個。不要整個當掉，自己重做一次
+        print("電腦忙不過來（多半是記憶體不夠），改成一件一件做，會慢一點", file=sys.stderr)
+        return [fn(j) for j in jobs]
     finally:
         with _LOCK:
             _HID.pop()

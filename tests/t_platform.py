@@ -1,7 +1,7 @@
 """Windows 和 Mac 都要一樣好用。兩邊不同的地方：換行、路徑的斜線、字碼、開著的檔、外面的程式裝在哪。
 另一種電腦才會發生的事，用假裝的方式也測得到，所以在哪一邊跑都全部跑。"""
 
-import hashlib, io, os, re, shutil, subprocess, sys, tempfile, types, zipfile
+import contextlib, hashlib, io, os, re, shutil, subprocess, sys, tempfile, types, zipfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
@@ -193,6 +193,22 @@ if zh and outfit.works("poppler"):  # 需求是 PDF 的，中文真的讀得到�
     say("陰井" in t and "溝底高程" in t and "22.70" in t, "PDF 需求裡的中文讀得到，不是只剩英文和數字", t[:80])
 else:
     print("略過 PDF 的中文（這台電腦沒有 poppler，或沒有中文字型）")
+
+# ---- 同時開的程序被系統終止一個（記憶體不夠） ----
+(T / "dies.py").write_text("""import os, pathlib
+def once(q):
+    n, f = q
+    if n == 2 and not pathlib.Path(f).exists():
+        pathlib.Path(f).write_text("x")
+        os._exit(1)
+    return n * 10
+""")
+sys.path.insert(0, str(T))
+import dies  # noqa: E402
+
+with contextlib.redirect_stderr(io.StringIO()) as e:
+    got = records.spread(dies.once, [(n, str(T / "死過了")) for n in range(5)])
+say(got == [0, 10, 20, 30, 40] and (T / "死過了").exists() and "一件一件" in e.getvalue(), "同時做的程序死了一個：自己重做，結果一樣，會說為什麼慢", (got, e.getvalue()))  # fmt: skip
 
 old = outfit.dotnets, outfit._list
 sets = {"舊的": [((8, 0, 34), "8.0.34"), ((9, 0, 23), "9.0.23")], "新的": [((10, 0, 15), "10.0.15")], "空的": []}
