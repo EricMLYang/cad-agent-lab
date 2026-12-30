@@ -19,7 +19,7 @@
 | 審查意見那一輪 | `python cad.py comments`，或把圖和會議紀錄一起拖到 `審圖.cmd`：收成一條一條、寫回覆表草稿、核對「已修正」。[五批沒看過的紀錄](測試紀錄/20261231_審查意見那一輪.md)，第一次讀對 68%，有的整份讀不到，有的把意見歸錯人；假的「已修正」抓到 74%。**讀法不要再一份一份磨了**，讀歪的由 agent 照原文列清單補。沒有事務所用過，就是第 26 項 |
 | 桃園的基地排水 | 規定、檢查表都放進來了，`python cad.py form 圖.dxf --domain tw-taoyuan-drainage` 會一格一格對。**技師還沒看過**。為什麼先做桃園，看[研究](research/07_桃園基地排水和外部產品.md) |
 | 改別人的圖 | 工具用 60 幾份公開圖檔磨過，不會弄壞別的，也會提醒漏改和碰撞。**該連動什麼，判斷對不對還沒考過**，就是下面第 2 項 |
-| Windows、審圖分流 | 一台 Windows 11 上測試都過、雙擊能裝；先初審、人只看關鍵的那一圈走通了。細節看[紀錄](測試紀錄/20261230_Windows與審圖分流.md)。GitHub 新開的 Windows 上也裝得起來。**這一版在 Mac 和 GitHub 的 Windows 上都[全部跑過](https://github.com/EricMLYang/cad-agent-lab/actions/runs/52809910479)**（Python 3.12 和 3.14）；抓到一個只有 Windows 才有的毛病（中文檔名的 DWG 讀不回來），修好了 |
+| Windows、審圖分流 | 一台 Windows 11 上測試都過、雙擊能裝；先初審、人只看關鍵的那一圈走通了。細節看[紀錄](測試紀錄/20261230_Windows與審圖分流.md)。GitHub 新開的 Windows 上也裝得起來。**這一版在 Mac 和 GitHub 的 Windows 上都[全部跑過](https://github.com/EricMLYang/cad-agent-lab/actions/runs/52813895804)**（Python 3.12 和 3.14）；抓到一個只有 Windows 才有的毛病（中文檔名的 DWG 讀不回來），修好了 |
 | 台灣事務所的底圖和範本、真的改版、專家 | 都還沒碰過。32 張公開的台灣標準圖讀得動 |
 
 往哪裡走，看[三個值得押的方向](方向.md)；下面的表是照那個方向，再加上該補的考試。
@@ -59,7 +59,7 @@
 | 7 | **找 2026-05-08 公告的「未滿 2 公頃」計畫書新格式**（經授水字第 11560007050 號） | 手冊有提到，原文沒找到。現在用的自主檢核表是 2021 年的舊版 | 拿到原文，換掉 `domains/tw-site-drainage/` 裡的舊版，逐格對過 | 不花錢。再找不到就問技師 |
 | 14 | **三種專業各拿 3 張沒看過的圖考**，先寫好答案；再做一包全新的專業，只動 `domains/` | 「換領域、換情境」現在 2 分。四批沒看過的圖，第一次考單位都沒有全對 | 單位、專業都不認錯，讀、審、改都不用改程式 | 不花錢 |
 | 15 | **智能需求的考試**：讀圖、改圖各 3 次，先考最便宜的 Haiku 5.5，沒過再考 Sonnet 5.6。考法在[能力等級](能力等級.md#第-14-項五件事各要哪一階模型) | 現在 2 分，只有審圖確定不用模型。小模型做得到，表示工具夠好用，費用也差很多 | 兩件事各要哪一階都寫得出來；沒去查圖就回答的算沒過 | Haiku 約 US$1，再加 Sonnet 約 US$5，照 Opus 改一題 US$1.8–2.0 按價錢比例估的 |
-| 16 | **推上去以後，看[自動測試](https://github.com/EricMLYang/cad-agent-lab/actions)過不過**，沒過的修好。每次推上 GitHub，都會在新開的 Windows 和 Mac 裝一次、做一頁審圖頁、跑全部測試（`.github/workflows/` 的 `test.yml` 是 Windows、`mac.yml` 是 Mac）。2026-12-31 這一版 Windows [全部過](https://github.com/EricMLYang/cad-agent-lab/actions/runs/52809910479)；GitHub 的 Mac 常常排不到機器，寫「not acquired by Runner」就是沒跑，不是測試沒過；Intel 的 Mac 裝 poppler 要從頭編譯，超過時間，拿掉了 | 「容易上手」現在 2 分。GitHub 上的 Mac 還沒全部跑過，一般人的新電腦也還沒試過 | 兩邊都過；沒過的修好。再讓沒看過的 agent 只拿到網址做一次，才到 4 分 | [公開的 repo 免費](https://docs.github.com/en/billing/concepts/product-billing/github-actions)，要使用者同意才推 |
+| 16 | **推上去以後，看[自動測試](https://github.com/EricMLYang/cad-agent-lab/actions)過不過**，沒過的修好。每次推上 GitHub，都會在新開的 Windows 和 Mac 裝一次、做一頁審圖頁、跑全部測試（`.github/workflows/` 的 `test.yml` 是 Windows、`mac.yml` 是 Mac）。2026-12-31 這一版 Windows [全部過](https://github.com/EricMLYang/cad-agent-lab/actions/runs/52813895804)；GitHub 的 Mac 常常排不到機器，寫「not acquired by Runner」就是沒跑，不是測試沒過；Intel 的 Mac 裝 poppler 要從頭編譯，超過時間，拿掉了 | 「容易上手」現在 2 分。GitHub 上的 Mac 還沒全部跑過，一般人的新電腦也還沒試過 | 兩邊都過；沒過的修好。再讓沒看過的 agent 只拿到網址做一次，才到 4 分 | [公開的 repo 免費](https://docs.github.com/en/billing/concepts/product-billing/github-actions)，要使用者同意才推 |
 | 19 | **方向 1 的第一步**：新指令 `why 圖 22.72`，列來源、算式、影響誰、會變成多少。先做基地排水，計算書（Excel）一起連 | 改圖漏改最貴。現在算完就丟，多半只說「對不上」；「該改成多少」只有縱斷面的溝底會回推 | 5 題真的改圖：該連動的都列得出來、新的值對。比現在 `edit` 的提醒沒有多抓到就停 | 不花錢 |
 | 20 | **方向 2 的第一步**：拿[錯誤清單](錯誤清單.md)當審查意見，走一次「意見 → 檢查 → 拿四套圖試 → 放進領域包」 | 每退一次件，就多一條事務所自己的檢查 | 一個指令走完；會亂報的擋得住 | 不花錢 |
 | 21 | **初審再考幾套**：換圖、換題、換模型，埋幾個跟需求不一樣的數字 | 現在只試過一套圖、一次 | 埋的錯沒有一個被放進「照建議就好」；要人看的題目少一半 | 在 Claude Code 裡另開 agent，沒估 |
