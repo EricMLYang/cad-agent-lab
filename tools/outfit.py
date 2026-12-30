@@ -76,6 +76,17 @@ def pdftotext():
     raise FileNotFoundError("poppler")
 
 
+def open_it(p):
+    """用這台電腦平常開它的程式打開（Word、瀏覽器）。打不開就算了，叫它的人要先把檔名印出來。"""
+    try:
+        if WIN:
+            os.startfile(str(p))
+        else:
+            subprocess.run(["open" if MAC else "xdg-open", str(p)], capture_output=True)
+    except OSError:
+        pass
+
+
 def works(name):
     """這個程式的版本；沒有、或有但跑不起來（少了 DLL、壞掉）是空的。"""
     try:

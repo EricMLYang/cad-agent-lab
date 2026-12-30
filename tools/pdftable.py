@@ -10,7 +10,8 @@ import html, re, subprocess
 import outfit
 from names import clean
 
-HEAD = r"^(?:項\s*次|編\s*號|圖\s*號|圖\s*名|頁\s*次|位\s*置|.{0,4}意\s*見|說\s*明|內\s*容|.{0,4}建\s*議|回\s*覆.{0,4}|答\s*覆.{0,4}|辦\s*理.{0,4}|處\s*理.{0,4}|.{0,4}委\s*員|單\s*位|no\.?|item|sheet.{0,8}|drawing.{0,8}|(?:\w+ )?comments?|remarks?|description|(?:\w+ )?response|reply|status|reviewer)$"
+HEAD = r"^(?:項\s*次|編\s*號|圖\s*號|圖\s*名|頁\s*次|位\s*置|.{0,12}意\s*見|.{0,8}意\s*見\s*內\s*容|.{0,10}情\s*形|回\s*應.{0,8}|.{0,8}姓\s*名|.{0,6}日\s*期|說\s*明|內\s*容|.{0,4}建\s*議|回\s*覆.{0,4}|答\s*覆.{0,4}|辦\s*理.{0,4}|處\s*理.{0,4}|.{0,4}委\s*員|單\s*位|no\.?|item|sheet.{0,8}|drawing.{0,8}|(?:\w+ )?comments?|remarks?|description|(?:\w+ )?response|reply|status|reviewer)$"
+END = r"[壹貳參肆伍陸柒捌玖拾]+\s*、|[一二三四五六七八九十]+\s*、\s*(?:主席|會議)?(?:結論|決議|裁示|散會|臨時動議)"
 MAIN = r"意\s*見|comment|remark|建\s*議|事\s*項|內\s*容|說\s*明"
 
 
@@ -63,16 +64,21 @@ def words(path, n, page):
     return out
 
 
+PAINT = {b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*"}
+
+
 def rules(page):
-    """這一頁的線：橫的 [(左, 右, 高)] 和直的 [(下, 上, 左右位置)]。格子也是四條線。"""
-    H, V, at = [], [], [None]
+    """這一頁的線：橫的 [(左, 右, 高)] 和直的 [(下, 上, 左右位置)]。格子也是四條線。
+    只算真的畫出來的：Word 轉的 PDF 每段字外面都有一個跟整頁一樣大的剪裁框，那個看不到。"""
+    H, V, at, path = [], [], [None], []
+    l, b, r, t = (float(v) for v in page.mediabox)
 
     def add(cm, p, q):
         a, b = ([cm[0] * x + cm[2] * y + cm[4], cm[1] * x + cm[3] * y + cm[5]] for x, y in (p, q))
         if abs(a[1] - b[1]) < 0.8 and abs(a[0] - b[0]) > 15:
-            H.append((min(a[0], b[0]), max(a[0], b[0]), (a[1] + b[1]) / 2))
+            path.append((H, (min(a[0], b[0]), max(a[0], b[0]), (a[1] + b[1]) / 2)))
         elif abs(a[0] - b[0]) < 0.8 and abs(a[1] - b[1]) > 8:
-            V.append((min(a[1], b[1]), max(a[1], b[1]), (a[0] + b[0]) / 2))
+            path.append((V, (min(a[1], b[1]), max(a[1], b[1]), (a[0] + b[0]) / 2)))
 
     def draw(op, args, cm, tm):
         if op == b"re":
@@ -87,9 +93,15 @@ def rules(page):
             q = [float(v) for v in args]
             add(cm, at[0], q)
             at[0] = q
+        elif op in PAINT:
+            [to.append(x) for to, x in path]
+            path.clear()
+        elif op == b"n":  # 只拿來剪裁，沒有畫
+            path.clear()
 
     page.extract_text(visitor_operand_before=draw)
-    return H, V
+    edge = lambda p, q: min(abs(p - x) for x in q) < 3  # 整頁的底色也是一個框
+    return [x for x in H if not edge(x[2], (b, t))], [x for x in V if not edge(x[2], (l, r))]
 
 
 def cuts_(L, near=4, part=0.4):
@@ -130,7 +142,7 @@ def join(L):
 def heads(row):
     """這一列有幾格是表頭的字；沒有「意見」「說明」這一欄的不算。"""
     n = sum(
-        1 for c in row if re.fullmatch(HEAD, re.sub(r"(?<=[\u4e00-\u9fff]) (?=[\u4e00-\u9fff])", "", c.strip()), re.I)
+        1 for c in row if re.fullmatch(HEAD, re.sub(r"(?<=[\u4e00-\u9fff])\s(?=[\u4e00-\u9fff])", "", c.strip()), re.I)
     )
     return n if n > 1 and any(re.search(MAIN, c, re.I) for c in row) else 0
 
@@ -144,6 +156,8 @@ def squeeze(rows):
 def ruled(W, H, V, prev=None):
     """有畫格子的。直線看得到就照直線分欄；每一格各畫各的，也可以從每一格的上下兩條橫線看出來。"""
     ys = cuts_(H)[::-1]
+    if ys:  # 直線只看表格那一段。公文左邊的裝訂線跟整頁一樣長，拿它比，短的表格就看不到直線了
+        V = [(max(a, ys[-1]), min(b, ys[0]), x) for a, b, x in V if min(b, ys[0]) - max(a, ys[-1]) > 8]
     x = cuts_(V, 3)
     cols = [(a, b) for a, b in zip(x, x[1:]) if b - a > 5]
     last = [c for c in cols if prev and any(abs(c[0] - p[0]) + abs(c[1] - p[1]) < 6 for p in prev[1] or [])]
@@ -217,8 +231,9 @@ def open_(W, H, V=(), prev=None):
     _, top, k = top
     lines[top : top + k] = [[w for L in lines[top : top + k] for w in L]]
     wide = lambda w: sum(w[0] < n[2] - 1 and w[2] > n[0] + 1 for n in names_) > 1
-    end = next((i for i, L in enumerate(lines[top + 1 :], top + 1) if any(map(wide, L))), len(lines))
-    lines = lines[:end]  # 一個字橫跨兩欄的，是表格下面的「審查委員簽名」
+    after = lambda L: re.match(END, "".join(w[4] for w in sorted(L)))
+    end = next((i for i, L in enumerate(lines[top + 1 :], top + 1) if any(map(wide, L)) or after(L)), len(lines))
+    lines = lines[:end]  # 一個字橫跨兩欄的，是表格下面的「審查委員簽名」；「伍、結論」也不是表
     body = [w for L in lines[top:] for w in L]
     cols = []  # 直的看下去，字和字連在一起的就是一欄
     for x0, _, x1, h, _ in sorted(body):

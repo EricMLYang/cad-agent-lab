@@ -2350,6 +2350,29 @@ def put(t, path, raw):
 LIKE = r"照|參考|參照|比照|一樣|same|like"
 
 
+def minuted(p):
+    """這個檔是不是機關的審查會議紀錄：是的話有幾條意見。表格做的意見表、在我們的圖上寫的註解不算，那些這裡自己會收。"""
+    x = p.suffix.lower()
+    if x not in (".pdf", ".docx", ".odt", ".txt"):
+        return 0
+    try:
+        import minutes
+
+        if x == ".pdf":
+            import pypdf
+
+            pdf = pypdf.PdfReader(str(p))
+            if mine_(pdf) or any(g.get("/Annots") for g in pdf.pages[:3]) and max(map(float, pdf.pages[0].mediabox[2:])) > 850:  # fmt: skip
+                return 0  # 圖，不是 A4 的公文
+        head = "".join(l for _, l in minutes.lines(p)[0][:400])
+        if not re.search(r"會\s*議\s*[紀記]\s*[錄要]|審\s*查\s*(?:會|小\s*組|[紀記]\s*錄)", head):
+            return 0
+        M = minutes.read(p)
+        return len(M["items"]) if sum(bool(q["who"]) for q in M["items"]) > 2 else 0
+    except Exception:  # 讀不了的照原來的路走，那邊會說為什麼
+        return 0
+
+
 def take(path, things, R=None, by="", want=None, pair=None):
     """收進來。things 是檔名或一句話。回傳 (交辦單, 新的幾件, 說明)。"""
     from read import Reader
@@ -2391,6 +2414,8 @@ def take(path, things, R=None, by="", want=None, pair=None):
             continue
         x, got = p.suffix.lower(), []
         try:
+            if k := minuted(p):
+                raise Lost(f"{p.name} 是審查會議紀錄（{k} 條意見）。一條一條收、對到圖上、寫回覆表：python cad.py comments {typable(path)} {typable(p)}")  # fmt: skip
             if x == ".pdf":
                 got, more = from_pdf(p, R)
                 note += more

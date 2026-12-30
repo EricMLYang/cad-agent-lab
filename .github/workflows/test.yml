@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, macos-15-intel]  # 後面那個是舊的 Intel Mac，比較排得到
+        os: [windows-latest, macos-latest]  # 不放 Intel 的 Mac：Homebrew 已經沒有它的現成檔，從頭編要 50 分鐘以上
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:

@@ -2013,8 +2013,21 @@ def one(job):
 
 def ask():
     """雙擊打開、沒有給圖的時候，請他把圖拖進視窗。拖進來的路徑有空格，Windows 會加引號，Mac 會加反斜線。"""
-    s = input("把圖（DXF、DWG）或整個資料夾拖進這個視窗，再按 Enter：\n").strip()
-    return [s.strip("\"'")] if os.name == "nt" else shlex.split(s)
+    return paths(
+        input("把圖（DXF、DWG）或整個資料夾拖進這個視窗，再按 Enter。\n審查意見來了，就把圖和會議紀錄都拖進來：\n")
+    )
+
+
+def paths(s, nt=os.name == "nt"):
+    """拖進視窗的一個或好幾個路徑。Windows 有空格的才加引號，連拖兩個中間不會空格。"""
+    s = s.strip()
+    if not nt:
+        return shlex.split(s)
+    L = [
+        x.strip().strip("\"'")
+        for x in re.findall(r'"[^"]*"|(?:[A-Za-z]:[\\/]|\\\\)(?:(?!\s*"|\s*[A-Za-z]:[\\/]).)*', s)
+    ]
+    return [x for x in L if x] or [s.strip("\"'")]
 
 
 def main(argv=None):
@@ -2045,6 +2058,12 @@ def main(argv=None):
         a.dxf = ask()
     if not a.dxf or not a.dxf[0]:
         p.error("要給一張圖，或一個資料夾")
+    from comments import DOCS
+
+    if a.open and (docs := [x for x in a.dxf if Path(x).suffix.lower() in DOCS]):  # 拖進來的有會議紀錄或回覆表
+        from comments import dropped
+
+        return dropped([x for x in a.dxf if x not in docs], docs)
     F, sets = [], {}
     for d in a.dxf:
         G = ours(d) if Path(d).is_dir() else [Path(d)]

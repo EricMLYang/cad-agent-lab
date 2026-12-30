@@ -109,6 +109,25 @@ say(
     [e[-300:] for _, e, c in Q if c],
 )
 
+# ---- 真的拖到 審圖.cmd 上：檔案總管就是這樣叫它的，有空格的才加引號 ----
+if os.name == "nt" and os.environ.get("GITHUB_ACTIONS"):
+    K = T / "拖 一次"
+    K.mkdir()
+    shutil.copy(R / "cases/03_detention/opus56_r2/output.dxf", K / "滯洪池.dxf")
+    (K / "紀錄.txt").write_bytes("審查意見\r\n甲委員：\r\n1. W7 溝底高程請改為 102.70。\r\n2. 無意見。\r\n".encode("cp950"))  # fmt: skip
+    pull = lambda *f: subprocess.run(" ".join(f'"{x}"' if " " in str(x) else str(x) for x in (R / "審圖.cmd", *f)), stdin=subprocess.DEVNULL, capture_output=True, timeout=240, env=env)  # fmt: skip
+    q = pull(K / "滯洪池.dxf", K / "紀錄.txt")
+    o = q.stdout.decode("utf-8", "replace") + q.stderr.decode("utf-8", "replace")
+    say("2 條意見" in o and (K / "滯洪池_回覆表.docx").is_file() and (K / "滯洪池.agent").is_file(), "圖和會議紀錄拖到 審圖.cmd：中文檔名、空格、Big5 的紀錄都讀得到，回覆表寫好了", o[-900:])  # fmt: skip
+    q = pull(K / "滯洪池.dxf", K / "滯洪池_回覆表.docx")
+    o = q.stdout.decode("utf-8", "replace") + q.stderr.decode("utf-8", "replace")
+    say("沒有回" in o and "102.70" in o, "再拖回覆表：核對得出來", o[-900:])
+    q = pull(K / "滯洪池.dxf")
+    o = q.stdout.decode("utf-8", "replace") + q.stderr.decode("utf-8", "replace")
+    say((K / "滯洪池_審圖.html").is_file(), "只拖圖：做出審圖頁", o[-900:])
+else:
+    print("略過：真的拖到 審圖.cmd 上（會打開 Word 和瀏覽器，只在 GitHub 的 Windows 上跑）")
+
 # ---- 程式自己當掉 ----
 import cad  # noqa: E402
 

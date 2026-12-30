@@ -13,6 +13,8 @@
 別人交代要改什麼
   marks 圖 …        一句話、PDF 註解、照片上的紅筆、CAD 的雲形圈、意見表、審圖頁的回覆，都變成一張交辦單：指的是哪裡、要變成什麼。
                     不加東西就看哪幾件改了、還沒改、動到什麼沒有人交代的。--do 2 直接照清單改
+  comments 案子 紀錄.pdf      審查會議紀錄讀成一條一條：誰處理、講哪張圖、上一輪提過沒有。--out 回覆表.docx 先寫好草稿；
+                    給它寫好的回覆表，就核對說改了的圖真的改了嗎、舊的數字還寫在哪、漏了哪幾條
 
 動手
   new 案子          開一個案子的資料夾
@@ -74,6 +76,7 @@ RUN = {  # 指令：(tools/ 裡的哪一支, 哪個函式)
     "review": ("review_page", "main"),
     "reply": ("ledger", "main_reply"),
     "marks": ("marks", "main"),
+    "comments": ("comments", "main"),
     "record": ("ledger", "main_record"),
     "deliver": ("deliver", "main"),
     "new": ("case", "main_new"),

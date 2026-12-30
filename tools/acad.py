@@ -226,9 +226,14 @@ def quoted(R, text):
     ]
     if any(out):  # 只出現一次的先看，多半就是寫錯的那個
         return tuple(spot(R, [r]) for L in sorted(out, key=len) for r in L)
+    return whole(R, [s["name"] for s in R.sheets if s["name"] in text])
+
+
+def whole(R, names):
+    """只知道是哪一張圖：看整張。"""
     P = []
     for s in R.sheets:
-        if s["name"] in text and len(P) < 6:
+        if s["name"] in names and len(P) < 6:
             a, b, c, d = s["box"]
             P.append((s["space"], (a, b, 0.0), (c, d, 0.0), (a, b, 0.0), (c, d, 0.0), ()))
     return tuple(P)

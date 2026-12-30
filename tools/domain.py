@@ -72,6 +72,7 @@ KEYS = {
     "limit",
     "form",
     "units",
+    "hand",
 }
 
 
@@ -139,7 +140,7 @@ def norm(s):
 
 
 SHAPE = {
-    "表": (dict, "use need codes pour block thing"),
+    "表": (dict, "use need codes pour block thing hand"),
     "一串": (
         list,
         "words layer sheet rule limit form ask draw source severe checks needs inside joins domains read landmarks grid",
@@ -229,6 +230,10 @@ class Domain:
         s.inside, s.joins = set(every("inside")), tuple(every("joins"))
         s.docs = [d / x for p, d in s.packs for x in p.get("read", [])]
         s.blocks, s.things = ({k: v for p, _ in s.packs for k, v in p.get(t, {}).items()} for t in ("block", "thing"))
+        s.hand = {}  # 審查意見歸誰：每一包的字合起來
+        for p, _ in s.packs:
+            for k, v in p.get("hand", {}).items():
+                s.hand[k] = f"{s.hand[k]}|{v}" if k in s.hand else v
         s.pour = {
             "read": [],
             "same": {},

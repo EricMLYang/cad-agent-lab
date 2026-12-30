@@ -46,7 +46,7 @@ def swap_in(new, p, wait=3):
             if os.name != "nt" or time.monotonic() - t > wait:
                 gone(new)
                 raise Bad(
-                    f"{Path(p).name} 寫不進去，檔案沒有動。多半是別的程式（像 AutoCAD）正開著它，或檔案設成唯讀；關掉那張圖再做一次"
+                    f"{Path(p).name} 寫不進去，檔案沒有動。多半是別的程式（像 AutoCAD、Word）正開著它，或檔案設成唯讀；關掉再做一次"
                 ) from None
             time.sleep(0.1)
 

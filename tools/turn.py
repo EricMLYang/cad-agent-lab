@@ -99,9 +99,27 @@ def look(folder):
         if V and rel(f, V.dir) in dirty:
             s["note"] = "；".join(x for x in ("有改過還沒存版本（save）", s.get("note")) if x)
         out.append({"case": top.name, "file": rel(f, top), **s})
+    if not folder.is_file() and (s := comments(top)):
+        out.append({"case": top.name, "file": "", **s})
     return out or [
         {"case": top.name, "file": "", "who": US, "at": "還沒有圖", "do": f"python cad.py domain {typable(top)}"}
     ]
+
+
+def comments(top):
+    """審查意見那一輪走到哪：還有幾條沒回、回了還沒核對。寫成表交出去的就不用再說。"""
+    f = top / "審查意見.json"
+    if not f.is_file():
+        return None
+    r = json.loads(f.read_text(encoding="utf-8"))["rounds"][-1]
+    I = [q for q in r["items"] if q["hand"] != ["無"]]
+    left, q = [x for x in I if not x.get("reply")], typable(top)
+    if left:
+        due = f"（{d[0][:40]}）" if (d := r.get("due")) else ""
+        return {"who": US, "at": f"審查意見 {len(I)} 條，還有 {len(left)} 條沒回{due}", "do": f"python cad.py comments {q}"}  # fmt: skip
+    if not r.get("out"):
+        return {"who": US, "at": f"審查意見 {len(I)} 條都回了，送出去之前核對一次，再寫成表", "do": f"python cad.py comments {q} --check"}  # fmt: skip
+    return None
 
 
 def cases(d):
