@@ -1,5 +1,5 @@
 """改了 tools/ 裡的程式就跑這個：python tests/run.py（不花錢）。只跑幾支就寫名字：python tests/run.py vault cad
-分成幾份各自跑：--part 1/3（照上次的秒數分平均）；同時跑幾支：-j 2，不寫就用一半的核心。
+分成幾份各自跑：--part 1/3（照上次整套跑的秒數分平均，幾份不用同時開始）；同時跑幾支：-j 2，不寫就用一半的核心。
 先確認每支工具單獨都載得進來，再同時跑 t_*.py；每個測試最後一行是「過幾項/共幾項」，沒過的會列出來。"""
 
 import argparse, json, os, re, subprocess, sys, tempfile, time
@@ -12,7 +12,7 @@ sys.path.insert(0, str(R / "tools"))
 import outfit  # noqa: E402, F401　doctor --get 補的程式，測試也要用得到
 
 GITHUB = os.environ.get("GITHUB_ACTIONS")
-SLOW = R / ".cache/test_seconds.json"  # 上次每支跑多久，久的先跑
+SLOW = R / ".cache/test_seconds.json"  # 上次整套跑，每支花多久：久的先跑，也照這個分份
 ONCE = {"make_inputs", "make_human_edits"}  # 這兩支一載入就會改寫考題，不要碰
 LOAD = """
 import importlib, sys, traceback
@@ -91,14 +91,15 @@ def main(argv):
                 note = "\n".join(l[:400] for l in show[:14]).replace("%", "%25").replace("\r", "").replace("\n", "%0A")
                 print(f"::error title=沒過 {name} {last}::{note}", flush=True)
     bad = old.pop("bad", 0)
-    SLOW.parent.mkdir(exist_ok=True)
-    half = SLOW.with_suffix(f".{os.getpid()}")  # 幾份同時跑，寫好才換上去
-    half.write_text(json.dumps({**old, **done}, ensure_ascii=False), encoding="utf-8")
-    try:
-        half.replace(SLOW)
-    except OSError:  # Windows：另一份剛好在讀
-        half.unlink(missing_ok=True)
-    print(f"{len(done)} 支，{time.time() - t:.0f} 秒")
+    if not only and not a.part:  # 只跑一部分的不改寫：秒數一變，還沒跑的那幾份會重新分，有的跑兩次、有的沒跑到
+        SLOW.parent.mkdir(exist_ok=True)
+        half = SLOW.with_suffix(f".{os.getpid()}")  # 別的視窗可能正在讀，寫好才換上去
+        half.write_text(json.dumps(done, ensure_ascii=False), encoding="utf-8")
+        try:
+            half.replace(SLOW)
+        except OSError:  # Windows：另一份剛好在讀
+            half.unlink(missing_ok=True)
+    print(f"{len(done)} 支，{time.time() - t:.0f} 秒" + (f"；第 {a.part} 份，全部 {len(jobs)} 支" if a.part else ""))
     day = re.search(r"查核日期：(\d{4}-\d\d-\d\d)", (R / "docs/技術選型.md").read_text(encoding="utf-8"))[1]
     days = (date.today() - date.fromisoformat(day)).days
     if days > 90:

@@ -270,4 +270,16 @@ for n in ("安裝", "審圖"):
     say(m.startswith(b"#!/bin/") and b"\r" not in m, f"{n}.command 是 Mac 跑得起來的格式")
 mode = subprocess.run(["git", "ls-files", "-s", "安裝.command", "審圖.command"], cwd=R, capture_output=True).stdout
 say(mode.count(b"100755") == 2 or not mode, "Mac 的兩個檔在 git 裡是可以執行的", mode)
+
+# ---- 測試分份跑 ----
+sys.path.insert(0, str(R / "tests"))
+import run as suite  # noqa: E402
+
+suite.SLOW, got = T / "秒數.json", []
+suite.SLOW.write_text(json.dumps({"records": 9, "missed": 5, "rules": 5}), encoding="utf-8")
+for k in "123":  # 一份跑完才跑下一份，跟三台電腦、三個視窗先後開始一樣
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        suite.main(["records", "missed", "rules", "--part", f"{k}/3"])
+    got += re.findall(r"^(?:過  |沒過) (\S+)　", o.getvalue(), re.M)
+say(sorted(got) == ["missed", "records", "rules"], "測試分成幾份先後跑，每一支剛好跑到一次", got)
 print(f"{sum(r)}/{len(r)}")
