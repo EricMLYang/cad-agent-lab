@@ -40,7 +40,7 @@ cut = lambda t, n: (t := " ".join(t.split()))[:n] + ("…" if len(t) > n else ""
 # ---- 講的是哪張圖 ----
 CODE = r"([A-Z]{1,4})\s?-\s?(\d[0-9OIL]{1,3}(?![A-Z0-9])|[OIL]{1,2}\d{1,2}|\d{1,4})([A-Z]?)(?![\d.]|\s?-\s?\d|\s?[x×*]\s?\d)"
 TO = re.compile(r"\s*(?:~|至|到|—|–)\s*(?:第|圖(?:號|說)?)?\s*(?:([A-Z]{1,4})\s?-\s?)?(\d{1,4})(?![\d.+])")
-AND = re.compile(r"\s*[、,，/&及和與]\s*(\d{1,3})(?![\d.]|\s?-\s?\d|\s*(?:K\s*\+|[CMK]?M\b|%|公|[座處條張點支孔年月日個種項次樓層級組根)）.]))")  # fmt: skip
+AND = re.compile(r"\s*[、,，/&及和與]\s*(\d{1,3})(?![\d.]|\s?-\s?\d|\s*(?:K\s*\+|[CMK]?M\b|%|公|[座處條張點支孔年月日個種項次樓層級組根.]))")  # fmt: skip
 NOISE = "NY H BH CNS ASTM AASHTO ISO PVC RC PC RCP AC TWD TWVD UTM NO GL EL".split()
 STEEL = re.compile(
     r"(?:SDW?|SS|SM|SN|SUS|A|F)-(?:280|400|420|490|570|304|316|325|572|615|706|1554)$"
@@ -55,6 +55,12 @@ PAPER = re.compile(r"(?:附?表|(?<![構地])圖)\s*\d+(?:[.-]\d+)*[a-z]?(?!\s*[
 
 COMMA = r"\s*[、,，及和與]\s*"
 BARS = {"10", "13", "16", "19", "22", "25", "29", "32", "36", "39", "43"}  # 鋼筋的號數：「鋼筋詳圖 D10」不是圖號
+
+
+def also_(t, i):
+    """「A-13、14」後面那個。「3)」多半是下一條的編號，除非括號是前面打開的：「(A-13、14)」。"""
+    r = AND.match(t, i)
+    return r if r and not (re.match(r"\s*[)）]", t[r.end() :]) and t.rfind("(", 0, i) <= t.rfind(")", 0, i)) else None
 
 
 def cites(say, known=()):
@@ -84,7 +90,7 @@ def cites(say, known=()):
     t = re.sub(rf"(?<![A-Z0-9-])((?:[A-Z]{{1,3}}\d{{3}}{COMMA})*(?!(?:{'|'.join(NOISE)})\d)[A-Z]{{1,3}}\d{{3}})(?=\s*(?:圖[號說面]|[\u4e00-\u9fff]{{1,3}}圖(?!案)))", lambda m: "圖 " + re.sub(r"([A-Z])(\d)", r"\1-\2", m[1]), t)  # fmt: skip
     was = ""
     while was != t:  # 「圖號 E100、E101」：後面那個也是
-        was, t = t, re.sub(rf"([A-Z]-(\d{{2,4}}){COMMA})([A-Z]{{1,4}})(\d{{2,4}})(?![\d.A-Z-])", lambda m: f"{m[1]}{m[3]}-{m[4]}" if len(m[2]) == len(m[4]) and (len(m[4]) > 2 or m[1][0] == m[3]) else m[0], t)  # fmt: skip
+        was, t = t, re.sub(rf"([A-Z]-(\d{{1,4}}){COMMA})([A-Z]{{1,4}})(\d{{1,4}})(?![\d.A-Z-])", lambda m: f"{m[1]}{m[3]}-{m[4]}" if len(m[2]) == len(m[4]) and (len(m[4]) > 2 or m[1][0] == m[3]) else m[0], t)  # fmt: skip
     t = re.sub(rf"({OF})([A-Z]{{1,3}})\s*/\s*(\d{{2,3}})(?![\d.A-Z/-])", r"\1\2-\3", t)  # 「圖 C/01」就是 C-01
     t = re.sub(r"([A-Z]-?\d{1,3})/(\d{1,3})(?!\d)", lambda m: m[0] if int(m[2]) == int(re.search(r"\d+$", m[1])[0]) + 1 else m[1], t)  # 「S-18/00」後面是總張數  # fmt: skip
     for m in re.finditer(TWO, t):
@@ -107,7 +113,7 @@ def cites(say, known=()):
             if (r := TO.match(t, i)) and (r[1] or a) == a and int(n) < int(r[2]) <= int(n) + 60:
                 for k in range(int(n) + 1, int(r[2]) + 1):
                     put(a, str(k).zfill(len(n)))
-            elif not (r := AND.match(t, i)):
+            elif not (r := also_(t, i)):
                 break
             else:
                 put(a, r[1].zfill(len(n)))

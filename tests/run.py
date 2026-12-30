@@ -68,7 +68,14 @@ def main(argv):
     for p in sorted((R / "tests").glob("t_*.py")):
         if not only or p.stem[2:] in only or p.stem in only:
             jobs[p.stem[2:]] = [sys.executable, str(p)]
-    old = json.loads(SLOW.read_text(encoding="utf-8")) if SLOW.is_file() else {}
+    if lost := [
+        x for x in only if f"t_{x.removeprefix('t_')}.py" not in {p.name for p in (R / "tests").glob("t_*.py")}
+    ]:
+        return f"沒有叫「{'、'.join(lost)}」的測試，一支都沒有跑。分成幾份寫 --part 1/3"
+    try:
+        old = json.loads(SLOW.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # 還沒跑過，或另一份正在寫
+        old = {}
     order = sorted(jobs.items(), key=lambda j: -old.get(j[0], 99))
     order = share(order, old, a.part) if a.part else order
     t = time.time()
@@ -85,7 +92,12 @@ def main(argv):
                 print(f"::error title=沒過 {name} {last}::{note}", flush=True)
     bad = old.pop("bad", 0)
     SLOW.parent.mkdir(exist_ok=True)
-    SLOW.write_text(json.dumps({**old, **done}, ensure_ascii=False), encoding="utf-8")
+    half = SLOW.with_suffix(f".{os.getpid()}")  # 幾份同時跑，寫好才換上去
+    half.write_text(json.dumps({**old, **done}, ensure_ascii=False), encoding="utf-8")
+    try:
+        half.replace(SLOW)
+    except OSError:  # Windows：另一份剛好在讀
+        half.unlink(missing_ok=True)
     print(f"{len(done)} 支，{time.time() - t:.0f} 秒")
     day = re.search(r"查核日期：(\d{4}-\d\d-\d\d)", (R / "docs/技術選型.md").read_text(encoding="utf-8"))[1]
     days = (date.today() - date.fromisoformat(day)).days

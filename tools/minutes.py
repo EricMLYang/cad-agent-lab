@@ -10,6 +10,7 @@ read(檔) 回傳
 掃描的 PDF 沒有字，會說清楚；看圖唸出來存成 .txt，一條一行「某委員：」「1. …」就讀得到。"""
 
 import re, unicodedata, zipfile
+from collections import Counter
 from pathlib import Path
 
 from han import trad
@@ -25,11 +26,12 @@ DOT = re.compile(r"^([➢●◎■□※◆▶►•⚫❖✓▪*\uf020-\uf0ff])
 CASE = re.compile(
     rf"^(?:案由|議題|提案|討論案|審查案|案件|議案|案號|第(?=\s*[{CN}\d]+\s*案))\s*([{CN}\d]+)\s*案?\s*[、:：.]\s*(.*)$"
 )
-FOOT = re.compile(r"^(?:第?\s*\d{1,3}\s*(?:頁)?\s*(?:/|，|,|之|共)\s*(?:共|第)?\s*\d{1,3}\s*(?:頁)?|第\s*\d{1,3}\s*頁|-+\s*\d{1,3}\s*-+|\d{1,3}|page\s*\d+.*)$", re.I)  # fmt: skip
+FOOT = re.compile(r"^(?:第?\s*\d{1,3}\s*(?:頁)?\s*(?:/|，|,|之|共)\s*(?:共|第)?\s*\d{1,3}\s*(?:頁)?|第\s*\d{1,3}\s*頁|-+\s*\d{1,3}\s*-+|\d{1,3}|page\s*\d+.*|[照圖相]片\s*(?:描述|說明)\s*[:：].*)$", re.I)  # fmt: skip
 OPEN = re.compile(r"意見|討論|建議事項|建議$|審查(?:結果|內容|情形)|會議[紀記]錄$|發言|[紀記]要$|決議|comments?$", re.I)
 END = re.compile(r"結論|決議|裁示|散會")
 SKIP = re.compile(r"案由|工程名稱|時間|日期|地點|主持|主席|[出列]\s*\)?\s*席|[紀記]錄(?:人|:|$)|致詞|簡報|散會|臨時動議|附件|簽到|依據|標的|會議人員|參加(?:單位|人員|者)|與會(?:單位|人員|者)|報告事項|(?:單位|機關|公司|業務|工作|承辦人?|[科課處局])\s*報告$|說明$|辦理情形|事由|受文者|發文|正本|副本")  # fmt: skip
-WHO = r"委員|專家|學者|老師|建築師|理事長|組長|主席|主持人|技師|技正|技士|技術士|技佐|承辦|[科股課組處局所署隊里鄉鎮市區廠站]長|主任|專員|工程[司員師]|教授|博士|先生|女士|小姐|議員|代表|召集人|顧問|公司|事務所|分[署局]|公所|[市縣]政府|辦公處|(?:工務|管理|養護)[段所站]|單位|[協學公]會|基金會|聯盟|[社財]團法人|[總分]會$|大學|中心|機關|工作隊|團體$|民眾$|[市村里鄉縣鎮住居]民|地主|立委|[科課處局署室隊組]$|[科課處局署室隊組所]\s*[(\u4e00-\u9fff]{0,12}$"  # fmt: skip
+WHO = r"委員|專家|學者|老師|建築師|理事長|組長|主席|主持人|技師|技正|技士|技術士|技佐|承辦|[科股課組處局所署隊里鄉鎮市區廠站場院校園館村鄰會社]長|秘書|[理監董]事|幹事|執行長|經理|總監|研究員|助理|[科課組隊]員|辦事員|主任|專員|工程[司員師]|教授|博士|先生|女士|小姐|議員|代表|召集人|顧問|公司|事務所|分[署局]|公所|[市縣]政府|辦公處|(?:工務|管理|養護)[段所站]|單位|[協學公工商農漁]會|[進會究]會$|(?:促進|協進|自救|研究|管理|管)(?:委員)?會|基金會|聯盟|[社財]團法人|[總分]會$|大學|中心|機關|工作隊|團體$|民眾$|[市村里鄉縣鎮住居]民|地主|立委|[科課處局署室隊組]$|[科課處局署室隊組所]\s*[(\u4e00-\u9fff]{0,12}$"  # fmt: skip
+TITLE = r"(?:委員|教授|博士|老師|技師|建築師|助理|研究員|經理|秘書|理事|主任|代表|專員|[科課組隊局處所院校場村里鄰區鄉鎮]長)$"
 JOB = r"工程|計畫|計劃|案"
 NIL = re.compile(r"^[^，。;；?請]{0,12}?(?:無|沒有|已無|尚無|並無)(?:其他|其它|新增|補充|修正|任何|特別|進一步)*(?:的|之)?(?:審查|修正|補充|書面)?(?:意見|建議)(?:提供)?[。.]?$|^無(?:參與|參加|人?發言|人(?:員)?(?:出席|參[加與]))?[。.]?$|^(?:原則)?(?:同意|認可|尊重|洽悉|敬悉)[^，。;；]{0,14}[。.]?$|^[(]?略[)]?[。.]?$|^no (?:further )?comments?\.?$", re.I)  # fmt: skip
 ANSWER = re.compile(r"^(?:[\w&.\- ]{0,24}\b)?(?:response|reply|answer|回覆|答覆|回應|辦理情形|修正情形|處理情形)(?:說明)?\s*[:：]\s*(.*)$", re.I)  # fmt: skip
@@ -292,7 +294,7 @@ def person(t):
         return None
     if re.search(r"(?:意見|發言)$", core) and re.match(GROUP, re.sub(r"(?:意見|發言)$", "", core)):
         return None  # 「與會單位意見」「委員及各單位意見」是大標，不是誰
-    if not (re.search(WHO, core) or re.search(r"[(][^()]*(?:承辦|委員|技師|科|課|局)[^()]*[)]$", a)) or not colon and len(a) > 22:  # fmt: skip
+    if not (re.search(WHO, core) or re.search(r"[(][^()]*(?:承辦|委員|技師|科|課|局)[^()]*[)]$", a)) or not colon and len(a) > (34 if re.search(TITLE, core) else 22):  # fmt: skip
         return None
     return re.sub(r"\s*(?:書面)?(?:審查)?(?:意見|發言)$", "", a), tidy(b)
 
@@ -389,6 +391,8 @@ def blocks(L, real=False):
         elif s and not FOOT.match(s) and s not in twice:
             R.append((page, mark(s), s, wide_of(raw.rstrip()) < edge[page] * 0.8))
     for (page, m, s, short), nxt in zip(R, [*R[1:], (0, None, "", True)]):
+        if s[-1:] in "；;" and nxt[1] and nxt[1][2] == 1 and s[:-1] and person(s[:-1]):
+            s, m = s[:-1] + ":", None  # 「某組長；」下一行就是 1.：冒號打成分號
         was = out[-1] if out else None
         text = (was["rest"] or was["first"]) if was else ""
         if not s:
@@ -399,8 +403,8 @@ def blocks(L, real=False):
             )
         else:  # 折行剛好用「1.5 公尺」開頭的也到這裡來
             alone = was and (
-                was["kind"] in "誰工類題" or was["kind"] in "點案" and project(was["first"])
-            )  # 上一行自己就是一個標題
+                was["kind"] in "誰工類題" or was["kind"] in "點案大括條" and not was["rest"] and project(was["first"])
+            )  # 上一行自己就是一個標題：「二、某某整治工程」
             done, one = not was or alone or was["kind"] == "表" or was_short or bool(re.search(r"[。.):」?!]$", text)), nxt[1] and nxt[1][2] == 1  # fmt: skip
             kind, box = "文" if real or not was or was["kind"] == "表" else "", BOXED.match(s)
             if box:  # 「【范委員嘉程】」自己一行的一定是標題，不管上一段講完了沒
@@ -408,7 +412,7 @@ def blocks(L, real=False):
                 kind = "誰" if person(s) else "類"
             elif person(s) and (done or s.endswith(":")):
                 kind = "誰"
-            elif done and len(s) < 24 and role(s) in ("開", "結"):
+            elif done and (len(s) < 24 and role(s) in ("開", "結") or re.match(r"案由\s*:", s)):
                 kind = "題"
             elif was and was["kind"] in "點案工" and project(was["first"]) and project(s):
                 pass  # 工程名稱折成兩行
@@ -555,10 +559,19 @@ def parse(L, wide=False, real=False):
         return "".join("\n" + glue(x["raw"], x["rest"]) + under(x) for x in v["kids"])
 
     def new(v, c, say, no=""):
-        q = {"job": c["job"], "who": c["who"] or c["part"], "no": no, "say": tidy(say), "page": v["page"], "seg": seg}
+        q = {
+            "job": c["job"],
+            "who": c["who"] or c["part"] or c.get("crowd", ""),
+            "no": no,
+            "say": tidy(say),
+            "page": v["page"],
+            "seg": seg,
+        }
         q |= {"part": c["part"]} if c["part"] and c["who"] else {}
         q |= {"reply": v["reply"]} if v.get("reply") else {}
-        q |= {"up": c["up"]} if c.get("up") and c["part"] else {}
+        q |= {"up": c["up"]} if c.get("up") else {}
+        if not no and len(bare(say)) < 3 and not NIL.match(tidy(say)):
+            return  # 表格切剩的「等。」「則。」
         if q["say"] and not re.fullmatch(r"略[。.]?|.{0,24}[(]略[)][。.]?", q["say"]):  # 「(略)」沒有內容，不是一條意見
             (end if c["end"] else out).append(q)
 
@@ -582,8 +595,9 @@ def parse(L, wide=False, real=False):
         if any(x.get("on") for v in N[1:] for x in v["kids"][:1]):
             return {id(v) for v in N if has(v)}
         C = [v for v in N if has(v) and heading(text(v))]
+        same = {id(v) for v in N if has(v) and often[bare(text(v))] > 1}  # 每個人底下都有一段「某某計畫」
         rest = [v for v in N if v not in C and not NIL.match(tidy(text(v)))]
-        return {id(v) for v in C} if C and len(rest) * 2 < len(C) else set()
+        return same | ({id(v) for v in C} if C and len(rest) * 2 < len(C) else set())
 
     def close(v, c):
         """結論：一條一條收著，不算意見。"""
@@ -613,6 +627,10 @@ def parse(L, wide=False, real=False):
                 seg += 1  # 一份檔裡面好幾次會議
             if v["kind"] == "表":
                 continue
+            if v["kind"] == "案" and re.search(r"提請\s*(?:討論|審[議查核]|確認|核議)", t) or v["kind"] == "題" and re.match(r"案由\s*:", t):  # fmt: skip
+                title.append((seg, more or first))  # 「案由一：有關…，提請討論。說明：…」不是意見，有人發言才往下收
+                walk(v, {**c, "on": any(x["kind"] == "誰" for x in v["kids"])})
+                continue
             if r == "開" and (len(first) < 30 or colon):
                 after = True
                 part = (
@@ -628,6 +646,10 @@ def parse(L, wide=False, real=False):
                     "end": False,
                     "part": part if part and (c["on"] or not re.search("意見|討論", a)) else "",
                 }
+                if re.fullmatch(
+                    r"(?:審查|外聘|內聘|專家|學者|各|[、及與])*委員(?:審查|書面|初審|複審)*(?:意見|建議(?:事項)?)", a
+                ):
+                    d["crowd"] = "委員"  # 「附件三、委員審查意見」底下沒有寫名字的
                 heads.append(a)
                 if x := glue(more, v["rest"]):
                     new(v, d, x)
@@ -656,7 +678,7 @@ def parse(L, wide=False, real=False):
                     walk(v, c)
                     continue
             if w and (v["kind"] != "條" or not more and not v["rest"] or first.endswith(":") or more and not v["rest"]):
-                d = {**c, "who": w[0], "part": c["part"] if v["kind"] != "大" else ""}
+                d = {**c, "who": w[0], "part": c["part"] if v["kind"] != "大" else "", "up": ""}
                 heads.append(a)
                 x = glue(w[1], v["rest"])
                 if x and not (kids and x.endswith(":") and not re.search("請|應|建議", x)):
@@ -673,7 +695,7 @@ def parse(L, wide=False, real=False):
                 j = case[key] if v["kind"] == "案" and key in case else called(n)
                 case[key] = j
                 heads.append(n)
-                d = {**c, "job": j, "part": ""}
+                d = {**c, "job": j, "part": "", "up": tag(v) if c["who"] else ""}
                 if first.endswith(":") and v["rest"]:
                     new(v, d, v["rest"])
                 walk(v, d)
@@ -703,9 +725,14 @@ def parse(L, wide=False, real=False):
             if numbered(v) or len(bare(t)) > 4:
                 new(v, c, t + under(v), tag(v))
 
-    root = grow(blocks(L, real), real)
+    root, often = grow(blocks(L, real), real), Counter()
+    pile = [root]
+    while pile:
+        pile += (v := pile.pop())["kids"]
+        often[bare(text(v))] += numbered(v)
     walk(root, {"job": None, "who": "", "part": "", "on": wide, "end": False})
-    out = [x for q in out for x in several(q)]
+    names = {bare(j) for j in jobs}  # 「報告順序：1、某某工程」只是列工程名稱
+    out = [x for q in out if q["who"] or bare(q["say"]) not in names for x in several(q)]
     if not any(q["job"] is not None for q in out):
         T = {s: tidy(x) for s, x in reversed(title)}
         if len({q["seg"] for q in out}) > 1 and len({bare(x) for x in T.values()}) > 1:  # 一次會議一個名字
@@ -782,13 +809,14 @@ def gaps(M):
     out, seen = [], {}
     for q in M["items"]:
         if u := q.get("up"):
-            N = seen.setdefault((q["job"], q["who"], "", "(" in u), [])
+            N = seen.setdefault(("", q["who"], "", "(" in u), [])
             if (k := value(u.strip("()"))) not in N:
                 N.append(k)
         if (m := re.search(r"\d+", q["no"])) or q["no"].strip("()") and (m := q["no"].strip("()")):
-            seen.setdefault((q["job"], q["who"], q.get("part", ""), bool(re.search(r"[(]", q["no"]))), []).append(int(m[0]) if not isinstance(m, str) else value(m))  # fmt: skip
+            seen.setdefault((q["job"] if q.get("part") or q.get("up") else "", q["who"], q.get("part", ""), bool(re.search(r"[(]", q["no"]))), []).append(int(m[0]) if not isinstance(m, str) else value(m))  # fmt: skip
     for (_, who, part, _p), N in seen.items():
         for a, b in zip([0, *N], N):
+            a = a if a < b else 0  # 換一個工程，又從 1 開始
             out += (
                 [f"{who}{'（' + part + '）' if part else ''}第 {k} 條" for k in range(a + 1, b)]
                 if 1 < b - a < 9 and (a or b < 4)
@@ -821,12 +849,20 @@ def table(T, above=()):
         for r in rows:
             if h := columns(r):
                 H, fresh = h, True
+                if "no" not in H and 0 not in H.values() and not flat(r[0]).strip():
+                    H["no"] = 0  # 編號那一欄常常沒有寫欄名
                 continue
             if not H:
                 continue
             get = lambda k: tidy(flat(r[H[k]]).replace("\n", "")) if k in H and H[k] < len(r) else ""  # noqa: B023
             full = [tidy(flat(c).replace("\n", "")) for c in r]
             have = list(dict.fromkeys(c for c in full if c))
+            top = re.fullmatch(rf"[(]?[{CN}{BIG}]{{1,3}}[)]?[、.]?", get("no")) and get("no")
+            if len(have) == 2 and get("no") == have[0] and get("say") == have[1] and (top or person(have[1])):
+                have = have[1:]  # 「一｜王委員｜」「(二)｜某某工程｜」：下面幾列的標題
+                if top and not person(have[0]) and project(have[0]):
+                    part = tidy(have[0])
+                    continue
             if len(have) == 1:
                 x = tidy(m[3]) if (m := mark(have[0])) else have[0]
                 if (w := person(x)) and not w[1]:
@@ -891,6 +927,9 @@ def read(f):
         got["items"], rows = [], [*got["items"], *rows]
         [q.setdefault("reply", "") for q in rows]
     answered = [q for q in rows if q.get("reply")]
+    if len(answered) > 3 * len(got["items"]) and not any(q["who"] or q["no"] for q in got["items"]):
+        got["heads"] += [q["say"] for q in got["items"]]  # 回覆表上面的工程名稱、說明，不是意見
+        got["items"] = []
     new = [q for q in rows if not answered]  # 整張表都還沒有回：就是要回的意見
     got["items"] += new
     text = tidy("。".join(q["say"] for q in got["end"]))
