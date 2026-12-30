@@ -150,6 +150,9 @@ out, d_, w = rp.make(f)
 t = rp.tell(out, d_, w, "plain")
 say("做好了" in t and "你的原圖沒有動" in t and not any(x in t for x in ("--", "版本", "物件", "初審")), "拖圖進來的，不印給 agent 看的話", t)  # fmt: skip
 say("--first" in rp.tell(out, d_, w), "agent 用的照舊")
+none, some = (rp.tell(out, d_ | {"acad": n}, w, "plain") for n in (0, 3))
+say("AIN" not in none and "不用到 AutoCAD" in none, "一處都跳不過去的，不請他載入小工具白走一趟", none)
+say("（3 個地方）" in some and "AIN" in some, "有地方可以跳的，說有幾個、怎麼跳", some)
 f, _ = detail("照得到", [("箱涵詳圖", (4, -0.5)), ("遠處的字 EL.12.30", (60, 5))], [(1, 1, 0.3, "", {})])
 g = page(f)
 L = [t for ok, t in g["checks"] if not ok]

@@ -1930,10 +1930,12 @@ def plainly(out, d, warn):
     )  # fmt: skip
 
 
-def in_acad(n=0):
-    """拖圖進來的人多半開著 AutoCAD：跟他說在自己的圖上怎麼一處一處看。"""
+def in_acad(n=None):
+    """拖圖進來的人多半開著 AutoCAD：跟他說在自己的圖上怎麼一處一處看。n：有幾個地方跳得過去，不寫就是沒有算。"""
     import acad
 
+    if n == 0:  # 載入了才發現沒有地方可以跳，會以為是工具壞了
+        return ["  這次沒有查到指得出位置的毛病，不用到 AutoCAD 裡一處一處看，看網頁就好。"]
     how = "在 AutoCAD 打開這張圖，" + ("" if acad.ready() else f"把 {acad.LSP} 拖進圖面，")
     return [
         f"  想在 AutoCAD 裡一處一處看{f'（{n} 個地方）' if n else ''}：{how}打 AIN，按 Enter 看下一處。整份清單打 AIL"
