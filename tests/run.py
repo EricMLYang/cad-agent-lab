@@ -11,6 +11,7 @@ R = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(R / "tools"))
 import outfit  # noqa: E402, F401　doctor --get 補的程式，測試也要用得到
 
+GITHUB = os.environ.get("GITHUB_ACTIONS")
 SLOW = R / ".cache/test_seconds.json"  # 上次每支跑多久，久的先跑
 ONCE = {"make_inputs", "make_human_edits"}  # 這兩支一載入就會改寫考題，不要碰
 LOAD = """
@@ -40,7 +41,7 @@ def run(job):
     last = next((l for l in reversed(p.stdout.splitlines()) if re.fullmatch(r"\d+/\d+", l.strip())), "")
     a, _, b = last.partition("/")
     good = p.returncode == 0 and a == b != ""
-    show = [] if good else [l for l in out if l.startswith("錯")] or out[-4:]
+    show = [] if good else [l for l in out if l.startswith("錯")] or out[-12 if GITHUB else -4 :]
     return name, good, last or "沒有跑完", time.time() - t, show
 
 
@@ -79,6 +80,9 @@ def main(argv):
             for l in show:
                 print("      ", l[:220])
                 old["bad"] = 1
+            if show and GITHUB:  # 寫成註記：不用登入 GitHub，也看得到是哪一支、哪一項沒過
+                note = "\n".join(l[:400] for l in show[:14]).replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+                print(f"::error title=沒過 {name} {last}::{note}", flush=True)
     bad = old.pop("bad", 0)
     SLOW.parent.mkdir(exist_ok=True)
     SLOW.write_text(json.dumps({**old, **done}, ensure_ascii=False), encoding="utf-8")
