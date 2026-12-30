@@ -213,6 +213,9 @@ def judge(kind, q, tag, raw, new, R):
         told = (
             q["ask"]
             or any(extra[:4] in x or x in extra for x in q.get("rest", []))
+            or any(
+                extra[:4] in k["say"] for k in q.get("keep", [])
+            )  # 「縱斷面先不要改」：記下來了，改的時候避開，改完核對
             or not (q.get("do") or q.get("set"))
         )
         return ("對", "") if told else ("錯", f"漏掉「{extra}」 {q.get('do')} {q.get('rest')}")

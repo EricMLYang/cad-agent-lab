@@ -15,7 +15,9 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import outfit
 from han import trad
+from records import gone, piped, swap_in, wording
 
 NAME = "審查紀錄.json"
 squash = lambda s: re.sub(r"[\s*`|　]+", "", trad(unicodedata.normalize("NFKC", s))).replace("−", "-")
@@ -43,7 +45,7 @@ def pages(f):
                 "utf-8", "replace"
             )
         except FileNotFoundError:
-            raise Wrong("這台電腦沒有 pdftotext（poppler），讀不了 PDF。Mac 用 brew install poppler") from None
+            raise Wrong(f"這台電腦沒有 pdftotext（poppler），讀不了 PDF。{outfit.how('poppler')}") from None
         except subprocess.CalledProcessError:
             raise Wrong(f"{f.name} 讀不出字，可能壞了或有密碼") from None
         L = [(f"第 {i} 頁", p) for i, p in enumerate(t.split("\f"), 1)]
@@ -60,9 +62,7 @@ def pages(f):
 
         L = [(f"物件 #{e.dxf.handle}，圖層 {layer_of(e)}", words(e)) for l in xrefs.open_ref(f).layouts for e in l]
     else:
-        L = [
-            (f"第 {i} 行", l) for i, l in enumerate(f.read_text(encoding="utf-8-sig", errors="replace").splitlines(), 1)
-        ]
+        L = [(f"第 {i} 行", l) for i, l in enumerate(wording(f).splitlines(), 1)]
     got[key] = L
     return L
 
@@ -121,6 +121,8 @@ def quote(folder, name, text):
     folder = Path(folder)
     f = folder / name
     q = squash(text)
+    if f.is_file() and not f.resolve().is_relative_to(folder.resolve()):  # 自己寫的 notes.md 不能當成需求
+        raise Wrong(f"{name} 不在需求資料夾裡，不能當來源。圖上和底圖上的字寫在 cite")
     if not f.is_file():
         f = next(iter(sorted(folder.rglob(Path(name).name))), None)
     if not f or not f.is_file():
@@ -232,6 +234,18 @@ def compute(s):
 
 # ---- 紀錄 ----
 on = lambda it, S: "" if it["sheet"] is None or it.get("whole") else S[it["sheet"]]["n"]  # 問整套圖的，不算哪一張的
+FIRST = "照初審建議，沒有逐一看"  # 一次同意的那幾題，回覆裡這樣寫
+unsure = lambda a: a == "看不出來" or a.startswith("先問")  # 還沒有答案，下次要再問
+
+
+def mm(it, S):
+    """這一題看的地方，圖紙上的公釐，左下角是 0,0。沒有框、沒有圖紙的回 None。"""
+    if it["sheet"] is None or not it.get("box") or S[it["sheet"]].get("model"):
+        return None
+    r, b = S[it["sheet"]]["r"], it["box"]
+    return [round(v, 1) for v in ((b[0] - r[0]) / 100, (r[3] - b[3]) / 100, (b[2] - r[0]) / 100, (r[3] - b[1]) / 100)]
+
+
 key = lambda it: hashlib.sha256(f"{it['kind']}|{squash(it['q'])}|{it.get('sheet') or ''}".encode()).hexdigest()[
     :10
 ]  # 同一題
@@ -250,13 +264,13 @@ def queue(f, wait=30):
             break
         except (FileExistsError, PermissionError):  # Windows 上，別人正在刪的時候是後面這一種
             if time.monotonic() - t > wait:
-                k.unlink(missing_ok=True)
+                gone(k)
                 t = time.monotonic()
             time.sleep(0.02)
     try:
         yield
     finally:
-        k.unlink(missing_ok=True)
+        gone(k)
 
 
 class Kept:
@@ -279,7 +293,7 @@ class Kept:
         if not f.is_file():
             t = f.with_suffix(".new")
             t.write_bytes(gzip.compress(raw, 6, mtime=0))
-            os.replace(t, f)
+            swap_in(t, f)
         P, R = Ledger(self.dxf).load()
         need, file = {}, {(p["ver"], p["q"]): p["file"] for p in P}
         for k, L in (
@@ -287,7 +301,7 @@ class Kept:
             ("回", [(file.get((r["ver"], r["q"])), r["ver"]) for r in R]),
         ):
             need |= {(k, n): v for n, v in L}
-        [x.unlink(missing_ok=True) for x in old if x.name.split("_")[-1][:8] not in {v[:8] for v in need.values()}]
+        [gone(x) for x in old if x.name.split("_")[-1][:8] not in {v[:8] for v in need.values()}]
         return f.stat().st_size
 
 
@@ -318,7 +332,7 @@ class Ledger:
             R = sorted([r for r in R if r["text"] not in mine] + self.replies, key=lambda r: r["time"])
             t = self.f.with_name(self.f.name + ".new")
             t.write_text(json.dumps({"pages": P, "replies": R}, ensure_ascii=False, indent=1), encoding="utf-8")
-            os.replace(t, self.f)
+            swap_in(t, self.f)
 
     def keep(self):
         """在別的 git 裡、又沒有被忽略的地方（這個 repo 的練習題），不留紀錄，免得混進去；其他都留。"""
@@ -342,10 +356,14 @@ class Ledger:
                 {
                     **{
                         k: it[k]
-                        for k in ("id", "type", "kind", "q", "facts", "from", "calc", "answers", "cite", "told")
+                        for k in (
+                            *("id", "type", "kind", "q", "facts", "from", "calc", "answers", "cite", "told"),
+                            *("who", "whom", "first", "fix", "line", "list"),
+                        )
                         if it.get(k)
                     },
                     "sheet": on(it, data["sheets"]),
+                    **({"at": b} if (b := mm(it, data["sheets"])) else {}),
                     "ents": ents.get(it["id"], []),
                     "ref": [data["ents"][i][0] for i in it.get("hi", [])],
                 }
@@ -387,7 +405,10 @@ class Ledger:
                 None,
             )
             note = re.sub(r"^\s*[：:]\s*", "", a.strip()[len(hit[0]) :]) if hit else a
-            out[str(i)] = {"a": hit[0] if hit else "", "flag": hit[1] if hit else 0, "note": note}
+            bulk = squash(note).startswith(squash(FIRST))
+            out[str(i)] = {"a": hit[0] if hit else "", "flag": hit[1] if hit else 0, "note": "" if bulk else note} | (
+                {"bulk": True} if bulk else {}
+            )
         rec = {
             "ver": p["ver"],
             "q": p["q"],
@@ -478,7 +499,11 @@ class Ledger:
                     "ver": r["ver"],
                     "a": a["a"] or a["note"],
                     "flag": a["flag"],
-                    "same": bool(same) and p.get("refs", {}) == (refs or {}) and (was == ask or bool(it.get("loose"))),
+                    "same": bool(same)
+                    and not a["flag"]  # 他說要改的，沒改就不能當作看過了
+                    and not unsure(a["a"])
+                    and p.get("refs", {}) == (refs or {})
+                    and (was == ask or bool(it.get("loose"))),
                     "rest": rest,
                 }
                 break
@@ -505,7 +530,10 @@ def order(say):
     return {"say": say}
 
 
-typable = lambda s: f'"{s}"' if " " in str(s) else str(s)  # 印出來讓人照打的，中間有空格要加引號
+def typable(s):
+    """印出來讓人照打的：有空格、括號要加引號；Windows 的路徑改用 /，貼到 PowerShell、cmd、bash 都通。"""
+    s = str(s).replace("\\", "/") if os.name == "nt" else str(s)
+    return f'"{s}"' if re.search(r"[\s()&;'|<>*?\[\]#]", s) else s
 
 
 def same(a, b):
@@ -563,7 +591,7 @@ def parse(text):
 def tasks(p, r):
     """回覆變成要做的事：決定了什麼、要改什麼、確認了什麼、還沒答的。"""
     T = {str(it["id"]): it for it in p["items"]}
-    out = {"要改": [], "決定": [], "確認": [], "看不出來": [], "沒回答": []}
+    out = {"要改": [], "決定": [], "確認": [], "先問別人": [], "看不出來": [], "沒回答": []}
     for i, it in T.items():
         a = r["answers"].get(i)
         then = next((x[2] for x in it.get("answers", []) if a and x[0] == a["a"] and len(x) > 2), "")
@@ -577,10 +605,14 @@ def tasks(p, r):
             "note": a["note"] if a else "",
             "then": then,
             "flag": bool(a and a["flag"]),
+            "bulk": bool(a and a.get("bulk")),
+            **({"whom": it["whom"], "ask": (it.get("first") or {}).get("ask") or it["q"]} if it.get("whom") else {}),
         }
         out[
             "沒回答"
             if not a
+            else "先問別人"
+            if a["a"].startswith("先問")
             else "看不出來"
             if a["a"] in ("看不出來", "沒有逐一看")
             else "決定"
@@ -600,10 +632,12 @@ def say(p, r):
     L = [
         f"{r['by'] or '（沒寫名字）'}　{r['time'][:16].replace('T', ' ')}　看的是版本 {r['ver']}，{'核可了，可以往下做' if r.get('ok') else '沒有說核可'}"
     ]
-    for k in ("決定", "要改", "標出來的", "看不出來", "沒回答", "確認"):
-        if not t[k]:
+    fast = [q for k in ("決定", "確認") for q in t[k] if q["bulk"]]
+    for k in ("決定", "要改", "標出來的", "先問別人", "看不出來", "沒回答", "確認"):
+        T = [q for q in t[k] if not q.get("bulk")]
+        if not T:
             continue
-        L.append(f"\n{k}（{len(t[k])}）")
+        L.append(f"\n{k}（{len(T)}）")
         L += [
             f"  〔{q['sheet']}〕{q['what']}" + (f"（物件 #{q['handle']}）" if q["handle"] else "") + f" → {q['say']}"
             if k == "標出來的"
@@ -617,8 +651,11 @@ def say(p, r):
                 if k not in ("沒回答",)
                 else ""
             )
-            for q in t[k]
+            for q in T
         ]
+    if fast:
+        L.append(f"\n{FIRST}（{len(fast)}）")
+        L += [f"  {q['id']}. {q['q'][:70]} → {q['a']}" for q in fast]
     if r.get("tried"):
         L.append(f"\n試改過的數字　{r['tried']}")
     if r.get("unrun"):
@@ -647,10 +684,14 @@ def after(dxf, p, r):
             for x in (n("要改") if t["要改"] else "", f"標出來的 {len(t['標出來的'])} 處" if t["標出來的"] else "")
             if x
         )
-        out.append(
-            f"{k}：每一條都要回，照改，或不改和理由"
-            + (f"。改完跑 python cad.py marks {typable(dxf)} 對一次" if t["標出來的"] else "")
-        )
+        out.append(f"{k}：每一條都要回，照改，或不改和理由。改完跑 python cad.py marks {typable(dxf)} 對一次")
+    if t["先問別人"]:
+        out.append(f"{n('先問別人')}要先問人，話在這裡，可以直接轉傳。問到了，下一次審圖頁會再請{who}選")
+        for w in dict.fromkeys(q["whom"] for q in t["先問別人"]):
+            out.append(
+                f"  給{w}："
+                + "　".join(f"（{i}）{q['ask']}" for i, q in enumerate((q for q in t["先問別人"] if q["whom"] == w), 1))
+            )
     if t["看不出來"]:
         out.append(f"{n('看不出來')}：{who}看不出來。在 review.json 補上根據（cite、from、calc），再問一次")
     if t["沒回答"]:
@@ -659,13 +700,20 @@ def after(dxf, p, r):
         out.append(
             f"{who}試改過 {'、'.join(K)}，不是決定。要用的話先看整套會怎樣：python cad.py pour {typable(dxf)} --try {' '.join(K)}"
         )
-    if t["決定"]:
-        out.append("決定好的寫回圖上的「待設計者決定」和 notes.md：誰、哪一天、決定什麼")
+    if t["決定"] and not r.get("ok"):
+        out.append(
+            f"決定好的寫回圖上：python cad.py reply {typable(dxf)} --write，會把待決定的那幾條改成「已決定：…（誰、哪一天）」。notes.md 也記一筆"
+        )
     out.append(
         f"{who}沒有說核可，還不能交件。不要替{who}說"
         if not r.get("ok")
         else f"{who}勾了核可：python cad.py approve {typable(Path(dxf).parent)} --by {typable(who)}，再 deliver"
-        if not any(t[k] for k in ("要改", "標出來的", "看不出來", "沒回答"))
+        + (
+            f"。其中 {m} 題是照初審建議一次同意，沒有逐一看，審查紀錄會這樣寫"
+            if (m := sum(q["bulk"] for k in ("決定", "確認") for q in t[k]))
+            else ""
+        )
+        if not any(t[k] for k in ("要改", "標出來的", "先問別人", "看不出來", "沒回答")) and not D
         else f"{who}勾了核可，但上面還有沒處理完的，這一版不能算核可"
     )
     return out
@@ -701,6 +749,11 @@ def record(dxf, want=None, refs=None):
         f"- 看的人：{r['by'] or '（沒寫）'}，{r['time'][:16].replace('T', ' ')}",
         f"- 有沒有核可：{'有，只限下面看過的範圍' if r.get('ok') else '沒有'}",
         f"- 看題目之前有沒有自己先看過：{'有' if r['free'] else '沒有'}",
+        *(
+            [f"- {FIRST}的：{len(B)} 題，表裡有註明"]
+            if (B := [a for a in r["answers"].values() if a.get("bulk")])
+            else []
+        ),
         "",
         "## 重要的事實和數字",
         "",
@@ -709,12 +762,16 @@ def record(dxf, want=None, refs=None):
     ]
     for it in p["items"]:
         a = r["answers"].get(str(it["id"]))
+        said = (a["a"] + ("：" + a["note"] if a["note"] else "")) if a else "**沒有回答**"
+        if a and a.get("bulk"):
+            f = it.get("first") or {}
+            said += f"（{FIRST}。{f.get('by', '初審')}：{f.get('why', '')}）"
         src = "；".join(f"{q['file']} {q['at']}：「{q['quote']}」（檔案指紋 {q['sha']}）" for q in it.get("from", []))
         cal = "；".join(
             f"{c['say'] + '：' if c['say'] else ''}{c['do']} = {c['is']}（重算 {c['got']}）" for c in it.get("calc", [])
         )
         out.append(
-            f"| {it['id']} | {cell(it['q'])} | {cell('、'.join(it.get('cite', [])))} | {cell(src) or '—'} | {cell(cal) or '—'} | {cell((a['a'] + ('：' + a['note'] if a['note'] else '')) if a else '**沒有回答**')} | {cell(it['sheet'].split(' ')[0]) or '整套圖'}{'，物件 ' + '、'.join('#' + h for h in it['ref'][:6]) if it.get('ref') else ''} |"
+            f"| {it['id']} | {cell(it['q'])} | {cell('、'.join(it.get('cite', [])))} | {cell(src) or '—'} | {cell(cal) or '—'} | {cell(said)} | {cell(it['sheet'].split(' ')[0]) or '整套圖'}{'，物件 ' + '、'.join('#' + h for h in it['ref'][:6]) if it.get('ref') else ''} |"
         )
     if r["pins"]:
         out += ["", "## 另外標出來的", "", "| 圖 | 物件 | 位置 | 說明 |", "|---|---|---|---|"] + [
@@ -774,14 +831,22 @@ def main_reply(argv=None):
         prog="cad.py reply", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     a.add_argument("dxf", metavar="圖", help="他審的那張圖。給資料夾也可以，照回覆裡的版本碼找是哪一張")
-    a.add_argument("text", metavar="回覆.txt", help="回覆的文字檔，或 - 從標準輸入讀")
+    a.add_argument("text", nargs="?", metavar="回覆.txt", help="回覆的文字檔，或 - 從標準輸入讀")
     a.add_argument("--by", default="", metavar="誰", help="回覆裡沒寫名字時，是誰回的")
+    a.add_argument(
+        "--write", action="store_true", help="決定好的寫回圖上待決定的那幾條，存成一版；不給回覆就用最後收到的那一份"
+    )
     a.add_argument("--json", action="store_true", help="給程式讀的")
-    a = a.parse_args(argv)
+    p_, a = a, a.parse_args(argv)
     from review_page import page_of
 
+    if not a.text:
+        if not a.write:
+            p_.error("要給回覆的文字檔，或加 --write 把收過的決定寫回圖上")
+        print("\n".join(write(a.dxf)))
+        return 0
     try:
-        text = sys.stdin.read() if a.text == "-" else Path(a.text).read_text(encoding="utf-8")
+        text = piped() if a.text == "-" else wording(a.text)
         a.dxf = whose(a.dxf, text)
         L = Ledger(a.dxf)
         p, r = L.add(text, a.by, from_html(page_of(a.dxf)))
@@ -790,7 +855,8 @@ def main_reply(argv=None):
         return 2
     import marks
 
-    told, M = marks.answer(a.dxf, p, r), None  # 交辦那幾題的回答，和他這次標在圖上的，都進交辦單
+    # 交辦那幾題的回答、回答「要改」的、他這次標在圖上的，都進交辦單，改完才對得起來
+    told, M = marks.answer(a.dxf, p, r) + marks.decided(a.dxf, p, r), None
     if r["pins"]:
         M, new, more = marks.take(a.dxf, [text], by=r["by"])
         M.save()
@@ -811,8 +877,51 @@ def main_reply(argv=None):
         print("\n交辦的\n" + "\n".join("  " + x for x in told))
     if M:
         print("\n標出來的收進" + marks.tell(M, None, new, more))
+    if a.write:
+        print("\n" + "\n".join(write(a.dxf)))
+        todo = [x for x in todo if "--write" not in x]
     print("\n接下來\n" + "\n".join("  " + x for x in todo) + f"\n記在 {L.f}")
     return 0
+
+
+def write(dxf):
+    """最後一份回覆裡決定好的，寫回圖上待決定的那幾條：誰、哪一天、決定什麼。還沒有答案的、核可過的那一版不動。"""
+    import undecided
+
+    L = Ledger(dxf)
+    if not L.replies:
+        return ["還沒有收到回覆"]
+    r = L.replies[-1]
+    if r["ok"]:
+        return ["這一版他核可了，再改圖核可就不算了，所以沒有寫。要寫就先跟他講"]
+    p = next(x for x in L.pages if (x["ver"], x["q"]) == (r["ver"], r["q"]))
+    rows, nums_ = [], None
+    for it in p["items"]:
+        a = r["answers"].get(str(it["id"]))
+        if it.get("type") != "決定" or not a or unsure(a["a"]) or not (a["a"] or a["note"]):
+            continue
+        at = [it["line"]] if it.get("line") else []
+        if not at and it.get("list"):  # review.json 自己出的題，寫了是第幾條
+            if nums_ is None:
+                from read import Reader
+
+                nums_ = {q["no"]: q["id"] for q in reversed(undecided.listed(Reader(dxf, quiet=True))) if q["no"]}
+            many = it["list"] if isinstance(it["list"], list) else [it["list"]]
+            at = [[str(n), nums_[str(n)]] for n in many if str(n) in nums_]
+        rows += [
+            (n, h, undecided.wording(a, it.get("answers", [])), f"{r['by'] or '審圖的人'} {r['time'][:10]}")
+            for n, h in at
+        ]
+    if not rows:
+        return ["回覆裡沒有圖上待決定的那幾條，沒有東西要寫"]
+    import marks
+
+    was, J = marks.code(dxf), marks.List(dxf)
+    out = undecided.write(dxf, rows)
+    if J.items and J.base == was:  # 寫決定不是在改他交代的事，從寫好的這一版開始比，才不會被當成已經改了
+        J.base = marks.keep(dxf)
+        J.save()
+    return out
 
 
 def main_record(argv=None):

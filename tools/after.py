@@ -50,13 +50,18 @@ def written(e):
 
 
 def tokens(s):
-    """{怎麼寫: (數字, 單位) 或 代號}。1、2 這種太短的不算，到處都是；日期也不算，每張圖都有。"""
+    """{怎麼寫: (數字, 單位) 或 代號}。1、2 這種太短的不算，到處都是，前面有 φ 的才算；日期也不算，每張圖都有。"""
     s = DATE.sub(" ", norm(s))
-    T = {m[0].strip(): (float(m[1]), m[2] or "") for m in AMOUNT.finditer(s) if "." in m[1] or len(m[1]) >= 3}
+    T = {}
+    for m in AMOUNT.finditer(s):
+        if "." in m[1] or len(m[1]) >= 3:
+            T[m[0].strip()] = (float(m[1]), m[2] or "")
+        elif s[: m.start()].rstrip().endswith("φ"):
+            T["φ" + m[0].strip()] = (float(m[1]), m[2] or "", "φ")
     return T | {m[0]: m[0] for m in CODE.finditer(s)}
 
 
-worth = lambda t: t if isinstance(t, str) else round(t[0] * UNIT[t[1]], 9)  # 0.3 m 和 30 cm 是同一個數
+worth = lambda t: t if isinstance(t, str) else (*t[2:], round(t[0] * UNIT[t[1]], 9))  # 0.3 m 和 30 cm 是同一個數
 
 
 def left(a, b, c, path):
@@ -124,8 +129,10 @@ def search(R, gone, mine):
         L = (
             [x for _, X in R.again({"text": t, "id": -1, "parent": -1}) for x in X]
             if isinstance(t, str)
-            else R.equal(*t)
+            else R.equal(*t[:2])
         )
+        if len(t) == 3 and not isinstance(t, str):  # φ12：別的 12 cm 不是在講孔徑
+            L = [x for x in L if worth(t) in {worth(v) for v in tokens(x["text"] or "").values()}]
         L = [x for x in L if x["handle"] not in mine and x["sub"] not in mine]
         L = list({x["sub"]: x for x in L}.values())  # 同一個圖塊插很多次，只算一次
         if L:

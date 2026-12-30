@@ -33,7 +33,7 @@ def text(s, t, x, y, h=0.3, **k):
 
 
 def sheet(d, name, at, n, title):
-    """一張 A3，視窗對著 at，1:n，圖名寫在視窗下面。"""
+    """一張 A3，視埠對著 at，1:n，圖名寫在視埠下面。"""
     p = d.layouts.new(name)
     p.page_setup(size=(420, 297), margins=(0, 0, 0, 0), units="mm")
     p.add_viewport((210, 160), (380, 240), at, 240 * n / 1000)

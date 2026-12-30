@@ -7,15 +7,16 @@
 對照表以「人確認」那一欄為準。「可以關掉」「不是平面」的圖層凍結，「不用」的刪掉，看不懂的留著。
 存完會讀回來，跟原圖比留下的線有沒有少或移位。"""
 
-import argparse, csv, math, sys
+import argparse, csv, io, math, sys
 from collections import Counter
 from pathlib import Path
 import numpy as np
 from ezdxf import xref
-import domain
+import dim_fix, domain  # noqa: F401　dim_fix：存出來的換行兩種電腦一樣
 from base_map import KIND, UNIT, sheets, switch
 from flat import flat
 from handoff_check import layer_of, read, unknown
+from records import wording
 
 
 def fit(pairs, k):
@@ -47,7 +48,7 @@ def clean(src, table, out, unit=0, sheet=0, show=(), only=(), dark=()):
     switch(domain.load(near=src))
     m = doc.modelspace()
     B = flat(doc, m)
-    rows = list(csv.DictReader(open(table, encoding="utf-8-sig")))
+    rows = list(csv.DictReader(io.StringIO(wording(table))))
     kind = {r["原圖層"]: r["人確認"].strip() or r["看起來是"] for r in rows}
     hide = {l for l, k in kind.items() if KIND.get(k, ("",))[0] in ("可以關掉", "不是平面，不要用")}
     drop = {l for l, k in kind.items() if k == "不用" or only and l not in only}
@@ -145,9 +146,9 @@ def cli(argv=None):
     if lost:
         print("帶不走的物件：" + "、".join(f"{t} {n} 個" for t, n in lost.items()))
     print("核對：" + ("留下的線跟原圖一條不差" if not bad else "**有不同** " + "；".join(bad[:6])))
-    import shutil
+    import outfit
 
-    if shutil.which("dotnet"):
+    if outfit.runtime()[0]:
         import dwg
 
         w = Path(a.out).with_suffix(".dwg")
@@ -158,7 +159,9 @@ def cli(argv=None):
         )
         bad += no
     else:
-        print("沒有 .NET，沒存 DWG。請用 AutoCAD 開 DXF 另存成同名的 DWG，外部參照才看得到")
+        print(
+            f"沒有 .NET，沒存 DWG，AutoCAD 會看不到外部參照。{outfit.how('.NET')}，或用 AutoCAD 開 DXF 另存成同名的 DWG"
+        )
     if a.pair:
         s = UNIT[u or 6][1]
         P = [tuple(float(v) for v in p.replace("=", ",").split(",")) for p in a.pair]

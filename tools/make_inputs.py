@@ -30,7 +30,7 @@ for s in range(0, 201, 20):
     if s == 80:
         r -= 1.0  # 藏的矛盾：右岸測點少 1 m
     rows.append([s, f"{e:.3f}", f"{n:.3f}", f"{l:.2f}", f"{r:.2f}", f"{inv:.2f}"])
-with open(R / "02_channel/input/survey.csv", "w", newline="") as f:
+with open(R / "02_channel/input/survey.csv", "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f)
     w.writerow("sta e n left_bank right_bank invert".split())
     w.writerows(rows)
@@ -53,11 +53,11 @@ for x in np.arange(-4, 69, 6):
     for y in np.arange(-4, 65, 6):
         a, b = x + rng.uniform(-1.5, 1.5), y + rng.uniform(-1.5, 1.5)
         pts.append((a, b, z(a, b) + rng.normal(0, 0.03)))
-with open(R / "03_detention/input/topo.csv", "w", newline="") as f:
+with open(R / "03_detention/input/topo.csv", "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f)
     w.writerow("xyz")
     w.writerows([f"{v:.2f}" for v in p] for p in pts)
-with open(R / "03_detention/input/boundary.csv", "w", newline="") as f:
+with open(R / "03_detention/input/boundary.csv", "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f)
     w.writerow("xy")
     w.writerows([(2, 2), (57, 1), (58, 30), (54, 56), (6, 58), (1, 32)])

@@ -131,7 +131,7 @@ def changed(o, n, tol):
 
 
 def windows(lay):
-    """每個視窗：模型換成圖紙的算法、看得到的範圍、凍結的圖層。"""
+    """每個視埠：模型換成圖紙的算法、看得到的範圍、凍結的圖層。"""
     for v, s, _ in vports(lay):
         f, _, w = facing(v)
         c = v.dxf.center
@@ -264,7 +264,7 @@ def mark(a, b, rev):
             continue
         items.append(((n or o)[0], o and o[1], n and n[1]))
     if vp := [w for h, (w, e, s) in B.items() if e.dxftype() == "VIEWPORT" and h in A and A[h][2] != s]:
-        note.append(f"視窗改了，沒有圈：{'、'.join(dict.fromkeys(vp))}")
+        note.append(f"視埠改了，沒有圈：{'、'.join(dict.fromkeys(vp))}")
     use = Counter(e.dxf.name for l in db.layouts for e in l.query("INSERT"))
     found = []
     for where, o, n in items:
@@ -453,7 +453,7 @@ def cli(argv=None):
         if re.fullmatch(r"v\d+", a) and not Path(a).is_file():
             if not V:
                 raise vault.Stop(f"{b.name} 還沒有存過版本，沒有 {a}。改之前的圖請直接給檔名")
-            a = V.export(V.rev(a)[0], str(b.relative_to(V.dir)), Path(t, "前"))
+            a = V.export(V.rev(a)[0], vault.rel(b, V.dir), Path(t, "前"))
         d, out, note = mark(a, b, p.rev)
         print(report(out, note, p.rev))
         if out:

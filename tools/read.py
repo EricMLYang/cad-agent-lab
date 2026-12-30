@@ -21,8 +21,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import domain, xrefs
+from han import trad
 from index import CACHE, SCHEMA, Index, norm, tight
-from records import Bad
+from records import Bad, gone, rel
 
 ZH = {
     "ACAD_TABLE": "表格",
@@ -43,7 +44,7 @@ ZH = {
     "HATCH": "填充",
     "SOLID": "填色",
     "POINT": "點",
-    "VIEWPORT": "視窗",
+    "VIEWPORT": "視埠",
     "IMAGE": "圖片",
     "WIPEOUT": "遮罩",
 }
@@ -181,7 +182,9 @@ class Reader:
         )
         s.views = [(sh["name"], v) for sh in s.sheets for v in sh["views"]]
         s._bub = s.m.get("grid_rows", [])
-        s._mark = s._warp = s._at = None
+        s._mark = s._warp = s._at = s._leads = s._tables = None
+        s.untabled = False
+        s._ruled = {}
 
     def rows(s, where="1", *a):
         return s.I.sql(f"select * from obj where {where}", *a)
@@ -226,7 +229,7 @@ class Reader:
         )
 
     def printed(s, r):
-        """印在哪幾張：[(圖名, 圖紙 x, y)]。中心不在視窗裡，但有一段在裡面的也算，位置用看得到的那一段。"""
+        """印在哪幾張：[(圖名, 圖紙 x, y)]。中心不在視埠裡，但有一段在裡面的也算，位置用看得到的那一段。"""
         if r["space"] != "Model":
             return [(r["space"], r["x"], r["y"])] if r["x"] is not None else []
         out = []
@@ -248,7 +251,7 @@ class Reader:
             B = np.c_[s.to_paper(v, G[:, 2], G[:, 3])]
             d = B - A
             t0, t1 = np.zeros(len(A)), np.ones(len(A))
-            for i, lo, hi in ((0, b[0], b[2]), (1, b[1], b[3])):  # 每條線段留在視窗裡的那一段
+            for i, lo, hi in ((0, b[0], b[2]), (1, b[1], b[3])):  # 每條線段留在視埠裡的那一段
                 z = np.where(abs(d[:, i]) < 1e-12, 1e-12, d[:, i])
                 p, q = (lo - A[:, i]) / z, (hi - A[:, i]) / z
                 t0, t1 = np.maximum(t0, np.minimum(p, q)), np.minimum(t1, np.maximum(p, q))
@@ -258,7 +261,7 @@ class Reader:
         return out
 
     def unseen(s, rows):
-        """模型裡的這些物件，哪些每個視窗都印不出來。外框離每個視窗都遠的一次算完，碰得到視窗的才一個一個細看：27 萬個物件從一分多鐘變成一兩秒，答案一樣。"""
+        """模型裡的這些物件，哪些每個視埠都印不出來。外框離每個視埠都遠的一次算完，碰得到視埠的才一個一個細看：27 萬個物件從一分多鐘變成一兩秒，答案一樣。"""
         if not rows:
             return []
         P = np.array(
@@ -272,7 +275,7 @@ class Reader:
         sure, on = np.zeros(len(P), bool), np.array([bool(r["vis"]) for r in rows])
         layer = np.array([r["layer"].lower() for r in rows])
         for _, v in s.views:
-            X, Y = s.to_paper(v, P[:, 0], P[:, 1])  # 中心就在視窗裡、圖層也開著的，一定印得出來，不用細看
+            X, Y = s.to_paper(v, P[:, 0], P[:, 1])  # 中心就在視埠裡、圖層也開著的，一定印得出來，不用細看
             w = v["box"]
             sure |= (
                 on
@@ -287,7 +290,7 @@ class Reader:
                 cx,
                 cy,
             )
-            c, n = math.cos(t), math.sin(t)  # 視窗四個角在模型裡的位置，跟 to_paper 反過來
+            c, n = math.cos(t), math.sin(t)  # 視埠四個角在模型裡的位置，跟 to_paper 反過來
             q = np.c_[u[:, 0] * c + u[:, 1] * n, u[:, 1] * c - u[:, 0] * n] + v["target"][:2]
             near |= ((lo <= q.max(0) + 1e-6) & (hi >= q.min(0) - 1e-6)).all(1)
         return [r for r, k, yes in zip(rows, near, sure) if not yes and (not k or not s.printed(r))]
@@ -299,7 +302,7 @@ class Reader:
         return a + c + "方" if a + c else "中間"
 
     def scales(s, sh):
-        """這張圖紙每個視窗的比例，1 比多少。"""
+        """這張圖紙每個視埠的比例，1 比多少。"""
         return [1000 * s.k / (v["scale"] * sh.get("mm", 1)) for v in sh["views"]]
 
     def block(s, x, y):
@@ -374,7 +377,7 @@ class Reader:
                 if P
                 else "圖層關著，印不出來"
                 if not r["vis"]
-                else "**印不出來**（在每個視窗外面，或圖層被凍結）"
+                else "**印不出來**（在每個視埠外面，或圖層被凍結）"
             )
         else:
             w = (
@@ -400,6 +403,35 @@ class Reader:
         )
 
     # ---- 位置的寫法 → 物件、範圍 ----
+    def things(s):
+        """這張圖的圖說（tools/things.py）：有哪些東西、小圖、圖塊、表。"""
+        import things
+
+        return things.read(s)
+
+    def figure(s, q):
+        """說的是一張圖紙裡的哪個小圖：「A-A 剖面圖」、「箱涵配筋圖 2」、「平面圖@D-03」。不是就回 None。"""
+        q, _, on = q.partition("@")
+        if not re.search(r"圖|剖面|斷面|立面|平面|大樣|放大|^(\w)-\1$|(?i:plan|section|detail|elev)", trad(q)):
+            return None
+        sh = s.sheet(on) if on else None
+        H = [
+            g for g in s.things()["figs"] if tight(trad(q)) == tight(g["name"]) and (not sh or g["space"] == sh["name"])
+        ]
+        if len(H) != 1:
+            return None
+        g = H[0]
+        if g["space"] == "Model":
+            return {"rows": [], "box": list(g["box"]), "say": f"小圖「{g['name']}」", "fig": g}
+        sh = next(x for x in s.sheets if x["name"] == g["space"])
+        return {
+            "rows": [],
+            "sheet": sh,
+            "paper": list(g["box"]),
+            "say": f"{sh['name']} 的小圖「{g['name']}」",
+            "fig": g,
+        }
+
     def place(s, q, geo=False):
         """{"rows": 物件, "pt" 或 "box" 或 "sheet", "say": 是什麼}。geo：要的是實際的線不是字，說「地界」就給地界線。"""
         q = q.strip()
@@ -480,6 +512,8 @@ class Reader:
             B, n = sh["box"], sh["scale"] / 1000 / s.k
             at = [(B[i % 2] + B[i % 2 + 2]) / 2 + (x - sh["size"][i % 2] / 2) * n for i, x in enumerate(v)]
             return {"rows": [], "box": at, "say": say}
+        if g := s.figure(q):
+            return g
         if (sh := s.sheet(q)) and not (geo and tight(q) != tight(sh["name"]) and s.loose(sh, q)):
             return {"rows": [], "sheet": sh, "say": sh["name"]}
         if geo:
@@ -521,7 +555,7 @@ class Reader:
         same = [r for r in same if r["space"] == "Model"] or same  # 圖框、圖紙上的說明不能拿來量模型裡的東西
         aim, lead, words = {}, [], []
         for r in same:
-            if r["kind"] in ("MULTILEADER", "LEADER") and (T := s.tip(r)):  # 引線講的是它指著的東西，不是那行字
+            if s.led(r) and (T := s.tip(r)):  # 引線講的是它指著的東西，不是那行字
                 aim |= {c["id"]: c for c in T}
                 lead.append(r)
             elif s.word(r):
@@ -555,7 +589,7 @@ class Reader:
         return {b["name"]} if (b := s.block(x, y)) else set()
 
     def warps(s):
-        """直的放大過的那幾塊：{第幾個視窗，或圖塊名: 幾倍}。縱斷面常畫成「橫 1:300，縱 1:50」，直的量出來不是真的高差。
+        """直的放大過的那幾塊：{第幾個視埠，或圖塊名: 幾倍}。縱斷面常畫成「橫 1:300，縱 1:50」，直的量出來不是真的高差。
         同一張圖上還有平面、詳圖，只算橫的比例對得上、離這行字最近的那一塊；寫在圖框裡的算整張。"""
         if s._warp is None:
             s._warp, s._zoom = {}, 1
@@ -811,6 +845,10 @@ class Reader:
                 return R
         raise Lost(f"沒有 #{h} 這個物件。可能已經刪掉了，或是別張圖的編號")
 
+    def real(s, n):
+        """圖塊真正的名字：動態圖塊存檔時叫 *U48，圖塊表的附註記著原來叫什麼。"""
+        return s.m.get("real", {}).get(n, n)
+
     # ---- 說出來 ----
     def name(s, r, more=True):
         z = "表格" if (r["name"] or "").startswith("*T") else ZH.get(r["kind"], r["kind"])
@@ -818,7 +856,11 @@ class Reader:
         x = json.loads(x) if isinstance(x, str) else x
         return (
             f"{s.tag(r)} {z}"
-            + (f" {r['name']}" if r["kind"] == "INSERT" and not r["name"].startswith("*T") else "")
+            + (
+                f" {r['name']}" + (f"（{n}）" if (n := s.real(r["name"])) != r["name"] else "")
+                if r["kind"] == "INSERT" and not r["name"].startswith("*T")
+                else ""
+            )
             + (f"「{clip(r['text'])}」" if r["text"] else "")
             + (f" {ln(r['len'] * s.k)}" if more and r["kind"] in PATHS and r["len"] else "")
             + (f" 半徑 {ln(r['r'] * s.k)}" if more and r["kind"] == "CIRCLE" and r["r"] else "")
@@ -859,8 +901,38 @@ class Reader:
         }
 
     # ---- 找 ----
+    def leads(s):
+        """舊式引線（LEADER）只是一條線，字是另外一個物件，檔案裡多半沒寫誰配誰：線尾旁邊最近的那個字就是它的。
+        回傳 ({字的 id: [引線…]}, {引線的 id: 字})。"""
+        if s._leads is None:
+            s._leads = {}, {}
+            of = defaultdict(list)
+            [of[l["space"]].append(l) for l in s.rows("kind = 'LEADER' and n > 0")]
+            for sp, L in of.items():
+                T = s.rows("space = ? and kind in ('TEXT', 'MTEXT') and n > 0 and h > 0 and vis = 1", sp)
+                if not T:
+                    continue
+                B = np.array([(t["x0"], t["y0"], t["x1"], t["y1"], t["h"]) for t in T], float).T
+                for l in L:
+                    x, y = s.seg(l)[-1, 2:]
+                    d = np.hypot(
+                        np.maximum(0, np.maximum(B[0] - x, x - B[2])), np.maximum(0, np.maximum(B[1] - y, y - B[3]))
+                    )
+                    if d[i := int((d / B[4]).argmin())] <= 1.2 * B[4][i]:
+                        s._leads[0].setdefault(T[i]["id"], []).append(l)
+                        s._leads[1][l["id"]] = T[i]
+        return s._leads
+
+    def led(s, r):
+        """有引線的字：引線自己帶著字，或旁邊有一條舊式引線。"""
+        return r["kind"] in ("MULTILEADER", "LEADER") or r["id"] in s.leads()[0]
+
     def tip(s, r):
         """引線箭頭指著誰。不會印在同一張圖上的不算；剖面線、軸線、尺寸剛好穿過去的，有別的就不選。"""
+        if r["kind"] in TEXTS:
+            return list({c["id"]: c for l in s.leads()[0].get(r["id"], []) for c in s.tip(l)}.values())
+        if r["kind"] == "LEADER" and (t := s.leads()[1].get(r["id"])):
+            r = {**r, "h": t["h"]}
         x = json.loads(r["extra"]) if isinstance(r["extra"], str) else r["extra"] or {}
         P = x.get("箭頭") or ([[r["x"], r["y"]]] if r["kind"] == "LEADER" else [])
         out = []
@@ -921,7 +993,10 @@ class Reader:
                     if (k := rank(r["norm"])) is not None:
                         hits[r["id"]] = {**r, "rank": k, "by": "字"}
             for (n,) in s.I.db.execute("select distinct name from obj where kind = 'INSERT'").fetchall():
-                if n and (k := rank(norm(n))) is not None:
+                L = [
+                    rank(norm(w)) for w in (n and s.real(n), s.D.blocks.get(s.real(n))) if w
+                ]  # 名字，和看過以後記下來的「這是馬桶」
+                if (k := min((v for v in L if v is not None), default=None)) is not None:
                     [
                         hits.setdefault(r["id"], {**r, "rank": k + 1, "by": "圖塊名"})
                         for r in s.rows("kind = 'INSERT' and name = ? limit 400", n)
@@ -994,7 +1069,7 @@ class Reader:
             had = {r["id"] for r in R}
             out["alike"] = [r for r in s.equal(*v) if r["id"] not in had]
         for r in out["hits"][:40]:
-            if r["kind"] in ("MULTILEADER", "LEADER"):
+            if s.led(r):
                 r["points_at"] = [s.name(c) for c in s.tip(r)]
         if not R and q:
             out["like"] = s.like(q)
@@ -1052,11 +1127,12 @@ class Reader:
         if not p["rows"]:
             if "pt" not in p:
                 raise Lost("what 要指到一個東西或一點")
-            N = s.near(q, 1.0, 8)["hits"]
+            N, (x, y) = s.near(q, 1.0, 8)["hits"], p["pt"]
             return {
                 "at": p["pt"],
                 "where": s.where(
-                    {"x": p["pt"][0], "y": p["pt"][1], "space": "Model", "vis": 1, "layer": "", "text": None}
+                    {k: v for k, v in zip(("x", "y", "x0", "y0", "x1", "y1"), (x, y) * 3)}
+                    | {"id": "", "space": "Model", "ref": None, "vis": 1, "layer": "", "text": None, "a": 0, "n": 0}
                 ),
                 "inside": s.holds(*p["pt"]),
                 "near": N,
@@ -1069,6 +1145,13 @@ class Reader:
         tol = max(0.005 / s.k, 1e-6)
         L = s.layers().get(r["layer"], {})
         out = {"row": r, "others": len(p["rows"]) - 1, "layer": L, "extra": x}
+        import things
+
+        T = s.things()
+        if card := [t for t in T["things"] if tight(t["name"]) == tight(q)]:
+            out["thing"] = card
+        elif not r["ref"]:
+            out["whose"] = things.whose(T, s.tag(r))[:4]
         if r["parent"] and not r["ref"]:
             out["uses"] = s.I.db.execute(
                 "select count(*) from obj where kind = 'INSERT' and ref is null and name = ?",
@@ -1081,9 +1164,12 @@ class Reader:
                 else [G[:, [0, 2]].min(), G[:, [1, 3]].min(), G[:, [0, 2]].max(), G[:, [1, 3]].max()]
             )
             t = 0.05 / s.k
+            if r["kind"] in ("LINE", "LWPOLYLINE", "POLYLINE") and len(G) <= 12:
+                P = [G[0, :2], *G[:, 2:]]
+                out["corners"] = [[round(float(a), 4) for a in c] for c in (P[:-1] if r["closed"] else P)]
             if r["kind"] not in (*TEXTS, "DIMENSION", "MULTILEADER", "LEADER"):
                 out["labels"] = [
-                    c
+                    s.leads()[1].get(c["id"], c)
                     for c in s.rows("space = ? and kind in ('MULTILEADER', 'LEADER')", r["space"])
                     for T in [json.loads(c["extra"]).get("箭頭") if c["extra"] else [[c["x"], c["y"]]]]
                     if T
@@ -1122,7 +1208,7 @@ class Reader:
                         if len(g := s.bare(c)) and p2s(e[None], g).min() < tol
                     ][:12]
             if r["kind"] in (*TEXTS, "MULTILEADER"):
-                out["points_at"] = s.tip(r) if r["kind"] == "MULTILEADER" else []
+                out["points_at"] = s.tip(r)
             if r["kind"] == "DIMENSION" and x.get("量的兩點"):
                 out["between"] = [s.touch(a, r["space"], tol * 2) for a in x["量的兩點"]]
             if r["kind"] not in TEXTS:
@@ -1312,7 +1398,7 @@ class Reader:
         if not p["rows"]:
             raise Lost("這附近沒有線可以走")
         r = p["rows"][0]
-        if r["kind"] in ("MULTILEADER", "LEADER") and (t := s.tip(r)):
+        if s.led(r) and (t := s.tip(r)):
             r = t[0]
         tol = 0.02 / s.k
         lay = r["layer"]
@@ -1458,6 +1544,9 @@ class Reader:
                 for a in json.loads(c["extra"])["箭頭"]
             ):
                 return clip(c["text"], 24)
+        for i, L in s.leads()[0].items():
+            if any(b[0] - t / 3 <= l["x"] <= b[2] + t / 3 and b[1] - t / 3 <= l["y"] <= b[3] + t / 3 for l in L):
+                return clip(s.get(i)["text"], 24)
         C = [
             (max(c["x0"] - b[2], b[0] - c["x1"], c["y0"] - b[3], b[1] - c["y1"], 0), c["text"])
             for c in s.rows(
@@ -1770,25 +1859,38 @@ class Reader:
             "loose": True,
         }
 
+    def ruled(s, sp):
+        """這個空間裡畫得出表格的線，一次讀好：(外框 4 欄, [(從第幾條, 幾條)])。一個字一個字問是不是在表格裡，才不會每次都掃整張圖。"""
+        if sp not in s._ruled:
+            L = s.I.db.execute(
+                "select x0, y0, x1, y1, a, n from obj where space = ? and n > 0 and kind in ('LINE', 'LWPOLYLINE', 'POLYLINE', 'INSERT') and x0 is not null",
+                (sp,),
+            ).fetchall()
+            s._ruled[sp] = np.array([l[:4] for l in L], float).reshape(-1, 4), [l[4:] for l in L]
+        return s._ruled[sp]
+
     def _table(s, sp, b, h, whole):
         pad = 0 if whole else 60 * h
-        R = s.rows(
-            "space = ? and n > 0 and kind in ('LINE', 'LWPOLYLINE', 'POLYLINE', 'INSERT') and x0 <= ? and x1 >= ? and y0 <= ? and y1 >= ?",
-            sp,
-            b[2] + pad,
-            b[0] - pad,
-            b[3] + pad,
-            b[1] - pad,
-        )
-        if not R:
+        B, at = s.ruled(sp)
+        near = (B[:, 0] <= b[2] + pad) & (B[:, 2] >= b[0] - pad) & (B[:, 1] <= b[3] + pad) & (B[:, 3] >= b[1] - pad)
+        if not near.any():
             return None
-        S = np.concatenate([s.seg(r) for r in R])
+        S = np.concatenate([s.I.seg[a : a + n] for a, n in (at[i] for i in np.flatnonzero(near))])
+        c = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+        far = lambda x0, y0, x1, y1: max(x0 - c[0], c[0] - x1, y0 - c[1], c[1] - y1, 0)
+        G = [(far(*box), hh, vv, box) for hh, vv, box in s._frames(S, h)]
+        G = [g for g in G if g[0] < 14 * h]
+        return s._cells(sp, h, *min(G, key=lambda g: g[0])[1:]) if G else None
+
+    @staticmethod
+    def _frames(S, h):
+        """這些線段裡，碰在一起的橫線和直線算同一張表：[(橫線, 直線, 外框)]。h 是字高，長短和碰不碰得到都跟它比。"""
         dx, dy = abs(S[:, 2] - S[:, 0]), abs(S[:, 3] - S[:, 1])
         e = 0.05 * h
         H = S[(dy < e) & (dx > 2 * h)]
         V = S[(dx < e) & (dy > 0.8 * h)]
         if len(H) < 3 or len(V) < 2:
-            return None
+            return []
         H = np.c_[(H[:, 1] + H[:, 3]) / 2, np.minimum(H[:, 0], H[:, 2]), np.maximum(H[:, 0], H[:, 2])]
         V = np.c_[(V[:, 0] + V[:, 2]) / 2, np.minimum(V[:, 1], V[:, 3]), np.maximum(V[:, 1], V[:, 3])]
         e = 0.3 * h
@@ -1806,21 +1908,17 @@ class Reader:
                 (H[:, 0] >= y0 - e) & (H[:, 0] <= y1 + e) & (H[:, 1] <= x + e) & (H[:, 2] >= x - e)
             ):
                 par[top(n + j)] = top(i)
-        G = defaultdict(list)
+        G, out = defaultdict(list), []
         [G[top(i)].append(i) for i in range(n + len(V))]
-        c = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
-        best = None
         for g in G.values():
             hh, vv = H[[i for i in g if i < n]], V[[i - n for i in g if i >= n]]
-            if len(hh) < 3 or len(vv) < 2:
-                continue
-            x0, x1, y0, y1 = hh[:, 1].min(), hh[:, 2].max(), hh[:, 0].min(), hh[:, 0].max()
-            d = max(x0 - c[0], c[0] - x1, y0 - c[1], c[1] - y1, 0)
-            if d < 14 * h and (best is None or d < best[0]):
-                best = (d, hh, vv, (x0, y0, x1, y1))
-        if best is None:
-            return None
-        _, hh, vv, box = best
+            if len(hh) >= 3 and len(vv) >= 2:
+                out.append((hh, vv, (hh[:, 1].min(), hh[:, 0].min(), hh[:, 2].max(), hh[:, 0].max())))
+        return out
+
+    def _cells(s, sp, h, hh, vv, box):
+        """框線 → 一格一格的字。"""
+        e = 0.3 * h
         uniq = lambda v: [float(a[0]) for a in np.split(np.sort(v), np.flatnonzero(np.diff(np.sort(v)) > e) + 1)]
         X, Y = uniq(np.r_[vv[:, 0], box[0], box[2]]), uniq(hh[:, 0])[::-1]
         T = s.rows(
@@ -1854,24 +1952,90 @@ class Reader:
         if len(rows) < 2 or len(keep) < 2:
             return None
         up = s.rows(
-            "space = ? and kind in ('TEXT', 'MTEXT') and y0 >= ? and y0 <= ? and x1 >= ? and x0 <= ? order by y0 limit 1",
+            "space = ? and kind in ('TEXT', 'MTEXT') and text is not null and y0 >= ? and y0 <= ? and x1 >= ? and x0 <= ? order by y0 limit 12",
             sp,
             box[3],
             box[3] + 6 * h,
             box[0],
             box[2],
         )
+        said = [u for u in up if re.search(r"[\u3400-\u9fff]{2}|[A-Za-z]{4}", u["text"])] or up[
+            :1
+        ]  # 表名旁邊的圖號「D-04」不是表名
+        title = min(said, key=lambda u: (round((u["y0"] - box[3]) / (2 * h)), -(u["h"] or 0)))["text"] if said else ""
+        if re.search(r"圖\s*$|(?i:PLAN|SECTION|ELEVATION)\s*$", title):  # 上面剛好是一張圖的圖名
+            title = ""
+        first = 0
+        if not title and len(rows) > 2 and sum(map(bool, rows[0])) == 1 and sum(map(bool, rows[1])) > 1:
+            title, first = next(filter(None, rows[0])), 1  # 表名寫在第一列，整列併成一格
         return {
-            "title": up[0]["text"] if up else "",
-            "rows": rows,
+            "title": title,
+            "rows": rows[first:],
             "cells": {  # 空的列和欄拿掉了，編號要跟著 rows 走
-                f"{line.index(i)},{keep.index(j)}": [q[3] for q in v]
+                f"{line.index(i) - first},{keep.index(j)}": [q[3] for q in v]
                 for (i, j), v in cells.items()
-                if i in line and j in keep
+                if i in line[first:] and j in keep
             },
             "box": list(map(float, box)),
             "space": sp,
         }
+
+    def tables(s):
+        """圖上用線畫的表，全部找出來，不用先知道表名。標題欄、平面圖上剛好圍成格子的線不算。"""
+        if s._tables is not None:
+            return s._tables
+        s._tables = []
+        for (sp,) in s.I.db.execute("select distinct space from obj where text is not null and ref is null").fetchall():
+            T = s.I.db.execute(
+                "select h, (x0 + x1) / 2, (y0 + y1) / 2 from obj where space = ? and h > 0 and vis = 1 and ref is null and kind in ('TEXT', 'MTEXT', 'ATTRIB') and x0 is not null",
+                (sp,),
+            ).fetchall()
+            _, at = s.ruled(sp)
+            if len(T) < 4 or not at:
+                continue
+            T = np.array([tuple(t) for t in T], float)
+            S = np.concatenate([s.I.seg[a : a + n] for a, n in at])
+            S = S[(abs(S[:, 2] - S[:, 0]) < 0.05 * T[:, 0].max()) ^ (abs(S[:, 3] - S[:, 1]) < 0.05 * T[:, 0].max())]
+            if len(S) > 40000:
+                s.untabled = True  # 太大，一張一張找要很久
+                continue
+            sizes = []
+            for h in np.sort(T[:, 0]):  # 差不多大的字算同一種，一種找一次
+                if not sizes or h > 1.35 * sizes[-1]:
+                    sizes.append(float(h))
+            for h in sizes[:8]:
+                for hh, vv, box in s._frames(S, h):
+                    x0, y0, x1, y1 = box
+                    n = int(((T[:, 1] > x0) & (T[:, 1] < x1) & (T[:, 2] > y0) & (T[:, 2] < y1)).sum())
+                    if n < 4 or any(
+                        t["space"] == sp and max(abs(a - b) for a, b in zip(t["box"], box)) < 2 * h for t in s._tables
+                    ):
+                        continue
+                    if (t := s._cells(sp, h, hh, vv, box)) and s._real(t):
+                        s._tables.append(t)
+        s._tables.sort(key=lambda t: (t["space"] == "Model", -t["box"][3], t["box"][0]))
+        return s._tables
+
+    @staticmethod
+    def _real(t):
+        """是真的表：大半的格子有字，一格只有一兩個字，也不是圖框的標題欄。"""
+        n = [len(v) for v in t["cells"].values()]
+        full = [sum(map(bool, r)) / len(r) for r in t["rows"]]
+        said = " ".join(c for r in t["rows"] for c in r)
+        title = sum(
+            w in said.replace(" ", "")
+            for w in ("工程名稱", "圖名", "圖號", "比例", "設計", "繪圖", "審核", "校核", "日期", "業主")
+        )
+        return (
+            len(n) >= 4
+            and len(n) >= 0.45 * len(t["rows"]) * len(t["rows"][0])
+            and sum(k > 4 for k in n) <= 0.2 * len(n)
+            and max(full) == 1
+            and sum(bool(re.search(r"[^\W\d_]", c)) for r in t["rows"] for c in r)
+            > 1  # 全是數字的：標高排成兩欄，不是表
+            and sum(p >= 0.5 for p in full) >= 0.6 * len(full)
+            and title < 3
+        )
 
     # ---- 全圖 ----
     def map(s, q=None):
@@ -1976,11 +2140,18 @@ class Reader:
             )
         if s.m.get("far"):
             out["odd"].append(f"{s.m['far']} 條線離圖很遠")
+        if not q:
+            import things
+
+            out["things"] = things.brief(s, T := s.things())
+            seen = {tight(g["name"]) for g in T["figs"]}  # 下面會列小圖，上面就不用再寫一次
+            for x in out["sheets"]:
+                x["says"] = [t for t in x["says"] if tight(t) not in seen and tight(t) not in tight(x["name"])]
         if h := [l for l, i in L.items() if not i["on"]]:
             out["odd"].append(f"關著或凍結的圖層 {len(h)} 個：{'、'.join(h[:5])}")
         inner = "space = 'Model' and vis = 1 and parent is null and ref is null and x is not null"
         if o := sum(not s.block(r["x"], r["y"]) for r in s.unseen(s.rows(inner))) if s.views else 0:
-            out["odd"].append(f"模型裡有 {o} 個物件印不出來（在每個視窗外面，或圖層在視窗裡凍結）")
+            out["odd"].append(f"模型裡有 {o} 個物件印不出來（在每個視埠外面，或圖層在視埠裡凍結）")
         L = [b["box"] for b in s.sheets if b["space"] == "Model"]
         if L and not s.views and (h := s.rows(inner + " and x0 is not null")):
             C = np.array([((r["x0"] + r["x1"]) / 2, (r["y0"] + r["y1"]) / 2) for r in h])
@@ -2041,7 +2212,7 @@ def ink(c):
 
 def look(R, q=None, mark=(), px=1092, out=None, pad=None, gray=False):
     """切一張小圖。q 是位置（不給就是全圖）；給圖名就照圖紙的樣子畫。mark 的每一個會標上紅色號碼。"""
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageChops, ImageDraw
     from PIL.PngImagePlugin import PngInfo
     from base_map import font
     from ezdxf_fix import small
@@ -2073,7 +2244,7 @@ def look(R, q=None, mark=(), px=1092, out=None, pad=None, gray=False):
     seg = R.I.seg
 
     def draw(space, v):
-        """一個視窗（或模型本身）。A 是坐標 → 像素。"""
+        """一個視埠（或模型本身）。A 是坐標 → 像素。"""
         if v is None:
             A = np.array([[k * z, 0, (edge - box[0] * k) * z], [0, -k * z, (H + box[1] * k) * z]])
             rect = (edge * z, 0, (edge + W) * z, H * z)
@@ -2195,8 +2366,9 @@ def look(R, q=None, mark=(), px=1092, out=None, pad=None, gray=False):
                 y,
                 json.loads(more)["行"] if more and '"行"' in more else None,
             )
-        if v:
-            im.paste(part, (int(rect[0]), int(rect[1])))
+        if v:  # 視埠跟 CAD 一樣是透明的：壓在上面的圖名、隔壁的視埠都還看得到
+            x, y = int(rect[0]), int(rect[1])
+            im.paste(ImageChops.darker(im.crop((x, y, x + part.size[0], y + part.size[1])), part), (x, y))
 
     [draw(sp, v) for sp, v in panes]
     tags = []
@@ -2268,7 +2440,7 @@ def look(R, q=None, mark=(), px=1092, out=None, pad=None, gray=False):
     im.save(o, optimize=True, pnginfo=meta)
     if not out:
         [
-            x.unlink() for x in sorted(o.parent.glob("*.png"), key=lambda x: -x.stat().st_mtime)[60:]
+            gone(x) for x in sorted(o.parent.glob("*.png"), key=lambda x: -x.stat().st_mtime)[60:]
         ]  # 自己切的只留最近 60 張
     seen = {}
     [seen.setdefault(n, r) for n, r in tags]
@@ -2408,11 +2580,14 @@ def write(im, d, R, A, off, big, t, h, rot, x0, y0, x1, y1, fonts, font, l, x, y
 def say(R, verb, r):
     k = R.k
     out = []
-    L = lambda q, n=99: [
-        f"  {R.line(x, f'｜{ln(x["dist_m"])}' if 'dist_m' in x else '')}"
-        + ("".join(f"\n      箭頭指著 {t}" for t in x.get("points_at", [])))
-        for x in q[:n]
-    ]
+    L = lambda q, n=None: (
+        [
+            f"  {R.line(x, f'｜{ln(x["dist_m"])}' if 'dist_m' in x else '')}"
+            + ("".join(f"\n      箭頭指著 {t}" for t in x.get("points_at", [])))
+            for x in q[:n]
+        ]
+        + ([f"  …還有 {len(q) - n} 個"] if n and len(q) > n else [])
+    )
     if verb == "map":
         out += [
             f"{r['file']}（{r['mb']} MB，{r['version']}，雜湊 {r['sha']}）單位：{r['unit']}。{r['objects']:,} 個物件（圖塊拆開後），最上層 {r['top']:,}："
@@ -2432,6 +2607,8 @@ def say(R, verb, r):
         ]
         if r.get("axes"):
             out += ["", "軸線：" + "；".join(r["axes"])]
+        if r.get("things"):
+            out += ["", "裡面有什麼（細節用 things、blocks、table 看）："] + [f"  {x}" for x in r["things"]]
         out += ["", "圖層是什麼（程式猜的，「？」是沒把握）："] + [
             f"  {c}："
             + "、".join(
@@ -2473,9 +2650,18 @@ def say(R, verb, r):
     elif verb == "what":
         x = r["row"]
         o = r["layer"]
+        import things
+
+        for t in r.get("thing", []):
+            out += [*things.tell_one(R, t, also=False), ""]
         out += [
             R.line(x),
         ]
+        for t, K in r.get("whose", []):
+            out.append(
+                f"  這是{t['kind'] if t['kind'] != '設計數字' else ''} {t['name']} 的"
+                + (f"：{'、'.join(K[:6])}" if K else "").rstrip()
+            )
         up = R.get(x["parent"]) if x["parent"] else None
         if x["ref"]:
             out.append(f"  在底圖 {x['ref']} 裡，這張圖改不到，要去原檔改")
@@ -2504,6 +2690,11 @@ def say(R, verb, r):
             f"量到 {f(x['val'])}（圖的單位）" if x["val"] is not None else "",
         ]
         out.append("  " + "、".join(g for g in G if g)) if any(G) else 0
+        out += (
+            [f"  {'兩端' if x['kind'] == 'LINE' else '角點'}：{'、'.join(pt(*c) for c in r['corners'])}"]
+            if r.get("corners")
+            else []
+        )
         e = r["extra"]
         out += [f"  屬性：{'、'.join(f'{a}={b}' for a, b in e['屬性'].items())}"] if e.get("屬性") else []
         out += [f"  **數字是手打的**：「{e['手打的字']}」"] if e.get("手打的字") else []
@@ -2662,6 +2853,16 @@ def say(R, verb, r):
             )
         if R.m.get("page") and "said" not in r:
             out.append(f"  **{R.paper()}**" if not r.get("warp") else f"  {R.paper()}（上面實際的已經乘好了）")
+    elif verb == "table" and "tables" in r:
+        out.append(f"{len(r['tables'])} 張用線畫的表" + ("（看一張：table 圖 表名或編號）" if r["tables"] else ""))
+        for t in r["tables"]:
+            head = "、".join(clip(c, 12) for c in t["rows"][0] if c)
+            one = R.get(next(iter(t["cells"].values()))[0])
+            out.append(
+                f"  {clip(t['title'], 30) or '（沒有表名）'}　{len(t['rows'])} 列 {len(t['rows'][0])} 欄：{clip(head, 70)}｜{R.where(one).split('，')[0]}｜{R.tag(one)}"
+            )
+        if r["big"]:
+            out.append("  這張圖太大，模型裡的表**沒有先找**；知道表名的話直接給：table 圖 表名")
     elif verb == "table":
         out += (
             (
@@ -2796,7 +2997,7 @@ def folder(path, verb, ask, limit=5):
     small = [p for p in F if p not in big]
     jobs = lambda P: [(str(p), verb, ask) for p in P]
     got = dict(zip(big, map(one_file, jobs(big)))) | dict(zip(small, spread(one_file, jobs(small), least=4)))
-    out = {"folder": str(path), "files": [{"file": str(p.relative_to(path)), **got[p]} for p in F], "notes": []}
+    out = {"folder": str(path), "files": [{"file": rel(p, path), **got[p]} for p in F], "notes": []}
     ok = [x for x in out["files"] if "error" not in x]
     S = defaultdict(list)
     [S[x["sha"]].append(x) for x in ok]
@@ -2854,10 +3055,10 @@ WHAT = {  # 指令：要給什麼、一句話
     "in": ("範圍", "這個範圍裡面有什麼、什麼跨出去了"),
     "trace": ("位置", "沿著線走到底：經過哪些、總長、每個接點叫什麼"),
     "measure": ("位置 [位置]", "一個：多大，圖上寫的和畫出來的都給；兩個：離多遠、最近的兩點、坡度"),
-    "table": ("表名或表裡的字", "把圖上的表格讀成表"),
+    "table": ("[表名或表裡的字]", "把圖上的表格讀成表。不給表名就列出有哪些表"),
     "look": ("[位置]", "切一張小圖來看，有坐標尺"),
     "layers": ("", "每個圖層有幾個物件、是什麼"),
-    "sql": ('"select …"', "直接查索引。只有一張表 obj，一列一個物件"),
+    "sql": ('"select …"', "直接查索引。只有一張表 obj，一列一個物件。畫面上最多列 200 列，要全部就加 --json"),
 }
 VERBS = tuple(WHAT)
 OPTIONS = {  # 選項：哪些指令能用、說明、其他設定
@@ -2909,7 +3110,7 @@ def main(argv):
     v = vars(a)
     q = " ".join(a.q)
     try:
-        if a.verb in ("what", "near", "in", "trace", "measure", "table", "sql") and not q:
+        if a.verb in ("what", "near", "in", "trace", "measure", "sql") and not q:
             raise Lost(
                 f"{a.verb} 後面要給{WHAT[a.verb][0].split()[0]}，例如 #2D7。看用法：python cad.py {a.verb} --help"
             )
@@ -2936,7 +3137,7 @@ def main(argv):
             "in": lambda: R.inside(q, kind=a.kind, layer=a.layer, **lim),
             "trace": lambda: R.trace(q, a.any_layer),
             "measure": lambda: R.measure(*a.q[:2]),
-            "table": lambda: R.table(q),
+            "table": lambda: R.table(q) if q else {"tables": R.tables(), "big": R.untabled},
             "look": lambda: album(R, a.px, a.out) if a.all else look(R, q or None, a.mark, a.px, a.out, a.pad),
             "layers": R.layers,
             "sql": lambda: R.I.sql(q),

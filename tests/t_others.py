@@ -29,7 +29,7 @@ def new(unit=6, ver="R2018"):
 
 
 def paper(d, n=100, k=1000):
-    """一張 A3，視窗對著模型的原點，1:n。k 是模型一單位等於幾公釐。"""
+    """一張 A3，視埠對著模型的原點，1:n。k 是模型一單位等於幾公釐。"""
     l = d.layout("Layout1")
     l.page_setup(size=(420, 297), margins=(0, 0, 0, 0), units="mm")
     h = 260 * n / k

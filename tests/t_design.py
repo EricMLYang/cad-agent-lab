@@ -259,7 +259,8 @@ def one(k):
     d.mkdir()
     run_ = R / "cases" / case
     [shutil.copy(f, d) for f in [run_ / "draw.py", *run_.glob("base_*.dxf"), *(d.parent / "input").glob("*.csv")]]
-    [(top / n).symlink_to(R / n) for n in ("tools", "common", "domains")]
+    for n in ("tools", "common", "domains"):
+        shutil.copytree(R / n, top / n, ignore=shutil.ignore_patterns("__pycache__", "bin", "obj"))
     for f, L in ((d / "draw.py", pat), (d.parent / "input/brief.md", req)):
         s = f.read_text(encoding="utf-8")
         for a, b in L:

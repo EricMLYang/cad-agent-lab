@@ -1,10 +1,11 @@
 """新畫的排水有沒有撞到別的東西：坡面、建物、地下室、圍牆、建築線、其他管線，有沒有跑出地界。
 平常跑 cad.py check 就會查；只跑這一項：python tools/clash_check.py 圖.dxf [--map 圖層對照.csv] [--new 圖層名稱的一部分,…]
 底圖掛成外部參照的，會自己照掛的位置和比例讀進來；圖層是什麼看 --map，以「人確認」那一欄為準。
+圖層是什麼：對照表說的先算，再看圖層名稱，再看圖層上寫了什麼字。都看不出來、又跟我們的溝交叉的，會列出來請人看，不會跳過不講。
 報「撞到」的要改圖，或在圖上寫清楚為什麼可以；「要確認」的一處一處看。只比平面，不管高低。"""
 
-import argparse, csv, re, sys
-from collections import defaultdict
+import argparse, csv, io, re, sys
+from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np
 import domain, xrefs
@@ -21,6 +22,21 @@ from shapely import (
 from base_map import KIND, by_name, switch
 from flat import flat
 from handoff_check import sized
+from records import wording
+
+
+BLANK = "看不出是什麼"
+
+
+def kinds(C, table, D):
+    """底圖每個圖層是什麼。E-EQUIP 這種名字看不出來，上面寫著「台電變壓器」就知道了。"""
+    said, types = defaultdict(list), defaultdict(Counter)
+    for t in C.txt:
+        said[t[0]].append(t[4])
+    for (l, t), n in C.n.items():
+        types[l][t] += n
+    out = {l: table.get(l) or domain.guess(D, l, said[l], types[l])[0] for l in C.seg}
+    return {l: BLANK if k == "不知道" or k.startswith("其他（") else k for l, k in out.items()}
 
 
 def load(path, table, mine=None):
@@ -29,7 +45,7 @@ def load(path, table, mine=None):
     doc = sized(path)
     D = domain.of(path, doc)
     switch(D)
-    HIT = [k for k, v in KIND.items() if v[0] == "要避開"]
+    HIT = [k for k, v in KIND.items() if v[0] in ("要避開", "要確認")]
     MINE, JOIN = mine or D.mine or "(?!)", D.joins
     m = doc.modelspace()
     B = flat(doc, m)
@@ -50,10 +66,10 @@ def load(path, table, mine=None):
             continue
         d = xrefs.open_ref(f)
         C = flat(d, d.modelspace())
-        M = e.matrix44()
+        M, K = e.matrix44(), kinds(C, table, D)
         for l in C.seg:
-            k = table.get(l) or by_name(l)
-            if k == "地界" or k in HIT or k in JOIN:
+            k = K[l]
+            if k in ("地界", BLANK) or k in HIT or k in JOIN:
                 S = C.lines(l)
                 P = np.array([(v.x, v.y) for v in M.transform_vertices([(x, y, 0) for x, y in S.reshape(-1, 2)])])
                 other[k].append((f"{f.stem}:{l}", P.reshape(-1, 4)))
@@ -72,7 +88,7 @@ def spots(P, gap=2.0):
 def check(path, table=None, mine=None):
     """回傳：撞到的、要確認的、最近的、地界、新設的排水、比了什麼、讀不到的底圖（沒有比，不能當成沒撞到）。"""
     new, other, D, miss = load(path, table or {}, mine)
-    bad, ask, near = [], [], []
+    bad, ask, near, soft, odd = [], [], [], defaultdict(lambda: ([], [])), defaultdict(list)
     G = lambda S: linestrings(S.reshape(-1, 2, 2))
     rings = (
         [g for g in polygonize([union_all(G(np.vstack([s for _, s in other["地界"]])))]).geoms]
@@ -112,8 +128,13 @@ def check(path, table=None, mine=None):
                             f"{l} 跨過地界 {len(P)} 處：{at(P)}。只有放流口可以"
                             + (f"（物件 {who}）" if len(P) > 1 else "")
                         )
+                elif k == BLANK:
+                    odd[name].extend(np.array(p) for p in P)
                 elif k in D.joins:
                     ask += [f"{l} 碰到既有的 {name} {len(P)} 處：{at(P)}。確認是要接進去，不是交叉"] if P else []
+                elif P and KIND.get(k, ("",))[0] == "要確認":
+                    soft[name, k][0].append(l)
+                    soft[name, k][1].extend(np.array(p) for p in P)
                 elif P:
                     bad.append(f"{l} 跨過 {name}（{k}）{len(P)} 處：{at(P)}，物件 {who}")
                 else:
@@ -133,8 +154,17 @@ def check(path, table=None, mine=None):
             out = ~contains_xy(site, *mid.T)
             if out.all():
                 bad.append(f"{l} 整個在地界外面")
+    if odd := {n: spots(P) for n, P in odd.items() if P}:
+        ask.append(
+            f"底圖有 {len(odd)} 個圖層看不出是什麼，跟新設的排水交叉："
+            + "；".join(f"{n} 在 {at(P[:3])}" for n, P in [*odd.items()][:6])
+            + ("…" if len(odd) > 6 else "")
+            + "。去底圖看一下要不要避開"
+        )
+    for (name, k), (who, P) in soft.items():  # 溝的中心線、溝壁都壓到同一棵樹，只講一次
+        ask.append(f"{'、'.join(who)} 壓到 {name}（{k}）{len(P := spots(P))} 處：{at(P)}。確認是把它移走，還是我們繞開")
     bad, ask = list(dict.fromkeys(bad)), list(dict.fromkeys(ask))  # 建築圖、測量圖都有地界線，同一句不用講三次
-    return bad, ask, sorted(near), site, N, {k: [n for n, _ in v] for k, v in other.items()}, miss
+    return bad, ask, sorted(near), site, N, {k: [n for n, _ in v] for k, v in other.items() if k != BLANK}, miss
 
 
 if __name__ == "__main__":
@@ -146,9 +176,9 @@ if __name__ == "__main__":
     T = {}
     mine = "|".join(re.escape(x) for x in a.new.split(",")) if a.new else None
     if a.map:
-        for r in csv.DictReader(open(a.map, encoding="utf-8-sig")):
+        for r in csv.DictReader(io.StringIO(wording(a.map))):
             T[r["原圖層"]] = r["人確認"].strip() or r["看起來是"]
-        if not any(r["人確認"].strip() for r in csv.DictReader(open(a.map, encoding="utf-8-sig"))):
+        if not any(r["人確認"].strip() for r in csv.DictReader(io.StringIO(wording(a.map)))):
             print("注意：圖層對照表還沒有人確認過，下面是照程式猜的比")
     bad, ask, near, site, N, other, miss = check(a.dxf, T, mine)
     print(f"新設排水的圖層：{'、'.join(N) or '沒找到，用 --new 指定'}")

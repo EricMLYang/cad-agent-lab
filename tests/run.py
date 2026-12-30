@@ -1,12 +1,16 @@
 """改了 tools/ 裡的程式就跑這個：python tests/run.py（不花錢）。只跑幾支就寫名字：python tests/run.py vault cad
+分成幾份各自跑：--part 1/3（照上次的秒數分平均）；同時跑幾支：-j 2，不寫就用一半的核心。
 先確認每支工具單獨都載得進來，再同時跑 t_*.py；每個測試最後一行是「過幾項/共幾項」，沒過的會列出來。"""
 
-import json, os, re, subprocess, sys, tempfile, time
+import argparse, json, os, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(R / "tools"))
+import outfit  # noqa: E402, F401　doctor --get 補的程式，測試也要用得到
+
 SLOW = R / ".cache/test_seconds.json"  # 上次每支跑多久，久的先跑
 ONCE = {"make_inputs", "make_human_edits"}  # 這兩支一載入就會改寫考題，不要碰
 LOAD = """
@@ -23,8 +27,15 @@ print(f"{len(names) - bad}/{len(names)}")
 def run(job):
     name, cmd = job
     t = time.time()
-    with tempfile.TemporaryDirectory() as c:  # 測試的索引和暫存用完就丟，不要留在使用者的電腦
-        p = subprocess.run(cmd, cwd=R, capture_output=True, text=True, env={**os.environ, "CAD_CACHE": c, "TMPDIR": c})
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as c:  # 測試的索引和暫存用完就丟，不要留在使用者的電腦
+        p = subprocess.run(
+            cmd,
+            cwd=R,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "CAD_CACHE": c, "TMPDIR": c, "TEMP": c, "TMP": c, "PYTHONUTF8": "1"},
+        )
     out = (p.stdout + p.stderr).strip().splitlines()
     last = next((l for l in reversed(p.stdout.splitlines()) if re.fullmatch(r"\d+/\d+", l.strip())), "")
     a, _, b = last.partition("/")
@@ -33,16 +44,34 @@ def run(job):
     return name, good, last or "沒有跑完", time.time() - t, show
 
 
-def main(only):
+def share(order, old, part):
+    """第幾份/分成幾份：久的先放，每次放進目前最輕的那一份。"""
+    i, n = map(int, part.split("/"))
+    bins = [[0, []] for _ in range(n)]
+    for j in order:
+        b = min(bins, key=lambda b: b[0])
+        b[0] += old.get(j[0], 20)
+        b[1].append(j)
+    return bins[i - 1][1]
+
+
+def main(argv):
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("only", nargs="*", metavar="名字")
+    a.add_argument("--part", metavar="1/3")
+    a.add_argument("-j", type=int, default=max(2, (os.cpu_count() or 4) // 2))
+    a = a.parse_args(argv)
+    only = a.only
     tools = [p.stem for p in sorted((R / "tools").glob("*.py")) if p.stem not in ONCE]
     jobs = {} if only else {"載入每一支工具": [sys.executable, "-c", LOAD, *tools]}
     for p in sorted((R / "tests").glob("t_*.py")):
         if not only or p.stem[2:] in only or p.stem in only:
             jobs[p.stem[2:]] = [sys.executable, str(p)]
-    old = json.loads(SLOW.read_text()) if SLOW.is_file() else {}
+    old = json.loads(SLOW.read_text(encoding="utf-8")) if SLOW.is_file() else {}
     order = sorted(jobs.items(), key=lambda j: -old.get(j[0], 99))
+    order = share(order, old, a.part) if a.part else order
     t = time.time()
-    with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as pool:  # 很多測試自己還會再開程序，全部一起跑反而慢
+    with ThreadPoolExecutor(a.j) as pool:  # 很多測試自己還會再開程序，全部一起跑反而慢
         done = {}
         for name, good, last, sec, show in pool.map(run, order):
             done[name] = sec
@@ -52,7 +81,7 @@ def main(only):
                 old["bad"] = 1
     bad = old.pop("bad", 0)
     SLOW.parent.mkdir(exist_ok=True)
-    SLOW.write_text(json.dumps({**old, **done}, ensure_ascii=False))
+    SLOW.write_text(json.dumps({**old, **done}, ensure_ascii=False), encoding="utf-8")
     print(f"{len(done)} 支，{time.time() - t:.0f} 秒")
     day = re.search(r"查核日期：(\d{4}-\d\d-\d\d)", (R / "docs/技術選型.md").read_text(encoding="utf-8"))[1]
     days = (date.today() - date.fromisoformat(day)).days

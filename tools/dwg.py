@@ -1,7 +1,7 @@
 """DWG 和 DXF 互轉。轉完用另一套程式讀回來，跟原檔逐個物件比，少了或變了什麼都列出來。
 用法：python cad.py dwg 圖.dxf [-o 圖.dwg]        DXF → DWG（AutoCAD 2018 格式，2018 到 2027 版都能開）
       python cad.py dwg 底圖.dwg [-o 底圖.dxf]    DWG → DXF
-要先裝 .NET 和 LibreDWG。.NET 8 以上都能跑，但 8 在 2026-11-10 停止支援，新裝請用 10。第一次用會下載 ACadSharp（MIT 授權），編好留 1.6 MB 在 tools/dwg_src/bin。
+要有 .NET 和 LibreDWG，沒有就跑 python cad.py doctor --get。.NET 8、9 在 2026-11-10 停止安全更新，這台電腦有 10 就會自動用 10 跑。第一次用會下載 ACadSharp（MIT 授權），編好留 1.6 MB 在 tools/dwg_src/bin。
 沒在 AutoCAD 開過之前，交件時 DXF 和 DWG 一起給。"""
 
 import argparse, hashlib, os, shutil, subprocess, sys, tempfile, threading, zlib
@@ -9,11 +9,12 @@ from collections import Counter
 from pathlib import Path
 import ezdxf
 from ezdxf import recover
-import domain
-from records import Bad, sniff
+import domain, outfit
+from records import Bad, gone, sniff, wording
 
 SRC = Path(__file__).resolve().parent / "dwg_src"
 EXE = SRC / "bin" / "dwg.dll"
+MARK = SRC / "bin" / "原始碼.txt"  # 照哪一份原始碼編的
 SKIP = {
     "SEQEND",
     "VERTEX",
@@ -83,11 +84,29 @@ SAFE = {
 }  # 換算方式不同、或不影響畫面的
 
 
-def build():
-    if EXE.exists() and EXE.stat().st_mtime > max(p.stat().st_mtime for p in SRC.glob("*.cs*")):
+def built():
+    """轉檔程式編好了沒：看原始碼的指紋，不看時間。git 抓下來的檔時間都是剛剛，解壓縮的又是很久以前。"""
+    return EXE.exists() and MARK.is_file() and MARK.read_text(encoding="utf-8") == source()
+
+
+def source():
+    return hashlib.sha256(b"".join(wording(f).encode() for f in sorted(SRC.glob("*.cs*")))).hexdigest()
+
+
+def build(dotnet=None):
+    """編轉檔程式，只在第一次用、或原始碼改過的時候。dotnet 不寫就用這台電腦裡有 SDK 的那一個。"""
+    if built():
         return
-    if not shutil.which("dotnet"):
-        raise Bad("沒有 .NET，DWG 和 DXF 轉不了。裝 .NET 10 再試，或請人用 AutoCAD 另存")
+    from ledger import queue
+
+    if not (dotnet := dotnet or outfit.sdk()):
+        raise Bad(f"沒有 .NET，DWG 和 DXF 轉不了。{outfit.how('.NET')}，或請人用 AutoCAD 另存成 DXF")
+    with queue(SRC / "build", 300):  # 好幾張圖同時轉，只要編一次
+        if not built():
+            _build(dotnet)
+
+
+def _build(dotnet):
     with tempfile.TemporaryDirectory() as t:  # 下載和編譯的東西都放暫存區，只留編好的
         shutil.copytree(SRC, f"{t}/s", ignore=shutil.ignore_patterns("bin", "obj"))
         env = {
@@ -97,29 +116,48 @@ def build():
             "DOTNET_CLI_HOME": t,
             "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
             "DOTNET_NOLOGO": "1",
+            "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
         }
         q = subprocess.run(
-            ["dotnet", "build", "-c", "Release", "-v", "q", "-o", f"{t}/o"],
+            # 後面兩個：編完不要留背景程式。留著會佔住暫存檔，Windows 上刪不掉
+            [
+                dotnet,
+                "build",
+                "-c",
+                "Release",
+                "-v",
+                "q",
+                "-o",
+                f"{t}/o",
+                "-nodeReuse:false",
+                "-p:UseSharedCompilation=false",
+            ],
             cwd=f"{t}/s",
             env=env,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if q.returncode:
             raise Bad("轉檔程式編譯失敗：\n" + (q.stdout + q.stderr)[-1500:])
         shutil.copytree(f"{t}/o", EXE.parent, dirs_exist_ok=True)
+        MARK.write_text(source(), encoding="utf-8")
 
 
 def convert(a, b, fix=None):
     build()
+    dotnet, v = outfit.runtime()
+    if not dotnet:
+        raise Bad(f"沒有 .NET，DWG 和 DXF 轉不了。{outfit.how('.NET')}，或請人用 AutoCAD 另存成 DXF")
     q = subprocess.run(
-        ["dotnet", str(EXE), str(a), str(b), *([str(fix)] if fix else [])],
+        [dotnet, str(EXE), str(a), str(b), *([str(fix)] if fix else [])],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"},
     )
     if q.returncode or not Path(b).exists() or not Path(b).stat().st_size:
-        Path(b).unlink(missing_ok=True)
+        gone(b)
         why = (q.stderr or q.stdout).split("\n   at ")[0].replace("Unhandled exception.", "").strip()
         raise Bad(
             f"{Path(a).name} 轉檔失敗，檔案可能不完整，或是這套程式不認得的版本。請對方重傳，或在 AutoCAD 另存成 2018 的 DXF。原本的訊息：{why[:300]}"
@@ -129,7 +167,7 @@ def convert(a, b, fix=None):
 
 def text(b, name="圖.dwg"):
     """DWG 的內容 → DXF 的內容。轉過的留一份壓縮的在暫存區，同一個檔不用再轉；轉檔程式改過就重轉。"""
-    from index import CACHE, tidy
+    from index import CACHE, settle, tidy
 
     sniff(b, name)
     code = b"".join(f.read_bytes() for f in sorted(SRC.glob("*.cs*")))
@@ -144,8 +182,11 @@ def text(b, name="圖.dwg"):
         out = q.read_bytes()
     CACHE.mkdir(parents=True, exist_ok=True)
     half = f.with_suffix(f".{os.getpid()}.{threading.get_ident()}")  # 同一個程式裡兩條線程同時讀同一張，也不能撞名
-    half.write_bytes(zlib.compress(out, 1))
-    half.replace(f)
+    try:
+        half.write_bytes(zlib.compress(out, 1))
+        settle(half, f)
+    except OSError:  # 留不下來沒關係，下次再轉一次
+        gone(half)
     tidy(f)
     return out
 

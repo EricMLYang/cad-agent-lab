@@ -38,6 +38,7 @@ W = t("溝寬 0.90 m，數量 2", 0, -6)
 w = [t(s, 6 + 4 * i, -6) for i, s in enumerate(("0.9", "90 cm", "900 mm", "1.90", "B22"))]
 [t("0.15", 3 * i, -20) for i in range(20)]
 S = t("牆厚 0.15", 0, -9)
+P = [t(s, 24, -3 - i) for i, s in enumerate(("孔口 φ12 cm", "孔口φ12cm，沒有攔污柵", "水深 12 cm", "%%c12 cm"))]
 Y = [
     t(s, 0, -12 - i)
     for i, s in enumerate(("初稿 2026-12-29", "核定 2026-12-30", "民國 115 年 12 月 29 日", "115.12.29"))
@@ -72,6 +73,14 @@ say(
     L,
 )
 say(any("#" + C in x for x in L["22.72"]["at"]) and L["22.72"]["by"] == f"#{A}", "說得出是哪幾個、是誰改的", L)
+L = left(f'swap("#{P[0]}", "φ12", "φ10")')
+say(
+    list(L) == ["φ12 cm"] and L["φ12 cm"]["n"] == 2 and not any("水深" in x for x in L["φ12 cm"]["at"]),
+    "φ12 改成 φ10：另外兩處 φ12 要講，水深 12 cm 不是同一件事",
+    L,
+)
+L = left(f'swap("#{P[2]}", "12 cm", "14 cm")')
+say(not L, "兩位數字沒有 φ 的到處都是，不講", L)
 L = left(f'swap("#{A},#{C},#{D},#{I.dxf.handle}", "22.72", "22.70")')
 say(L == {}, "都改完了就不吭聲", L)
 L = left(f'swap("#{B}", "B2", "B7")')

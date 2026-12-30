@@ -1,10 +1,10 @@
 """ezdxf 1.4.5 轉圖的七個毛病在這裡補，preview.py 和 review_page.py 共用。
-1. 視窗裡的線型比例算反，虛線會密到像實線。
+1. 視埠裡的線型比例算反，虛線會密到像實線。
 2. 文字的遮罩（跟背景同色）完全不畫，圖上會看到線穿過字，AutoCAD 裡其實不會。
 3. 圖塊（包括外部參照）所在的圖層凍結時，應該整塊看不到，它照樣畫。只是關閉的話，塊裡別層的東西本來就還在。
 4. 填充線的起點它會加一點亂數，同一張圖每次轉出來都差一點點，沒辦法拿畫面證明「別的都沒動」。
 5. 填色時哪個圈是洞，它只比外框，「配置」「西側」「圓」的口會整個塗黑。
-6. 每一個視窗都把整個模型空間重畫一次，框外看不到的也畫。大樓圖一張圖紙十幾個視窗，要等好幾分鐘。
+6. 每一個視埠都把整個模型空間重畫一次，框外看不到的也畫。大樓圖一張圖紙十幾個視埠，要等好幾分鐘。
 7. 同時查圖、畫圖的時候，兩邊第一次用到同一個字，字型只讀到一半就拿去用，偶爾會當掉。"""
 
 import copy, functools, math, threading
@@ -90,7 +90,7 @@ def extent(e):
 
 
 def framed(doc, x0, y0, x1, y1):
-    """模型空間裡，這個框看得到的物件，照原本的順序。外框一個檔只算一次，第二個視窗起就很快。"""
+    """模型空間裡，這個框看得到的物件，照原本的順序。外框一個檔只算一次，第二個視埠起就很快。"""
     L = list(doc.modelspace())
     got = doc.__dict__.get("_extents")
     if got is None or len(got) != len(L):
@@ -105,12 +105,12 @@ class Pipe(RenderPipeline2d):
     follow = False
 
     def draw_viewport(self, vp, layout_ctx, bbox_cache=None):
-        """只畫這個視窗框得到的。"""
+        """只畫這個視埠框得到的。"""
         if vp.doc is None:
             return
         try:
             limits = vp.get_modelspace_limits()
-        except ValueError:  # 視窗的比例算不出來
+        except ValueError:  # 視埠的比例算不出來
             return
         if self.enter_viewport(vp):
             self.draw_entities(layout_ctx.from_viewport(vp), framed(vp.doc, *limits))
@@ -121,7 +121,7 @@ class Pipe(RenderPipeline2d):
 
 
 class Masked(UniversalFrontend):
-    dark = frozenset()  # 現在凍結的圖層：整張圖的，加上正在畫的這個視窗的
+    dark = frozenset()  # 現在凍結的圖層：整張圖的，加上正在畫的這個視埠的
 
     def draw_layout(self, layout, *a, **k):
         self.dark = {l.dxf.name.lower() for l in layout.doc.layers if l.is_frozen()}

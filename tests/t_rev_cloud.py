@@ -22,7 +22,7 @@ tris = lambda l: [(e.attribs[0].dxf.text, e.dxf.insert) for e in l.query("INSERT
 
 
 def seen(d, e, where):
-    """這個字印在哪幾張的哪裡。自己從視窗算，不用 rev_cloud 的換算。"""
+    """這個字印在哪幾張的哪裡。自己從視埠算，不用 rev_cloud 的換算。"""
     p = hc.words(e)[3][:2]
     if where != "Model":
         return [(where, p)]
@@ -168,7 +168,7 @@ def job(c):
             if [len(clouds(l)) for l in L] == [len(clouds(d3.paperspace(l.name))) for l in L]
             else 99
         )
-        say(far < 0.6, "視窗轉過角度，圈的地方一樣", far)
+        say(far < 0.6, "視埠轉過角度，圈的地方一樣", far)
     return r
 
 

@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
+from records import rel, wording
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -65,6 +66,7 @@ KEYS = {
     "domains",
     "detect",
     "maybe",
+    "site",
     "walls",
     "pour",
     "limit",
@@ -93,7 +95,7 @@ def available():
 
 def read(f):
     try:
-        return tomllib.loads(Path(f).read_text(encoding="utf-8"))
+        return tomllib.loads(wording(f))
     except tomllib.TOMLDecodeError as e:
         raise Bad(f"{f} 格式不對：{e}") from None
 
@@ -137,7 +139,7 @@ def norm(s):
 
 
 SHAPE = {
-    "表": (dict, "use need codes pour"),
+    "表": (dict, "use need codes pour block thing"),
     "一串": (
         list,
         "words layer sheet rule limit form ask draw source severe checks needs inside joins domains read landmarks grid",
@@ -223,8 +225,10 @@ class Domain:
             (c.get("name", "圖層編碼"), c["like"], codebook(d / c["file"])) for p, d in s.packs if (c := p.get("codes"))
         ]
         s.mine, s.walls = ("|".join(p[k] for p, _ in s.packs if p.get(k)) for k in ("mine", "walls"))
+        s.sites = {p["id"]: p["site"] for p, _ in s.packs if p.get("site")}
         s.inside, s.joins = set(every("inside")), tuple(every("joins"))
         s.docs = [d / x for p, d in s.packs for x in p.get("read", [])]
+        s.blocks, s.things = ({k: v for p, _ in s.packs for k, v in p.get(t, {}).items()} for t in ("block", "thing"))
         s.pour = {
             "read": [],
             "same": {},
@@ -311,13 +315,9 @@ class Domain:
             re.sub(r"\*\*|`|^[\s>#-]+|\[([^\]]*)\]\([^)]*\)", r"\1", l.strip().strip("|")).replace("|", "｜").strip()
         )
         need = needs(near) if near else None
-        F = (
-            [("需求", f, f.relative_to(need)) for f in sorted(need.rglob("*")) if f.suffix.lower() in DOCS]
-            if need
-            else []
-        )
+        F = [("需求", f, rel(f, need)) for f in sorted(need.rglob("*")) if f.suffix.lower() in DOCS] if need else []
         for f in dict.fromkeys(d.resolve() for d in [*s.docs, ROOT / "common/cad-standard.md"] if d.is_file()):
-            F.append(("文件", f, f.relative_to(ROOT) if f.is_relative_to(ROOT) else f.name))
+            F.append(("文件", f, rel(f, ROOT) if f.is_relative_to(ROOT) else f.name))
         for what, f, name in F:
             try:
                 L = ledger.pages(f)
@@ -561,7 +561,7 @@ def fit(near, names, layers=()):
     seen = sense(names) or [i for i in SET[0] if not D.picked]
     if any(i not in D.ids for i in seen):  # 認出是別的專業，預設的專業就不要了；認出來的那一包要用的會自己帶進來
         guess = [i for i in D.ids if i in DEFAULT and i not in seen and read(available()[i]).get("detect")]
-        return load([*(i for i in D.ids if not i.startswith("case:") and i not in guess), *seen])
+        return load([*(i for i in D.ids if not i.startswith("case:") and i not in guess), *seen], near)
     layers = (
         [] if D.picked or seen else list(layers() if callable(layers) else layers)
     )  # 圖上沒有字的，看圖層：C-DRAN 就是排水
@@ -571,7 +571,7 @@ def fit(near, names, layers=()):
             {i: read(available()[i]) for i in D.ids if i in DEFAULT},
         )
         far = [i for i, p in P.items() if p.get("detect") and not re.search(p.get("maybe", ""), T, re.I)]
-        D = load([i for i in D.ids if not i.startswith("case:") and i not in far]) if far else D
+        D = load([i for i in D.ids if not i.startswith("case:") and i not in far], near) if far else D
         D.picked = False
     D.picked = D.picked or bool(seen)  # 圖上的字就認得出是這一種，跟有人選過一樣，「該附的圖」才查得了
     return D
@@ -579,12 +579,13 @@ def fit(near, names, layers=()):
 
 def of(path, doc):
     """一張打開的圖（ezdxf）該用哪幾包。每一支工具都走這裡，才不會各用各的。"""
-    say = lambda e: e.dxf.text if e.dxftype() == "TEXT" else e.plain_text()
+    from records import said
+
     return fit(
         path,
         lambda: [
             *doc.layout_names(),
-            *(t.replace("\n", "") for l in doc.layouts for e in l.query("TEXT MTEXT") if len(t := say(e)) <= 40),
+            *(t.replace("\n", "") for l in doc.layouts for e in l.query("TEXT MTEXT") if len(t := said(e)) <= 40),
         ],
         lambda: {e.dxf.layer for l in doc.layouts for e in l},
     )
@@ -616,6 +617,11 @@ def wants(q, T):
     """圖上有沒有這一題要的字。when 是一條，或好幾條（每一條都要有）。"""
     K = q.get("when") or []
     return all(re.search(k, T, re.I) for k in ([K] if isinstance(K, str) else K))
+
+
+def whole(D, q, T):
+    """這一題問的是整個基地，這張圖看起來是不是。沒有人選過專業、圖上也找不到那一包 site 的字，就只是一張詳圖。"""
+    return D.picked or not (K := D.sites.get(q["pack"])) or bool(re.search(K, T, re.I))
 
 
 def mentioned(words, T):
@@ -793,7 +799,7 @@ def looks(near):
 
 def tell(D, why):
     """這幾包管什麼、動手前要讀什麼、哪些要自己看。"""
-    short = lambda p: str(p.resolve().relative_to(ROOT)) if p.resolve().is_relative_to(ROOT) else str(p)
+    short = lambda p: rel(p.resolve(), ROOT) if p.resolve().is_relative_to(ROOT) else str(p)
     mine = [r for r in D.rules if r.get("check") != "程式"]
     n = [
         ("該附的圖", len(D.sheets), "種"),
@@ -830,6 +836,10 @@ def main_know(argv=None):
     q = " ".join(a.q)
     D = looks(a.near)[0]
     R = D.know(q)
+    if len(a.q) > 1 and not R and not D.written(q, a.near):  # 給了好幾個詞：一起出現的找不到，就一個一個查
+        if any(D.know(w) or D.written(w, a.near) for w in a.q):
+            print(f"「{q}」一起出現的沒有，分開查：")
+            return min([main_know([w, "--for", a.near, *(["--json"] if a.json else [])]) for w in a.q])
     also = {} if R else {i: read(f)["name"] for i, f in available().items() if i not in D.ids and load([i]).know(q)}
     more = D.written(q, a.near)
     like = [] if R + more or also else D.close(q)

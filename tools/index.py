@@ -14,8 +14,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
+from records import CODE, gone, hit, said
 
-VERSION = 42
+VERSION = 47
 CAP = 100e6
 CACHE = Path(os.environ.get("CAD_CACHE") or Path(__file__).resolve().parents[1] / ".cache")
 SCHEMA = {
@@ -250,7 +251,7 @@ def row_of(e, t):
             R["extra"] = {"從": round(a, 3), "到": round(b, 3)}
         return R, link(arc(d.center.x, d.center.y, d.radius, a, b))
     if t in WORD:
-        s = (e.plain_text() if t == "MTEXT" else d.text).strip()
+        s = said(e).strip()
         al = t != "MTEXT" and (d.get("halign", 0) or d.get("valign", 0)) and d.hasattr("align_point")
         p = d.align_point if al else d.insert
         R |= {
@@ -361,6 +362,7 @@ def row_of(e, t):
             return None, None
         T = d.get("view_target_point", (0, 0, 0))
         q = d.view_center_point
+        look = d.get("view_direction_vector", (0, 0, 1))
         return R | {
             "x": c.x,
             "y": c.y,
@@ -372,6 +374,7 @@ def row_of(e, t):
                 "size": [d.width, d.height],
                 "view_height": d.view_height,
                 "frozen": sorted(map(str, e.frozen_layers)),
+                **({"tilt": 1} if math.hypot(look[0], look[1]) > 1e-6 * abs(look[2]) else {}),  # 3D 斜著看的
             },
         }, link([(c.x - w, c.y - h), (c.x + w, c.y - h), (c.x + w, c.y + h), (c.x - w, c.y + h), (c.x - w, c.y - h)])
     if t in ("IMAGE", "WIPEOUT", "OLE2FRAME"):
@@ -463,7 +466,7 @@ def flatten(job):
             s0, s1 = math.hypot(u.x, u.y), math.hypot(v.x, v.y)
             k = s0 if abs(s0 - s1) < 1e-9 * max(s0, 1) and abs(u.x * v.x + u.y * v.y) < 1e-9 * max(s0 * s0, 1) else None
             L = lambda l: lay if l == "0" else l
-            atts = {a.dxf.tag: a.dxf.text.strip() for a in e.attribs if a.dxf.text.strip()}
+            atts = {a.dxf.tag: said(a).strip() for a in e.attribs if a.dxf.text.strip()}
             open_ = i.dxf.name.lower() in wide_open
             me = P.add(
                 {
@@ -749,17 +752,52 @@ def tidy(keep):
         except (OSError, ValueError, KeyError):
             pass
         if old(st, 600):
-            f.unlink(missing_ok=True)
+            gone(f)
     for f, st in mine(r"[0-9a-f]{20}\.\d+(?:\.\d+)?\.tmp"):  # 建到一半被中斷的
         if old(st, 3600):
-            f.unlink(missing_ok=True)
+            gone(f)
     n = 0
-    for f, st in sorted(mine(r"[0-9a-f]{20}\.(db|dxf\.z|see)"), key=lambda q: -q[1].st_mtime):
+    for f, st in sorted(mine(r"[0-9a-f]{20}\.(db|dxf\.z|see|things)"), key=lambda q: -q[1].st_mtime):
         lost = f.suffix == ".db" and f.name not in live
         if f != keep and (n + st.st_size > CAP and old(st, 120) or old(st, 14 * 86400) or lost and old(st, 600)):
-            f.unlink(missing_ok=True)
+            gone(f)
         else:
             n += st.st_size
+
+
+def settle(tmp, db, wait=3):
+    """做好的暫存檔放到定位。Windows 上別的程式剛做好同一份、正開著，就換不掉：檔名照內容取的，內容一樣，用它的。
+    防毒正在掃剛寫好的檔也換不掉，等一下就好。"""
+    t = time.monotonic()
+    while True:
+        try:
+            return os.replace(tmp, db)
+        except PermissionError:
+            if db.exists():
+                return gone(tmp)
+            if time.monotonic() - t > wait:
+                raise
+            time.sleep(0.05)
+
+
+def inner(D):
+    """圖塊表裡的兩件事。動態圖塊存檔時叫 *U48，真正的名字在附註裡：{"*U48": "Receptacle"}。
+    還有哪個圖塊裡面放了哪些圖塊、各幾個（陣列照行列乘開）：{"DESK": {"MONITOR": 1}}。"""
+    _, _, h, low = D._blocks()
+    names, nest = {}, {}
+    for u in D.units:
+        if u.kind == "BLOCK_RECORD" and (i := D.data.find(b"AcDbBlockRepBTag", u.a, u.b)) >= 0:
+            m = hit(CODE(1005), D.data, D.data.index(b"\n", i) + 1, u.b)
+            of = h.get(m[1].strip().decode("ascii", "replace").upper().lstrip("0")) if m else None
+            if of and (n := D.name_of(u)) and n != of:
+                names[n] = of
+        elif u.kind == "INSERT" and u.sec == "BLOCKS" and (n := D.name_of(u)) and not u.home.upper().startswith("*D"):
+            end = m.start() if (m := re.compile(rb"(?m)^ATTRIB").search(D.data, u.a, u.b)) else u.b  # 後面的是屬性的
+            k = math.prod(max(1, int(m[1])) for c in (70, 71) if (m := hit(CODE(c), D.data, u.a, end)))
+            q = nest.setdefault(low.get(u.home.lower(), u.home), {})
+            n = low.get(n.lower(), n)
+            q[n] = q.get(n, 0) + k
+    return names, nest
 
 
 def openable(D):
@@ -922,6 +960,7 @@ def build(p, log=None):
         "create index o_layer on obj(layer); create index o_kind on obj(kind); create index o_handle on obj(handle); create index o_space on obj(space);"
     )
     c.execute("insert into big values('seg', ?)", (S.tobytes(),))
+    real, nest = inner(D)
     M = {
         "file": p.name,
         "sha": sha,
@@ -931,6 +970,8 @@ def build(p, log=None):
         "layouts": [n for n in head.layout_names_in_taborder() if n != "Model"],
         "xref": {n: {"file": Path(v[0]).name if v[0] else None, "path": v[1]} for n, v in X.items()},
         "lost": lost,
+        "real": real,
+        "nest": nest,
         "layers": {
             l.dxf.name: {
                 "color": abs(l.dxf.color),
@@ -954,7 +995,7 @@ def build(p, log=None):
     )
     I.db.commit()
     I.db.close()
-    os.replace(tmp, db)
+    settle(tmp, db)
     if log:
         log(f"建好索引：{len(rows):,} 個物件、{len(S):,} 條線段，{extra['seconds']} 秒")
     return db, refs
@@ -1000,7 +1041,7 @@ def patch(path, a, b, c):
         for k in K
     ):
         return False  # 改到圖塊裡面的，每一個插入的地方都會變
-    t0, base, tmp = time.time(), CACHE / known["db"], None
+    t0, base, tmp, I, J = time.time(), CACHE / known["db"], None, None, None
     try:
         I = Index(base, p)
         if I.meta["sha"] != hashlib.sha256(a.data).hexdigest():
@@ -1048,16 +1089,19 @@ def patch(path, a, b, c):
         )
         J.db.commit()
         J.db.close()
-        os.replace(tmp, db)
+        settle(tmp, db)
         remember(p, stamp, db, known["refs"])
         if db != base and base.stat().st_size > CAP / 3:  # 一份就一百多 MB，舊的不留
-            base.unlink()
+            gone(base)
         return True
     except (OSError, ValueError, KeyError, TypeError, IndexError, sqlite3.Error):
         return False
     finally:
+        for x in (I, J):  # 沒關的話，Windows 上刪不掉
+            if x:
+                x.db.close()
         if tmp:
-            tmp.unlink(missing_ok=True)
+            gone(tmp)
 
 
 USED = "handle space ref kind layer parent a n x y x0 y0 x1 y1 h r val text extra".split()  # scan 用到的欄位
@@ -1104,6 +1148,23 @@ def scan(I, rows, S, head):
                     "mm": mm,
                 }
             )
+    seen = []  # 圖紙上的視埠看到模型的哪裡。視埠轉過的（把斜的基地轉正），中心和外框都要轉回去
+    for s in sheets:
+        for v in s["views"]:
+            h = v["view_height"] / 2
+            w = h * v["size"][0] / max(v["size"][1], 1e-9)
+            c, q = math.cos(t := math.radians(v["twist"])), math.sin(t)
+            (x, y), (w, h) = v["center"], (abs(w * c) + abs(h * q), abs(w * q) + abs(h * c))
+            x, y = v["target"][0] + x * c + y * q, v["target"][1] + y * c - x * q
+            seen.append((x - w, y - h, x + w, y + h))
+    X = np.array([(r["x0"], r["y0"], r["x1"], r["y1"]) for r in M if r.get("x0") is not None], float).reshape(-1, 4)
+    hits = lambda q: bool(((X[:, 0] < q[2]) & (X[:, 2] > q[0]) & (X[:, 1] < q[3]) & (X[:, 3] > q[1])).any())
+    out["idle"] = []  # 有圖框，但視埠什麼都沒照到的圖紙：圖都在模型空間，那幾張是以前留下來的，不算一張圖
+    dims = {r["space"] for r in rows if r["kind"] == "DIMENSION"}  # 圖直接畫在圖紙上的、底圖沒附所以模型是空的，不算
+    tilt = any(v.get("tilt") for s in sheets for v in s["views"])  # 3D 斜著看的，算不出照到哪裡，不敢說是空的
+    if len(X) and seen and dims == {"Model"} and not tilt and not any(map(hits, seen)):
+        out["idle"], seen = [s["name"] for s in sheets if s["views"]], []
+        sheets = [s for s in sheets if not s["views"]]
     if len(E) >= 5:
 
         class Doc:  # 判斷單位只需要檔頭和標註的長度
@@ -1154,12 +1215,6 @@ def scan(I, rows, S, head):
         "page": page,
         "unit_saw": saw if by else "",
     }
-    seen = []  # 圖紙上的視窗看到模型的哪裡
-    for v in (v for s in sheets for v in s["views"]):
-        h = v["view_height"] / 2
-        w = h * v["size"][0] / max(v["size"][1], 1e-9)
-        x, y = v["target"][0] + v["center"][0], v["target"][1] + v["center"][1]
-        seen.append((x - w, y - h, x + w, y + h))
     W = [r for r in M if r["kind"] in ("TEXT", "MTEXT", "ATTRIB") and r.get("text") and r.get("x") is not None]
 
     XY = np.array([(r["x"], r["y"]) for r in W], float).reshape(-1, 2).T.copy()
@@ -1196,7 +1251,7 @@ def scan(I, rows, S, head):
             if q[0] < x1 and q[2] > x0 and q[1] < y1 and q[3] > y0
         ]
         if seen and (not g["paper"] or sum(part) > 0.2 * (x1 - x0) * (y1 - y0)):
-            continue  # 圖紙的視窗有照到模型的檔，只補視窗沒照到的圖框
+            continue  # 圖紙的視埠有照到模型的檔，只補視埠沒照到的圖框
         sheets.append(
             {
                 "name": f"第 {i} 塊",

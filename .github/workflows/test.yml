@@ -1,0 +1,61 @@
+# 每次推上來，在乾淨的 Windows 和 Mac 各裝一次、把測試全部跑過。公開的 repo 免費。
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  first:  # 照 README 的雙擊安裝，做出第一個結果。這台沒有先裝任何東西
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: 安裝（Windows）
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call tools\setup\windows.cmd
+      - name: 安裝（Mac）
+        if: runner.os == 'macOS'
+        run: |
+          brew install poppler libredwg
+          bash tools/setup/mac.sh
+      - name: 第一頁審圖頁（Windows）
+        if: runner.os == 'Windows'
+        run: .venv\Scripts\python.exe cad.py review cases/04_site_drainage/opus56/output.dxf
+      - name: 第一頁審圖頁（Mac）
+        if: runner.os == 'macOS'
+        run: .venv/bin/python cad.py review cases/04_site_drainage/opus56/output.dxf
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        python: ["3.12", "3.14"]
+        part: ["1/3", "2/3", "3/3"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2，別人的動作寫死到哪一份
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - if: runner.os == 'macOS'
+        run: brew install poppler libredwg
+      - run: uv sync
+      - run: uv run python cad.py doctor --get
+      - run: uv run python tests/run.py --part ${{ matrix.part }} -j 3

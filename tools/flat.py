@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 import numpy as np
 from ezdxf.path import from_hatch, make_path
 from handoff_check import hidden, layer_of, unknown, words
+from records import said
 
 
 class Bag:
@@ -125,7 +126,7 @@ def flat(doc, ents):
                             a.dxf.insert.x,
                             a.dxf.insert.y,
                             a.dxf.height,
-                            a.dxf.text.strip(),
+                            said(a).strip(),
                             h,
                         )
                         for a in e.attribs
@@ -141,7 +142,7 @@ def flat(doc, ents):
                     if hasattr(e, "get_block_name") and e.get_block_name() in doc.blocks:
                         add(e.get_block_name(), Matrix44.translate(*e.get_insert_location()), lay, h)
                 elif t in ("TEXT", "MTEXT"):
-                    s = (e.plain_text() if t == "MTEXT" else e.dxf.text).strip()
+                    s = said(e).strip()
                     p = e.dxf.insert
                     if (
                         t == "TEXT"

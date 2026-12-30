@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as T:
         "E-EQUIP": "其他管線、人孔",
         "P-RD": "排水",
         "車道": "道路、車道",
-        "TREE": "植栽、景觀",
+        "TREE": "喬木",
     }
     t("建築圖的圖層認得對", all(a[k] == v for k, v in want.items()), {k: a[k] for k in want if a[k] != want[k]})
     want = {
@@ -163,8 +163,10 @@ with tempfile.TemporaryDirectory() as T:
     t("清圖只留第 1 塊，線一條不差", not r[5] and r[1] < r[0] * 0.6 and "B1-WALL" not in L, r)
     t("清完的單位改對了", d.header["$INSUNITS"] == 5)
     t(
-        "家具和樹收起來，牆還在",
-        d.layers.get("TREE").is_frozen() and not d.layers.get("A-WALL").is_frozen() and "A-WALL" in L,
+        "家具收起來，牆和樹還在（溝會不會傷到樹，要有人看）",
+        d.layers.get("A-FURN").is_frozen()
+        and not any(d.layers.get(l).is_frozen() for l in ("A-WALL", "TREE"))
+        and {"A-WALL", "TREE"} <= L,
     )
     t("看不懂的圖層有留著、有列出來", "Defpoints" in r[3] or "LAYER7" not in L, r[3])
     b = base_clean.clean(T / "base_arch.dxf", T / "a/圖層對照.csv", T / "b1.dxf", 5, 2)
@@ -204,8 +206,12 @@ with tempfile.TemporaryDirectory() as T:
     f = lambda line: clash_check.check(host(line), M)
     x = f([(1.2, 40), (1.2, 1.2), (50, 1.2)])
     t("沿西側的溝撞到變壓器，抓得到", any("E-EQUIP" in b for b in x[0]) and len(x[0]) == 1, x[0])
+    q = [q for q in x[1] if "喬木" in q]
+    t("壓到樹冠：不算撞到，但要有人決定移樹還是繞開", len(q) == 1 and "1 處" in q[0] and "繞開" in q[0], x[1])
+    x = clash_check.check(host([(1.2, 40), (1.2, 1.2), (50, 1.2)]))
+    t("沒有圖層對照表也抓得到：圖層名稱看不出來，就看上面寫的「變壓器」", any("E-EQUIP" in b for b in x[0]), x[:2])
     x = f([(4.2, 40), (4.2, 1.2), (50, 1.2)])
-    t("讓開就不報", not x[0], x[0])
+    t("讓開就不報", not x[0] and not any("喬木" in q for q in x[1]), x[:2])
     x = f([(5, 20), (20, 20)])
     t("溝穿過地下室和一樓，兩個都抓到", any("B1-WALL" in b for b in x[0]) and any("A-WALL" in b for b in x[0]), x[0])
     x = f([(30, 11), (40, 11)])
@@ -214,6 +220,9 @@ with tempfile.TemporaryDirectory() as T:
     t("跑出地界抓得到", any("跨過地界 2 處" in b for b in x[0]), x[0])
     d = ezdxf.readfile(T / "survey.dxf")
     d.modelspace().add_line(mk.world(10, -5), mk.world(10, 45), dxfattribs={"layer": "9510302_護岸"})
+    d.modelspace().add_line(mk.world(12, -5), mk.world(12, 45), dxfattribs={"layer": "草地"})
+    d.modelspace().add_line(mk.world(13, -5), mk.world(13, 45), dxfattribs={"layer": "ZZ9"})
+    d.modelspace().add_line(mk.world(90, -5), mk.world(90, 45), dxfattribs={"layer": "ZZ8"})
     d.saveas(T / "river.dxf")
     (T / "river.dwg").touch()
     h = ezdxf.new("R2018", units=6)
@@ -222,6 +231,9 @@ with tempfile.TemporaryDirectory() as T:
     h.saveas(T / "r.dxf")
     x = clash_check.check(T / "r.dxf")
     t("溝碰到護岸會說要確認，不當成撞到", any("護岸" in q for q in x[1]) and not any("護岸" in q for q in x[0]), x[:2])
+    t("從草地底下過，不吭聲", not any("草地" in q for q in (*x[0], *x[1])), x[:2])
+    q = [q for q in x[1] if "看不出是什麼" in q]
+    t("看不出是什麼的圖層：有交叉的會講，沒碰到的不講", len(q) == 1 and "ZZ9" in q[0] and "ZZ8" not in q[0], x[1])
     d = ezdxf.readfile(host([(1, 1), (2, 2)]))
     lost = xrefs.load(d, T / "out.dxf")
     B = flat(d, d.modelspace())

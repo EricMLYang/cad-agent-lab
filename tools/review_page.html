@@ -29,6 +29,10 @@ header{display:flex;gap:8px;align-items:center;background:var(--card);border-bot
 #pick{position:fixed;left:0;right:0;bottom:0;z-index:2;background:var(--card);border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding:14px 14px max(12px,env(safe-area-inset-bottom));box-shadow:0 -4px 16px #0003}
 #pick p{margin:0 0 10px;overflow-wrap:anywhere}
 #pick small{color:var(--mute);display:block}
+.pre{border-left:4px solid #7fb2ea;background:#f2f7fd;border-radius:0 10px 10px 0;padding:8px 12px;margin:0 0 10px;font-size:15px}.pre p{margin:0 0 4px}.pre p.li{margin-left:1em}.pre .ev{background:#fff;margin:6px 0}.pre small{color:var(--mute);font-size:13px}
+.sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 2px}.sum div{border:1px solid var(--line);border-radius:10px;padding:6px 10px;line-height:1.35;font-size:14px;color:var(--mute)}.sum b{display:block;font-size:24px;line-height:1.2;color:var(--ink)}.sum .now{border-color:var(--act);background:#f2f7fd}
+.it span small{display:block;white-space:normal}
+.own{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px;max-height:30dvh;overflow:auto}.own small{flex:1 0 100%}.own button{min-height:36px;padding:4px 10px;font-size:14px}
 .row{display:flex;gap:8px;flex-wrap:wrap}
 #card{background:var(--card);border-top:1px solid var(--line);padding:8px 14px max(10px,env(safe-area-inset-bottom));max-height:52dvh;overflow:auto}
 .meta{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:14px}
@@ -58,7 +62,8 @@ textarea{min-height:64px;resize:vertical;display:block}
 .go,.btn.go{background:var(--act);border-color:var(--act);color:#fff;font-weight:600}
 .note .row{margin-top:8px;justify-content:flex-end}
 .foot{display:flex;gap:16px;margin-top:6px;flex-wrap:wrap}
-.foot button,.lnk{border:0;background:none;color:var(--act);padding:0;min-height:36px;font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.foot button,.ref{border:0;background:none;color:var(--act);padding:0 1px;min-height:0;min-width:0;font:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.lnk{border:0;background:none;color:var(--act);padding:0;min-height:36px;font-size:14px;text-decoration:underline;text-underline-offset:3px}
 dialog{border:0;border-radius:16px;padding:18px;width:min(560px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;color:inherit}
 dialog::backdrop{background:#0f172a80}
 dialog h2{font-size:20px;margin:0 0 8px;line-height:1.4}
@@ -214,14 +219,18 @@ function tap(px,py){
  line=null;sel={s:S,x:Math.round(x),y:Math.round(y),e:find(x,y,tol),tol};pick();req()}
 const seen={ok:'數字：有程式對過',dim:'數字：CAD 自己量的',no:'數字：沒有程式對過'};
 function what(e){if(e==null)return['這個位置沒有物件',''];const[h,t,l,w]=D.ents[e],n=D.layers[l],k=Object.keys(seen).find(k=>D.nums[k].includes(e));return[t+(w?'：'+w:''),(k?seen[k]+'　':'')+'圖層 '+n[0]+(n[1]?'（'+n[1]+'）':'')+'　物件 '+h]}
+const own=p=>{ // 點到的是哪個東西：它的字、它的圖形，或點在它的圖形裡面。小的優先
+ const T=D.things||[],hit=T.find(t=>t[3].includes(p.e))||T.find(t=>t[1].some(v=>v[3].includes(p.e))||t[2].includes(p.e));if(hit)return hit;
+ const B=boxes(D.sheets[S]).filter(b=>p.x>=b[1]&&p.x<=b[3]&&p.y>=b[2]&&p.y<=b[4]).sort((a,b)=>(a[3]-a[1])*(a[4]-a[2])-(b[3]-b[1])*(b[4]-b[2]));
+ for(const b of B){if((b[3]-b[1])*V.k>120)break;const t=T.find(t=>t[3].includes(b[0]));if(t)return t}return null};
 function shut(){sel=from=line=null;$('#pick').hidden=true;req()}
 function pick(){
  const b=$('#pick'),x=el('button',{textContent:'關閉',onclick:shut});b.hidden=false;b.style.minHeight=mouse?'':$('#card').offsetHeight+'px';
  if(line){const[p,q]=line.m||[[0,0],[0,0]];return b.replaceChildren(el('p',{},line.m?'實際距離 '+num(Math.hypot(p[0]-q[0],p[1]-q[1])):'兩點不在同一個圖框裡，量不出實際距離',line.m?el('small',{textContent:`水平 ${num(Math.abs(p[0]-q[0]))}　垂直 ${num(Math.abs(p[1]-q[1]))}`}):null,line.m?el('small',{textContent:'這是兩個藍點之間的距離。藍點沒落在你要的位置，就放大再點'}):null),el('div',{className:'row'},x))}
  if(from)return b.replaceChildren(el('p',{textContent:'再點另一點，就會算出實際距離。可以先拖動或放大再點'}),el('div',{className:'row'},x));
- const[a,c]=sel.r?[ringName(sel),sel.in.map(e=>D.ents[e]).filter(n=>n[3]).slice(0,4).map(n=>n[3]).join('、')]:what(sel.e);b.replaceChildren(el('p',{},a,c?el('small',{textContent:c}):null),el('div',{className:'row'},...[...(sel.e==null&&!sel.r?[]:[el('button',{className:'go',textContent:'改成…',onclick:()=>mark('改')}),el('button',{textContent:'刪掉',onclick:()=>mark('刪')})]),el('button',{className:sel.e==null&&!sel.r?'go':'',textContent:'在這裡加…',onclick:()=>mark('加')}),el('button',{textContent:'有問題',onclick:()=>mark('')}),sel.r?null:el('button',{textContent:'從這裡量',onclick:()=>{const q=near(sel.x,sel.y,sel.tol);from={s:S,x:q[0],y:q[1]};sel=null;pick();req()}}),x].filter(Boolean)))}
-function mark(k){ // k：改、刪、加，空的是其他意見。改字的時候先把原本的字帶進來，改掉要改的就好
- const p=sel,n=p.e==null?null:D.ents[p.e],old=k==='改'&&n&&n[3]&&n[3].length<80?n[3]:'',w=p.r?ringName(p):what(p.e)[0];
+ const[a,c]=sel.r?[ringName(sel),sel.in.map(e=>D.ents[e]).filter(n=>n[3]).slice(0,4).map(n=>n[3]).join('、')]:what(sel.e),T=sel.r?null:own(sel);b.replaceChildren(el('p',{},a,c?el('small',{textContent:c}):null),...(T?[el('div',{className:'own'},el('small',{textContent:T[0]+'。點數字就能改：'}),...T[1].map(v=>el('button',{textContent:(v[0]?v[0]+' ':'')+v[1]+v[2]+(v[3].length>1?`（${v[3].length} 處）`:''),onclick:()=>mark('改',{n:T[0].split('　')[0]+(v[0]?' 的'+v[0]:''),o:v[1],e:v[3][0]})})))]:[]),el('div',{className:'row'},...[...(sel.e==null&&!sel.r?[]:[el('button',{className:'go',textContent:'改成…',onclick:()=>mark('改')}),el('button',{textContent:'刪掉',onclick:()=>mark('刪')})]),el('button',{className:sel.e==null&&!sel.r?'go':'',textContent:'在這裡加…',onclick:()=>mark('加')}),el('button',{textContent:'有問題',onclick:()=>mark('')}),sel.r?null:el('button',{textContent:'從這裡量',onclick:()=>{const q=near(sel.x,sel.y,sel.tol);from={s:S,x:q[0],y:q[1]};sel=null;pick();req()}}),x].filter(Boolean)))}
+function mark(k,v){ // k：改、刪、加，空的是其他意見。改字的時候先把原本的字帶進來，改掉要改的就好。v 是卡片上點的那個數字
+ const p=v?{...sel,e:v.e}:sel,n=p.e==null?null:D.ents[p.e],old=v?v.o:k==='改'&&n&&n[3]&&n[3].length<80?n[3]:'',w=v?v.n:p.r?ringName(p):what(p.e)[0];
  const t=el('textarea',{value:old,placeholder:{改:'要改成什麼？',刪:'為什麼要刪？可以不寫',加:'要加什麼？或是照哪一張圖的哪裡做'}[k]||'哪裡不對？一句話就好','aria-label':'說明'}),ok=()=>{const v=vpAt(p.x,p.y),s=t.value.trim();if(!s&&(k==='改'||k==='加'))return t.focus();st.pins.push({s:p.s,x:p.x,y:p.y,h:n?n[0]:'',w,l:n?D.layers[n[2]][0]:'',m:v&&model(v,p.x,p.y).map(a=>+a.toFixed(3)),t:s,k,o:old,r:p.r,f:alone()});shut();save();if(alone())card()};
  $('#pick').replaceChildren(el('p',{textContent:({改:'改成：',刪:'刪掉：',加:'在這裡加：'}[k]||'標在這裡：')+w}),t,el('div',{className:'row',style:'margin-top:8px'},el('button',{className:'go',textContent:'標好了',onclick:ok}),el('button',{textContent:'取消',onclick:shut})));t.focus()}
 $('#tools').addEventListener('click',e=>{const a=e.target.dataset.a;if(a==='ring')return rings(!ring);if(a==='here')D.items[cur].w?flow(w.i,w.g):go(cur);if(a==='fit')whole();if(a==='in')zoom(W/2,H/2,1.5);if(a==='out')zoom(W/2,H/2,1/1.5);if(a==='lay')layers()});
@@ -231,7 +240,9 @@ const done=i=>{const a=st.ans[i.id];return a&&(a.v!=null||a.t)};
 const left=()=>D.items.filter(i=>!done(i)).length;
 const badge=()=>{const n=D.items.length;$('#bRes').textContent=`回覆 ${n-left()}/${n}`};
 function go(i,ease=true){if(alone())return whole(ease);cur=Math.max(0,Math.min(i,D.items.length-1));if(D.items[cur].w){const a=D.items[cur];return flow(a.w[0],blocks(a.w[0]).findIndex(b=>b.Q.includes(a)))}if(wet())sheet(0,true);view='both';at=null;shut();const it=D.items[cur];card();size();if(it.sheet==null)return it.nums?whole(ease):undefined;if(it.sheet!==S)sheet(it.sheet,true);it.box?fit(it.box,.86,ease):whole(ease)} // 先量好新的高度再縮放
-function next(){const n=D.items.length;for(let j=1;j<=n;j++)if(!done(D.items[(cur+j)%n]))return go((cur+j)%n);result()}
+const YOU='你',THEM='別人',FINE='照建議',WHO=i=>i.w?YOU:i.who||YOU, FIRST='照初審建議，沒有逐一看', ASKED='先問', fresh=i=>!(i.past&&i.past.same);
+const picked=i=>{const a=st.ans[i.id];return a&&a.v!=null?i.answers[a.v]:null}, asking=i=>{const a=picked(i);return !!a&&a[0].startsWith(ASKED)};
+function next(){const n=D.items.length,me=WHO(D.items[cur]);for(let j=1;j<=n;j++){const k=(cur+j)%n;if(!done(D.items[k])&&WHO(D.items[k])===me)return go(k)}left()?home():result()} // 同一種的先看完；要他決定的看完了就回總覽，其他的可以一次同意
 function look(){ // 先不給看題目，才知道人自己看會抓到什麼
  const n=st.pins.length;$('#card').replaceChildren(el('h1',{textContent:'先照你平常的方式看一遍'}),el('p',{textContent:'看到不對的，點圖上那個地方，或按「圈起來」拖一個框，說要改成什麼、刪掉、還是要加什麼。看完再回答題目，才不會被題目帶著走。'}),el('p',{textContent:n?`已經標了 ${n} 處`:'還沒有標'}),
   el('div',{className:'row'},el('button',{className:'go',textContent:`看完了，回答 ${D.items.length} 題`,onclick:()=>{st.free=2;save();const i=D.items.findIndex(x=>!done(x));go(i<0?0:i)}})),
@@ -242,18 +253,30 @@ function card(){
  const sw=it.chg?el('div',{className:'sw'},...[['old','改之前',WAS],['new','改之後',NOW],['both','疊在一起','']].map(([v,t,c])=>el('button',{'aria-pressed':view===v,onclick:e=>{view=v;at=null;[...e.currentTarget.parentNode.children].forEach(b=>b.setAttribute('aria-pressed',b===e.currentTarget));req()}},c?el('i',{style:'background:'+c}):null,t))):null;
  const hop=k=>{it.k=(k+it.spots.length)%it.spots.length;[it.sheet,it.box,it.chg]=it.spots[it.k];go(cur)};
  const st2=it.spots&&it.spots.length>1?el('div',{className:'sw'},el('button',{textContent:'‹ 上一處',onclick:()=>hop((it.k||0)-1)}),el('button',{textContent:`第 ${(it.k||0)+1}／${it.spots.length} 處`,'aria-pressed':true,onclick:()=>go(cur)}),el('button',{textContent:'下一處 ›',onclick:()=>hop((it.k||0)+1)})):null;
- const p=it.past?el('p',{className:'li',style:'margin:0 0 8px 1em;color:var(--mute);font-size:14px',textContent:`${it.past.time} ${it.past.by||'上次'}回答「${it.past.a}」`+(it.past.same?(it.past.rest?'。這次改的另外問了，其他沒有動，不用再答。要改也可以直接改。':'，那個地方之後沒有再動，不用再答。要改也可以直接改。'):'。之後圖、底圖或根據有改，請再看一次。')}):null;
+ const p=it.past?el('p',{className:'li',style:'margin:0 0 8px 1em;color:var(--mute);font-size:14px',textContent:`${it.past.time} ${it.past.by||'上次'}回答「${it.past.a}」`+(it.past.same?(it.past.rest?'。這次改的另外問了，其他沒有動，不用再答。要改也可以直接改。':'，那個地方之後沒有再動，不用再答。要改也可以直接改。'):it.past.a.startsWith(ASKED)?'。問到了就選答案。':it.past.a==='看不出來'?'。這次再看一次。':it.past.flag?'。請再看一次。':'。之後圖、底圖或根據有改，請再看一次。')}):null;
  c.replaceChildren(...[el('div',{className:'meta'},el('button',{textContent:'‹','aria-label':'上一題',onclick:()=>go(cur-1)}),el('span',{textContent:`${cur+1}／${D.items.length}　${it.kind}`}),el('button',{textContent:'›','aria-label':'下一題',onclick:()=>go(cur+1)})),
-  el('h1',{},el('span',{className:'tag'+(it.stop?' stop':''),textContent:it.stop?'沒決定不能往下做':it.tag||NAME[it.type]}),it.q),st2,sw,p,it.pic?el('img',{className:'hand',src:it.pic,alt:'你寫的'}):null,proof(it),it.facts.length?el('ul',{},...it.facts.map(f=>el('li',{textContent:f}))):null,...buttons(it,next),
+  el('h1',{},el('span',{className:'tag'+(it.stop?' stop':''),textContent:it.stop?'沒決定不能往下做':it.tag||(WHO(it)===THEM?'要先問別人':WHO(it)===FINE?'初審過':NAME[it.type])}),it.q),st2,sw,p,it.pic?el('img',{className:'hand',src:it.pic,alt:'你寫的'}):null,proof(it),opinion(it),it.facts.length?el('ul',{},...it.facts.map(f=>el('li',{},...refs(f)))):null,...buttons(it,next),
   el('div',{className:'foot'},D.brief?el('button',{textContent:'原本的要求',onclick:()=>read('原本的要求',D.brief)}):null,D.notes?el('button',{textContent:'畫圖時的假設',onclick:()=>read('畫圖時的假設和疑問',D.notes)}):null,el('button',{textContent:'這頁看不出什麼',onclick:limits}))].filter(Boolean));c.scrollTop=0;req()}
 const NAME={交辦:'你交代的',決定:'要你決定',改動:'改過的地方',核對:'請你核對',意見:'你的看法'};
-function proof(it){ // 圖上寫什麼、要求寫什麼、重算是多少：來源的原文和算式，產生這頁的時候程式都核對過
+function proof(it,all){ // 圖上寫什麼、要求寫什麼、重算是多少：來源的原文和算式，產生這頁的時候程式都核對過
  const r=[]; const put=(t,...k)=>r.push(el('dt',{textContent:t}),el('dd',{},...k));
- if(it.from.length&&it.cite.length)put('圖上',it.cite.join('、'));
+ if((it.from.length||all)&&it.cite.length)put('圖上',it.cite.join('、'));
  it.from.forEach((f,i)=>put(i?'':'要求',`「${f.quote}」`,el('small',{},'　',D.brief&&/\.md$/.test(f.file)?el('button',{className:'lnk',textContent:`${f.file} ${f.at}`,onclick:()=>read('原本的要求',D.brief,f.quote)}):`${f.file} ${f.at}`)));
  it.calc.forEach((c,i)=>put(i?'':'重算',`${c.say?c.say+'：':''}${c.do} = ${c.is} `,el('span',{className:'ok',textContent:'✓ 算過'})));
  if(it.now)put('現在',it.now);
  return r.length?el('dl',{className:'ev'},...r):null}
+
+function opinion(it){ // 初審：建議哪一個、為什麼、根據。根據在不在、算得對不對，產生這頁的時候程式對過；理由對不對還是要他判斷
+ const f=it.first,w=it.whom&&WHO(it)===THEM?el('p',{},`這一題要先問${it.whom}。`,el('button',{className:'lnk',textContent:'看要問的話',onclick:()=>letters(it.whom)})):null;if(!f)return w?el('div',{className:'pre'},w):null;
+ const ev=proof({cite:f.cite||[],from:f.from||[],calc:f.calc||[],now:''},true);
+ return el('div',{className:'pre'},el('p',{},el('b',{textContent:f.split?'兩份初審說的不一樣，請你決定':f.pick?`初審建議：${f.pick}`:'初審'}),f.why&&!f.split?el('span',{textContent:'。'+f.why}):null),...(f.split||[]).map(t=>el('p',{className:'li',textContent:t})),ev,w,el('small',{textContent:`${f.by}看的`+(ev?'。根據程式對過，理由對不對請你判斷':'，沒有附根據')}))}
+function letters(only){ // 要去問別人的，照對象整理成可以直接傳的話
+ const T={};D.items.forEach(i=>{if(i.whom&&WHO(i)===THEM&&(!only||i.whom===only))(T[i.whom]=T[i.whom]||[]).push(i)});
+ open(el('h2',{textContent:'要先問別人的'}),...Object.entries(T).flatMap(([w,L])=>{const t=el('textarea',{readOnly:true,style:'min-height:150px','aria-label':'給'+w,value:[`【請教】${D.title}`,...L.map((i,k)=>`${k+1}. ${i.first&&i.first.ask||[i.q,...i.facts.slice(0,1).filter(f=>!f.startsWith('圖上寫在'))].join('')}${i.sheet!=null?`（圖號 ${no(D.sheets[i.sheet])}）`:''}`)].join('\n')}),m=el('small',{role:'status'});
+   const mark=()=>{L.forEach(i=>{const v=i.answers.findIndex(a=>a[0].startsWith(ASKED));if(v>=0&&!done(i))st.ans[i.id]={v,t:''}});save()};
+   return[el('h3',{},'給'+w,el('small',{textContent:L.length+' 件'})),t,el('div',{className:'row',style:'margin-top:8px'},phone()?el('a',{className:'go btn',textContent:'用 LINE 傳',href:'https://line.me/R/share?text='+encodeURIComponent(t.value),target:'_blank',rel:'noopener',onclick:mark}):null,el('button',{textContent:'複製',onclick:async()=>{m.textContent=await copy(t)?'複製了。這幾題記成「先問'+w+'」，問到了再選':'請長按上面的字複製';mark()}}),m)]}),el('div',{className:'row',style:'margin-top:14px'},el('button',{className:'go',textContent:'回總覽',onclick:home})))}
+const phone=()=>/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform));
+const copy=async t=>{try{await navigator.clipboard.writeText(t.value);return true}catch(_){t.focus();t.select();t.setSelectionRange(0,t.value.length);try{return document.execCommand('copy')}catch(e){return false}}};
 
 /* ---------- 放水：照圖上的數字，水停在哪。算式跟 tools/pour.py 一樣，開頁的時候會拿它算好的答案對一次 ---------- */
 let w={i:0,g:-1,z:0,t:null,q:1,b:false}, T={}, flowing=0; // 第幾種情況、打開哪一條、池水位、外水位、流量倍數、孔口塞住；T 是試改的數字
@@ -355,6 +378,7 @@ function aim(ease=true){ // 夠寬就看全部；手機上一次看一格，捲�
  const G=lay(),r=D.sheets.at(-1).r,h=H-50;if(r[3]<=h+1)return fit(r,1,ease);
  const p=w.g>=0?blocks(w.i)[w.g].J.map(j=>spot(D.water.scenes[w.i].facts[j].pin,G)).filter(Boolean).map(q=>q[1]-20):[],g=D.water.scenes[w.i].key==='進水'||!D.water.pool?G[0]:G.at(-1);
  const y=!p.length?(g.y0+g.y1)/2:Math.max(...p)-Math.min(...p)>h-80?p[0]:(Math.min(...p)+Math.max(...p))/2,c=Math.min(Math.max(y,h/2),r[3]-h/2);fit([0,c-h/2,W,c+h/2],1,ease)}
+const refs=t=>String(t).split(/(#[0-9A-F]+(?:\.\d+)?)/).map((s,i)=>i%2&&D.at&&D.at[s.slice(1)]?el('button',{className:'ref',textContent:s,title:'看圖上這一個',onclick:()=>{if(dlg.open)close();jump(D.at[s.slice(1)])}}):s); // 物件編號點得過去
 function jump([e,s,...a]){ // 跳到圖上的那幾個字
  const q=a.length>3?a:boxes(D.sheets[s]).find(b=>b[0]===e)?.slice(1);if(!q)return;sheet(s,true);at=null;if(e==null)return fit(q);
  const m=2500;fit([q[0]-m,q[1]-m,Math.min(q[2],q[0]+9000)+m,q[3]+m]);sel={s,x:(q[0]+q[2])/2,y:(q[1]+q[3])/2,e,tol:1};pick()}
@@ -369,9 +393,9 @@ function crop([name,e,s,...a]){ // 圖上那幾個字的原樣，剪一小塊；
  const near=new Set(boxes(sh).filter(q=>q[1]<b[2]&&q[3]>b[0]&&q[2]<b[3]&&q[4]>b[1]).map(q=>q[0]));for(const g of sh.g){if(!near.has(g[0]))continue;const p=new Path2D(g[5]),white=D.colors[g[2]]==='#ffffff';if(g[1]===1){if(white&&g[0]===e)continue;x.fillStyle=D.colors[g[2]];x.fill(p,'evenodd')}else{x.strokeStyle=D.colors[g[2]];x.lineWidth=Math.max(g[3]*100,.7/z);x.stroke(p)}}
  return el('button',{className:'crop'+(e==null||z===full/5400?' wide':''),'aria-label':'到圖上看 '+no(sh),onclick:()=>jump([e,s,...(mark||win)])},c,el('small',{},name&&el('b',{textContent:name}),no(sh)))}
 function buttons(it,after){ // 一題的答案鈕和說明欄
- const a=st.ans[it.id]=st.ans[it.id]||{v:null,t:''},ta=el('textarea',{value:a.t,placeholder:it.open?'寫一句話，沒有就按「沒有」':'哪裡不對、該怎麼改？一句話就好','aria-label':'說明',oninput:()=>{a.t=ta.value;save()}});
+ const a=st.ans[it.id]=st.ans[it.id]||{v:null,t:''},ta=el('textarea',{value:a.t,placeholder:it.open?'寫一句話，沒有就按「沒有」':'哪裡不對、該怎麼改？一句話就好','aria-label':'說明',oninput:()=>{a.t=ta.value;save()}}), bare=t=>/^(要改|有問題|不對|不行|有|不夠|還缺|沒算到|要跟著改|要一起改)$|標在圖上|我寫在下面|還是要改|還要改/.test(t), hint=()=>{if(!it.open&&a.v!=null)ta.placeholder=bare(it.answers[a.v][0])?'哪裡不對、該怎麼改？一句話就好':'有要補充的就寫，沒有就按下一題'}, best=it.first&&!it.first.split?it.first.pick:null;hint();
  const ask=()=>it.open||(a.v!=null&&it.answers[a.v][1]),note=el('div',{className:'note',hidden:!ask()},ta,el('div',{className:'row'},it.open?el('button',{textContent:'沒有',onclick:()=>{a.t='沒有';save();after()}}):null,el('button',{className:'go',textContent:it.w?'寫好了':'下一題',onclick:after})));
- const col=it.answers.some(a=>a[2])||it.answers.length>3, bs=it.open?[]:it.answers.map(([t,n,w],i)=>el('button',{className:n?'ask':'','aria-pressed':a.v===i,onclick:()=>{a.v=i;delete a.p;if(!n&&it.type!=='決定')a.t='';save();bs.forEach((b,j)=>b.setAttribute('aria-pressed',j===i));note.hidden=!n;if(!n)return setTimeout(after,220);note.scrollIntoView({block:'nearest'});if(mouse)ta.focus()}},t,w?el('small',{textContent:w}):null));
+ const col=it.answers.some(a=>a[2]||a[0].length>9)||it.answers.length>3, bs=it.open?[]:it.answers.map(([t,n,w],i)=>el('button',{className:n?'ask':'','aria-pressed':a.v===i,onclick:()=>{a.v=i;hint();delete a.p;if(!n&&it.type!=='決定')a.t='';save();bs.forEach((b,j)=>b.setAttribute('aria-pressed',j===i));note.hidden=!n;if(!n)return setTimeout(after,220);note.scrollIntoView({block:'nearest'});if(mouse)ta.focus()}},t,w||t===best?el('small',{textContent:[t===best?'初審建議這個':'',w].filter(Boolean).join('　')}):null));
  return[bs.length?el('div',{className:'ans'+(col?' col':'')},...bs):null,note]}
 function pour(){ // 右邊（手機在下面）的那一欄：這種情況問什麼、一條一條的結果
  const R=D.water,i=w.i,c=R.scenes[i],B=blocks(i),n=R.scenes.length,open=B.flatMap(b=>b.Q).filter(q=>!done(q)).length,last=i===n-1,rest=D.items.filter(q=>!q.w&&!done(q)).length;
@@ -385,7 +409,7 @@ function pour(){ // 右邊（手機在下面）的那一欄：這種情況問什
    ...[...new Map(F.filter(f=>f.told).map(f=>[f.told.text,f.told])).values()].map(t=>el('p',{},el('button',{className:'lnk',textContent:`${t.sheet}${t.no?' 第 '+t.no+' 項':''}`,onclick:()=>{if(t.at){sheet(t.at[1],true);const b=boxes(D.sheets[t.at[1]]).find(q=>q[0]===t.at[0]);if(b)fit(b.slice(1))}}}),`寫了：${t.text.length>90?t.text.slice(0,90)+'…':t.text}`)),
    way?el('div',{className:'read'},el('small',{textContent:'程式從圖上讀到的，點了會跳過去'}),...R.read.map(([n,t,at])=>el('button',{disabled:!at,onclick:()=>jump(at)},n,el('b',{textContent:t})))):null,
    srcs.length?el('div',{className:'crops'},el('small',{textContent:srcs[0][1]==null?'圖上現在這樣畫（點了會跳過去）':'算的時候用的數字，圖上這樣寫（點了會跳過去）'}),...srcs.map(crop).filter(Boolean)):null,
-   ...b.Q.flatMap(q=>[...(q.auto?[]:[way?null:el('p',{className:'qq'},el('span',{className:'tag'+(q.stop?' stop':''),textContent:q.stop?'沒決定不能往下做':NAME[q.type]}),q.q),proof(q),q.facts.length?el('ul',{},...q.facts.map(f=>el('li',{textContent:f}))):null]),q.past?el('p',{textContent:`${q.past.time} ${q.past.by||'上次'}回答「${q.past.a}」`+(q.past.same?'，之後沒有變，不用再答。':'。之後有改，請再看一次。')}):null,...buttons(q,after)]).filter(Boolean))};
+   ...b.Q.flatMap(q=>[...(q.auto?[]:[way?null:el('p',{className:'qq'},el('span',{className:'tag'+(q.stop?' stop':''),textContent:q.stop?'沒決定不能往下做':NAME[q.type]}),q.q),proof(q),opinion(q),q.facts.length?el('ul',{},...q.facts.map(f=>el('li',{textContent:f}))):null]),q.past?el('p',{textContent:`${q.past.time} ${q.past.by||'上次'}回答「${q.past.a}」`+(q.past.same?'，之後沒有變，不用再答。':'。之後有改，請再看一次。')}):null,...buttons(q,after)]).filter(Boolean))};
  const void_=c.skip.map(t=>el('p',{className:'void'},el('b',{textContent:'沒有算'}),t));
  const level=[R.bad?null:slider(),el('p',{id:'gauge'})]; // 手機上先看題目，滑桿放後面
  $('#card').replaceChildren(...[el('div',{className:'meta'},el('button',{textContent:'‹','aria-label':'上一種情況',onclick:()=>i&&flow(i-1)}),el('span',{textContent:`放水 ${i+1}／${n}`}),el('button',{textContent:'›','aria-label':'下一種情況',onclick:()=>last?leave():flow(i+1)})),
@@ -432,16 +456,21 @@ const read=(t,h,q)=>{const b=el('div',{html:h});open(el('h2',{textContent:t}),b,
  const i=s.indexOf(f);if(i<0)return;const R=new Map();for(const[t,k]of m.slice(i,i+f.length))R.set(t,[Math.min(k,R.get(t)?.[0]??k),k+1]); // 直接捲到引用的那一句，只標那一句
  let one;for(const[t,[x,y]]of R){const r=document.createRange(),k=el('mark');r.setStart(t,x);r.setEnd(t,y);r.surroundContents(k);one??=k}one.scrollIntoView({block:'center'})};
 function home(){ // 一眼看完：要你決定什麼、程式查過什麼、什麼沒有人查過
- const G={交辦:[],決定:[],改動:[],核對:[],意見:[]},P=[];D.items.forEach((i,k)=>i.w||(i.past&&i.past.same?P:G[i.type]).push([i,k]));const stop=D.items.filter(i=>i.stop&&!done(i)).length,bad=D.checks.filter(c=>!c[0]),good=D.checks.filter(c=>c[0]),n=left();
- const row=([i,k])=>el('button',{className:'it'+(done(i)?' ok':i.stop?' stop':''),onclick:()=>{st.free=st.free===1?2:st.free;save();close();go(k)}},el('b',{textContent:done(i)?'✓':i.stop?'！':'○'}),el('span',{textContent:i.q}),el('small',{textContent:i.sheet!=null?no(D.sheets[i.sheet]):''}));
- const part=(t,s,L)=>L.length?[el('h3',{},t,el('small',{textContent:`${L.length} 件${s?'，'+s:''}`})),...L.map(row)]:[], fold=(t,s,...k)=>el('details',{},el('summary',{},t,el('small',{textContent:s})),...k), ck=(ok,t)=>el('div',{className:'ck'+(ok?'':' no')},el('b',{textContent:ok?'通過':'注意'}),el('span',{textContent:t}));
- const first=()=>{const i=D.items.findIndex(x=>!done(x));close();st.free=st.free===1?2:st.free;save();go(i<0?0:i)};
+ const G={交辦:[],決定:[],改動:[],核對:[],意見:[]},P=[],TH=[],FN=[],LD=[];D.items.forEach((i,k)=>i.w||(!fresh(i)?P:(D.lead||[]).includes(i.kind)?LD:WHO(i)===THEM?TH:WHO(i)===FINE?FN:G[i.type]).push([i,k]));const mine=D.items.filter(i=>WHO(i)===YOU&&!done(i)).length,some=TH.length+FN.length;const stop=D.items.filter(i=>i.stop&&!done(i)).length,bad=D.checks.filter(c=>!c[0]),good=D.checks.filter(c=>c[0]),n=left();
+ const row=([i,k])=>el('button',{className:'it'+(asking(i)?'':done(i)?' ok':i.stop?' stop':''),onclick:()=>{st.free=st.free===1?2:st.free;save();close();go(k)}},el('b',{textContent:asking(i)?'？':done(i)?'✓':i.stop?'！':'○'}),el('span',{},i.q,fresh(i)&&i.first&&!i.first.split&&i.first.pick?el('small',{textContent:`初審建議：${i.first.pick}`+(WHO(i)===FINE&&i.first.why?'。'+i.first.why:'')}):null),el('small',{textContent:i.sheet!=null?no(D.sheets[i.sheet]):''}));
+ const part=(t,s,L)=>L.length?[el('h3',{},t,el('small',{textContent:`${L.length} 件${s?'，'+s:''}`})),...L.map(row)]:[], fold=(t,s,...k)=>el('details',{},el('summary',{},t,el('small',{textContent:s})),...k), ck=(ok,t)=>el('div',{className:'ck'+(ok?'':' no')},el('b',{textContent:ok?'通過':'注意'}),el('span',{},...refs(t)));
+ const box=(t,n,all,on)=>el('div',{className:on?'now':''},el('b',{textContent:n||(all?'✓':'0')}),t), openF=FN.filter(([i])=>!done(i)),bulk=FN.filter(([i])=>st.ans[i.id]&&st.ans[i.id].p==='f').length;
+ const agree=()=>{openF.forEach(([i])=>{const v=i.answers.findIndex(a=>a[0]===i.first.pick);if(v>=0)st.ans[i.id]={v,t:'',p:'f'}});save();home()}, undo=()=>{FN.forEach(([i])=>{if(st.ans[i.id]&&st.ans[i.id].p==='f')delete st.ans[i.id]});save();home()};
+ const others=[...(TH.length?[el('h3',{},'要先問別人',el('small',{textContent:`${TH.length} 件`})),el('div',{className:'row'},el('button',{className:!mine&&TH.some(([i])=>!done(i))?'go':'',textContent:'要問的話寫好了，看一下就能轉傳',onclick:()=>letters()})),...TH.map(row)]:[]),
+  ...(FN.length?[el('h3',{},'初審建議這樣就好',el('small',{textContent:`${FN.length} 件，根據都附了`})),el('div',{className:'row'},openF.length?el('button',{className:mine?'':'go',textContent:`照建議，一次同意這 ${openF.length} 件`,onclick:agree}):null,bulk?el('button',{textContent:`取消一次同意的 ${bulk} 件`,onclick:undo}):null),el('p',{className:'fine',style:'margin:6px 0 2px',textContent:'一次同意的，回覆和審查紀錄都會寫「照初審建議，沒有逐一看」。想抽查就點開。'}),...FN.map(row)]:[])];
+ const first=()=>{const i=[D.items.findIndex(x=>!done(x)&&WHO(x)===YOU),D.items.findIndex(x=>!done(x))].find(k=>k>=0)??-1;close();st.free=st.free===1?2:st.free;save();go(i<0?0:i)};
  open(el('h2',{textContent:D.title}),el('p',{textContent:`${D.mark?`圖上寫著「${D.mark}」`:'這一頁是程式從圖檔做的，不代表有人審過'}。${D.sheets.length-(D.water?1:0)} 張圖，版本 ${D.ver}，${D.date}。`}),
-  D.since?el('p',{className:'big',textContent:`跟 ${D.since.say}比，改了 ${D.since.n} 個地方`}):null, stop?el('p',{className:'big stop',textContent:`有 ${stop} 件沒決定之前，不能往下做`}):null,
-  el('div',{className:'row',style:'margin:10px 0 2px'},el('button',{className:'go',textContent:n===D.items.length?'開始':n?`接著看，還有 ${n} 件`:'都看完了，把回覆傳回來',onclick:n?first:result}),!st.free&&n===D.items.length?el('button',{textContent:'先自己看一遍，再看題目',onclick:()=>{close();st.free=1;save();card();size();whole(false)}}):null),
-  D.loose?el('p',{className:'big stop',textContent:D.loose}):null,...part('你交代的',D.told,G.交辦),
-  ...(D.water?[el('h3',{},'照圖上的數字放水',el('small',{textContent:D.water.way})),...D.water.scenes.map((c,k)=>{const h=how(c,k);return el('button',{className:'it'+h.c,onclick:()=>{st.free=st.free===1?2:st.free;save();close();flow(k)}},el('b',{textContent:h.i}),el('span',{textContent:`${c.name}：${c.ask}`}),el('small',{textContent:h.t}))})]:D.dry?[el('h3',{textContent:'照圖上的數字放水'}),el('p',{className:'big',textContent:`沒有跑：${D.dry}。水會不會滿出來、放得乾不乾，這一頁都沒有算`})]:[]),
-  ...part('要你決定','只有人能選',G.決定),...part('改過的地方','對照改之前',G.改動),...part('請你核對','根據附在題目裡',G.核對),...part('你的看法','',G.意見),
+  D.since?el('p',{className:'big',textContent:`跟 ${D.since.say}比，改了 ${D.since.n} 個地方`}):null, stop?el('p',{className:'big stop',textContent:`有 ${stop} 件沒決定之前，不能往下做：下面標「！」的`}):null,
+  some?el('div',{className:'sum'},box('要你看',mine,1,mine),box('要先問別人',TH.filter(([i])=>!done(i)).length,TH.length,!mine),box('照初審建議就好',openF.length,FN.length,!mine)):null,
+  el('div',{className:'row',style:'margin:10px 0 2px'},some&&!mine&&n?null:el('button',{className:'go',textContent:n===D.items.length?(some?`開始看這 ${mine} 件`:'開始'):n?`接著看，還有 ${some?mine:n} 件`+(some?'要你看':''):'都看完了，把回覆傳回來',onclick:n?first:result}),!st.free&&n===D.items.length?el('button',{textContent:'先自己看一遍，再看題目',onclick:()=>{close();st.free=1;save();card();size();whole(false)}}):null),
+  D.loose?el('p',{className:'big stop',textContent:D.loose}):null,...part('你交代的',D.told,G.交辦),...part('圖上寫錯的','先看這個，數字錯了後面都不用談',LD),
+  ...(D.water?[el('h3',{},'照圖上的數字，把水放進去算一次',el('small',{textContent:D.water.way})),...D.water.scenes.map((c,k)=>{const h=how(c,k);return el('button',{className:'it'+h.c,onclick:()=>{st.free=st.free===1?2:st.free;save();close();flow(k)}},el('b',{textContent:h.i}),el('span',{textContent:`${c.name}：${c.ask}`}),el('small',{textContent:h.t}))})]:D.dry?[el('h3',{textContent:'照圖上的數字，把水放進去算一次'}),el('p',{className:'big',textContent:`沒有跑：${D.dry}。水會不會滿出來、放得乾不乾，這一頁都沒有算`})]:[]),
+  ...part('要你決定','只有人能選',G.決定),...part('改過的地方','對照改之前',G.改動),...part('請你核對','根據附在題目裡',G.核對),...part('你的看法','',G.意見),...others,
   P.length?fold('上次確認過、沒有再動',`${P.length} 件，不用再答`,...P.map(row)):null,
   el('h3',{textContent:'程式查過什麼'}),
   bad.length||D.look.length?fold('程式發現、還沒解決的',`${bad.length+D.look.length} 項`,...bad.map(c=>ck(0,c[1])),...D.look.map(t=>ck(0,t))):null,D.known.length?fold('程式發現、但決定不改的',`${D.known.length} 項，看看理由對不對`,...D.known.map(([t,w])=>ck(0,`${t}　**不改：**${w}`.replaceAll('**','')))):null,fold('程式查過沒問題的',`${good.length} 項`,...good.map(c=>ck(1,c[1]))),
@@ -460,8 +489,8 @@ function limits(){const ck=(ok,a,b)=>el('div',{className:'ck'+(ok?'':' no')},el(
 const onPaper=(p,b)=>{const s=D.sheets[p.s],r=s.r,v=(x,y)=>s.model?model(s.vp[0],x,y).map(a=>+a.toFixed(3)):[+((x-r[0])/100).toFixed(1),+((r[3]-y)/100).toFixed(1)];return b.length===2?v(...b):[...v(b[0],b[3]),...v(b[2],b[1])]}; // 圖紙上的公釐，左下角是 0,0；沒有圖紙的用模型的坐標
 const said=p=>p.k==='改'?`改成「${p.t}」`+(p.o?`（原本「${p.o}」）`:''):p.k==='刪'?'刪掉'+(p.t?'：'+p.t:''):p.k==='加'?'在這裡加：'+p.t:p.t||'有問題，沒寫說明';
 function text(){
- const o=[`【審圖回覆】${D.title}`,`檔案 ${D.file}，版本 ${D.ver}-${D.q}`];if(st.who)o.push('看的人：'+st.who);if(st.ok&&st.who)o.push('核可：這一版可以往下做，只限下面看過的範圍');const f=st.pins.filter(p=>p.f).length;o.push(st.free?`看題目之前自己先看過，標了 ${f} 處`:'沒有先自己看，直接回答題目','我看的只有下面這幾題，其他的沒有逐一確認','');
- for(const i of D.items){if(!done(i))continue;const a=st.ans[i.id];o.push(`${i.id}. ${i.q}${i.whole?'':i.sheet!=null?`（${no(D.sheets[i.sheet])}）`:i.w?'（放水）':''}`,'   → '+[a.v!=null?i.answers[a.v][0]:'',a.p?`沿用 ${i.past.time} 的回覆，${i.past.rest?'這次改的另外看過':'之後沒有再動'}`:'',a.t].filter(Boolean).join('：'))}
+ const o=[`【審圖回覆】${D.title}`,`檔案 ${D.file}，版本 ${D.ver}-${D.q}`];if(st.who)o.push('看的人：'+st.who);if(st.ok&&st.who)o.push('核可：這一版可以往下做，只限下面看過的範圍');const f=st.pins.filter(p=>p.f).length;o.push(st.free?`看題目之前自己先看過，標了 ${f} 處`:'沒有先自己看，直接回答題目','我看的只有下面這幾題，其他的沒有逐一確認');const fast=D.items.filter(i=>st.ans[i.id]&&st.ans[i.id].p==='f').map(i=>i.id);if(fast.length)o.push(`其中 ${fast.length} 題${FIRST}：第 ${fast.join('、')} 題`);o.push('');
+ for(const i of D.items){if(!done(i))continue;const a=st.ans[i.id];o.push(`${i.id}. ${i.q}${i.whole?'':i.sheet!=null?`（${no(D.sheets[i.sheet])}）`:i.w?'（放水）':''}`,'   → '+[a.v!=null?i.answers[a.v][0]:'',a.p==='f'?FIRST:a.p?`沿用 ${i.past.time} 的回覆，${i.past.rest?'這次改的另外看過':'之後沒有再動'}`:'',a.t].filter(Boolean).join('：'))}
  const m=D.items.filter(i=>!done(i)).map(i=>i.id);if(m.length)o.push('','還沒回答：第 '+m.join('、')+' 題');
  if(D.water&&tried())o.push('',tried());
  if(D.water&&unrun().length)o.push('','放水沒有算的：',...unrun().map(t=>'   '+t));
@@ -470,12 +499,12 @@ function text(){
  return o.join('\n')}
 function result(){
  const n=left(),t=el('textarea',{id:'out',readOnly:true,value:text(),'aria-label':'回覆內容'}),who=el('input',{value:st.who,placeholder:'怎麼稱呼你（可以不填）','aria-label':'怎麼稱呼你',oninput:()=>{st.who=who.value.trim();if(!st.who)st.ok=false;again()}}),again=()=>{save();t.value=text();ok.checked=!!st.ok;ok.disabled=!!why();say.textContent=why()||'只限上面看過的範圍。會寫進回覆，綁在這一版上。';if(go2)go2.href=url()},
-  why=()=>{const b=D.items.filter(i=>{const a=st.ans[i.id];return a&&a.v!=null&&i.answers[a.v][1]}).map(i=>i.id),w=[b.length?`第 ${b.join('、')} 題`:'',st.pins.length?`標出來的 ${st.pins.length} 處`:''].filter(Boolean).join('和');return n?'要全部看過才能核可':D.items.some(i=>i.todo)?'還有交代的沒有改完，改好會再請你看一次，那時再核可':w?`${w}照你的意思要改圖，改好會再請你看一次，那時再核可`:st.who?'':'先寫你是誰，才能核可'},ok=el('input',{type:'checkbox',checked:!!st.ok,onchange:()=>{st.ok=ok.checked;again()}}),say=el('small',{style:'white-space:normal'}),url=()=>'https://line.me/R/share?text='+encodeURIComponent(t.value),msg=el('p',{role:'status'});
- const copy=async()=>{let ok=false;try{await navigator.clipboard.writeText(t.value);ok=true}catch(_){t.focus();t.select();t.setSelectionRange(0,t.value.length);try{ok=document.execCommand('copy')}catch(e){}}msg.textContent=ok?'已複製，貼給傳連結給你的人就好。':'這台裝置不能自動複製，請長按上面的文字複製。'};
- const phone=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Mac/.test(navigator.platform)),go2=phone?el('a',{className:'go btn',textContent:'用 LINE 傳回',href:url(),target:'_blank',rel:'noopener'}):null;
+  why=()=>{const b=D.items.filter(i=>{const a=st.ans[i.id];return a&&a.v!=null&&i.answers[a.v][1]}).map(i=>i.id),w=[b.length?`第 ${b.join('、')} 題`:'',st.pins.length?`標出來的 ${st.pins.length} 處`:''].filter(Boolean).join('和');return n?'要全部看過才能核可':D.items.some(asking)?`有 ${D.items.filter(asking).length} 題要先問別人，問到了再核可`:D.items.some(i=>i.todo)?'還有交代的沒有改完，改好會再請你看一次，那時再核可':w?`${w}照你的意思要改圖，改好會再請你看一次，那時再核可`:st.who?'':'先寫你是誰，才能核可'},ok=el('input',{type:'checkbox',checked:!!st.ok,onchange:()=>{st.ok=ok.checked;again()}}),say=el('small',{style:'white-space:normal'}),url=()=>'https://line.me/R/share?text='+encodeURIComponent(t.value),msg=el('p',{role:'status'});
+ const send=async()=>{msg.textContent=await copy(t)?'已複製，貼給傳連結給你的人就好。':'這台裝置不能自動複製，請長按上面的文字複製。'};
+ const go2=phone()?el('a',{className:'go btn',textContent:'用 LINE 傳回',href:url(),target:'_blank',rel:'noopener'}):null;
  open(el('h2',{textContent:n?`還有 ${n} 題沒回答`:'都看完了，把回覆傳回來'}),n?el('p',{},'可以先傳，也可以',el('button',{className:'lnk',textContent:'回去看完',onclick:()=>{close();go(D.items.findIndex(i=>!done(i)))}})):null,who,el('label',{className:'lay'},ok,el('span',{},'這一版我核可，可以往下做',el('br'),say)),el('div',{style:'height:8px'}),t,
   st.pins.length?el('div',{},el('h3',{textContent:'標出來的地方'}),...st.pins.map((p,i)=>el('div',{className:'lay'},el('span',{textContent:`標${i+1}　${p.k?said(p):p.t||p.w}`}),el('button',{textContent:'刪掉',style:'margin-left:auto',onclick:()=>{st.pins.splice(i,1);save();req();result()}})))):null,
-  el('div',{className:'row',style:'margin-top:12px'},go2,el('button',{className:phone?'':'go',textContent:'複製回覆',onclick:copy}),el('button',{textContent:'回到圖上',onclick:close})),msg);if(why())st.ok=false;again()}
+  el('div',{className:'row',style:'margin-top:12px'},go2,el('button',{className:phone()?'':'go',textContent:'複製回覆',onclick:send}),el('button',{textContent:'回到圖上',onclick:close})),msg);if(why())st.ok=false;again()}
 $('#bRes').onclick=result; $('#bHome').onclick=home;
 addEventListener('keydown',e=>{if(dlg.open||alone()||e.metaKey||e.ctrlKey||e.altKey||/TEXTAREA|INPUT/.test(e.target.tagName))return;const b=document.querySelectorAll('.ans button');if(b[+e.key-1])b[+e.key-1].click();else if(e.key==='ArrowRight')wet()?w.i<D.water.scenes.length-1?flow(w.i+1):leave():go(cur+1);else if(e.key==='ArrowLeft')wet()?w.i&&flow(w.i-1):go(cur-1);else if(e.key==='Escape')shut()});
 
@@ -487,7 +516,7 @@ addEventListener('keydown',e=>{if(dlg.open||alone()||e.metaKey||e.ctrlKey||e.alt
  KEY='review:'+D.ver+':'+D.q; try{st=Object.assign(st,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){} // 圖或題目變了就重新來過
  for(const i of D.items)if(i.past&&i.past.same&&!st.ans[i.id]){const v=i.answers.findIndex(a=>a[0]===i.past.a);st.ans[i.id]=v>=0?{v,t:'',p:1}:{v:null,t:i.past.a,p:1}} // 上次確認過、沒有再動的先填好
  if(D.water){D.sheets.push({n:'放水',r:[0,0,1,1],vp:[],g:[],water:true});D.water.bad=!agree();w.z=D.water.pool?.bed??0;w.q=0;if(D.water.bad)console.warn('放水：網頁算的跟 pour.py 對不上，滑桿和改改看先關掉')}
- document.title='審圖：'+D.title; $('#ttl').textContent=D.title; tabs();badge();watch();size();const i0=D.items.findIndex(i=>!done(i));if(!alone()&&D.water&&(i0<0||D.items[i0].w))flow(i0<0?0:D.items[i0].w[0]);else card();home();
+ document.title='審圖：'+D.title; $('#ttl').textContent=D.title; S=D.start||0; tabs();badge();watch();size();const i0=D.items.findIndex(i=>!done(i));if(!alone()&&D.water&&(i0<0||D.items[i0].w))flow(i0<0?0:D.items[i0].w[0]);else card();home();
 })().catch(e=>{$('#card').textContent='這個瀏覽器打不開圖面，請更新手機系統，或改用電腦的 Chrome、Edge 開。';console.error(e)});
 </script>
 </body>

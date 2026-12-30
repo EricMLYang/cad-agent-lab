@@ -95,8 +95,8 @@ want(
 )
 for x, need in (("01_window", None), ("02_drop", None), ("03_pond", None)):
     for m in ("opus56", "gpt63"):
-        old = json.load(open(R + f"edits/{x}/{m}/diff.json"))
-        hum = json.load(open(R + f"edits/{x}/human.json"))
+        old = json.loads(Path(R, f"edits/{x}/{m}/diff.json").read_text(encoding="utf-8"))
+        hum = json.loads(Path(R, f"edits/{x}/human.json").read_text(encoding="utf-8"))
         hum = hum if isinstance(hum, list) else list(hum.get("handles", hum))
         r = diff(R + f"edits/{x}/before.dxf", R + f"edits/{x}/{m}/edited.dxf", hum)
         want(

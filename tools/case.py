@@ -2,15 +2,17 @@
 
     python cad.py new 某社區 --domain tw-site-drainage --from 需求.pdf 底圖.dwg      在 work/ 底下開一個案子
     python cad.py doctor                                                          這台電腦缺什麼、缺了會怎樣
+    python cad.py doctor --get                                                    缺的補齊，放在 .cad/，不用管理員權限
 
 案子的資料夾：需求/ 放對方給的原檔（不改），case.toml 寫用哪幾包專業知識，其他是我們畫的。work/ 不會進 repo 的 git；案子自己有版本。"""
 
-import argparse, importlib.metadata as md, platform, re, shutil, subprocess, sys
+import argparse, importlib.metadata as md, os, platform, re, shutil, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import domain
+import domain, outfit
 from ledger import typable
+from records import rel
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,7 +30,7 @@ def bring(s, need):
             n += 1
         to.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(s, to, ignore=junk) if s.is_dir() else shutil.copy2(s, to)
-    return f"有兩個 {s.name}，內容不一樣，後面那個放在 {to.relative_to(need.parent)}" if to.parent != need else ""
+    return f"有兩個 {s.name}，內容不一樣，後面那個放在 {rel(to, need.parent)}" if to.parent != need else ""
 
 
 def main_new(argv=None):
@@ -78,7 +80,7 @@ def main_new(argv=None):
     )
     D = domain.load(near=d)
     read = [
-        str((f.parent / r).resolve().relative_to(ROOT))
+        rel((f.parent / r).resolve(), ROOT)
         for i in D.ids
         if i in have
         for f in [have[i]]
@@ -104,15 +106,6 @@ NEED = {
 }
 
 
-def ver(*c):
-    try:
-        q = subprocess.run(c, capture_output=True, text=True, timeout=20)
-        t = (q.stdout + q.stderr).strip().splitlines()
-        return re.sub(r"^\D*", "", t[0])[:24] if t else "有"
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-
-
 def doctor():
     """[(好不好, 名稱, 說明)]；None 是少了也能做事，只是有些不行。"""
     from importlib.metadata import PackageNotFoundError
@@ -129,26 +122,24 @@ def doctor():
             L.append((True, p, md.version(p)))
         except PackageNotFoundError:
             L.append((False, p, f"沒裝。{why}"))
-    g = ver("git", "--version")
-    L.append((bool(g), "git", g or "沒有。存不了版本、改不了圖"))
-    w = ver("dotnet", "--version") if shutil.which("dotnet") else ""
+    for n, (cmd, why, *_) in outfit.GET.items():
+        v = outfit.works(n)
+        no = f"{'有裝但跑不起來' if shutil.which(cmd) else '沒有'}。{why}。{outfit.how(n)}"
+        L.append((bool(v) if n == "git" else bool(v) or None, n, v or no))
+    import dwg
+
+    at, v = outfit.runtime()  # 看真的會用來開 DWG 的那一個，不是看裝了哪些
     L.append(
         (
-            True if w and int(w.split(".")[0]) >= 10 else None,
+            True if at and not outfit.old(v) and (dwg.built() or outfit.sdk()) else None,
             ".NET",
-            f"{w}" + ("" if w and int(w.split(".")[0]) >= 10 else "。這一版已停止安全更新，讀別人的 DWG 之前先換 10")
-            if w
-            else "沒有。讀不了、也交不了 DWG，只能用 DXF。裝 .NET 10",
-        )
-    )
-    p = shutil.which("pdftotext")
-    L.append(
-        (
-            True if p else None,
-            "poppler",
-            ver("pdftotext", "-v")
-            if p
-            else "沒有。核對不了 PDF 的需求原文，也驗不了真 CAD 印出來的字。Mac：brew install poppler",
+            f"沒有。讀不了、也交不了 DWG，只能用 DXF。{outfit.how('.NET')}"
+            if not at
+            else f"{v}。這一版已停止安全更新，讀別人的 DWG 之前先換 {outfit.DOTNET}。{outfit.how('.NET')}"
+            if outfit.old(v)
+            else f"{v}，但沒有 SDK，轉檔程式編不出來，讀不了 DWG。{outfit.how('.NET')}"
+            if not (dwg.built() or outfit.sdk())
+            else v,
         )
     )
     try:
@@ -161,7 +152,8 @@ def doctor():
                 "真的 CAD",
                 "、".join(f"{'AutoCAD' if k == 'autocad' else 'OpenCAD Studio'}（{x}）" for k, x in E)
                 if E
-                else "沒有。不知道真的 CAD 開起來怎樣。python cad.py real --get 可以下載免費的 OpenCAD Studio",
+                else "沒有。圖要拿給有 AutoCAD 的人開一次才知道"
+                + ("。python cad.py real --get 可以下載免費的 OpenCAD Studio" if outfit.MAC else ""),
             )
         )
     except Exception as e:
@@ -191,19 +183,30 @@ def doctor():
     return L
 
 
+NEXT = "\n**裝好了。** 接下來：" + (
+    "把一張圖（DXF、DWG）拖到「審圖.cmd」上面放開，十幾秒後瀏覽器會打開審圖頁。"
+    if os.name == "nt"
+    else "雙擊「審圖.command」，再把一張圖（DXF、DWG）拖進去，按 Enter。"
+)
+
+
 def main_doctor(argv=None):
     a = argparse.ArgumentParser(
         prog="cad.py doctor", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     a.add_argument("--json", action="store_true", help="給程式讀的")
+    a.add_argument("--get", action="store_true", help="缺的下載回來放在 .cad/，不用管理員權限，不動電腦的設定")
     a = a.parse_args(argv)
+    if a.get:
+        outfit.get(lambda s: print(s, file=sys.stderr, flush=True))
     L = doctor()
     if a.json:
         import json
 
         print(json.dumps([{"ok": o, "name": n, "say": s} for o, n, s in L], ensure_ascii=False))
     else:
-        [print(f"{'好　' if o else '缺　' if o is None else '**不行**'} {n}：{s}") for o, n, s in L]
+        show = [x for x in L if not x[0]] if a.get else L  # 剛裝完的人只要知道還缺什麼
+        [print(f"{'好　' if o else '缺　' if o is None else '**不行**'} {n}：{s}") for o, n, s in show]
         print(
             ""
             if all(o for o, *_ in L)
@@ -211,4 +214,6 @@ def main_doctor(argv=None):
             if all(o is not False for o, *_ in L)
             else "「不行」的要先裝好：在這個資料夾跑 uv sync"
         )
+        if a.get and all(o is not False for o, *_ in L):
+            print(NEXT)
     return int(any(o is False for o, *_ in L))

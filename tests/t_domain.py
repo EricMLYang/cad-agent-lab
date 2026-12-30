@@ -284,6 +284,17 @@ say(
     "只問比例、問某一種圖的比例，都查得到",
     [x.stdout[:300] for x in q],
 )
+q = [cli("know", *w, "--for", D4) for w in (("外水位", "字高"), ("沒有這種東西", "也沒有這種"))]
+say(
+    not q[0].returncode
+    and "分開查" in q[0].stdout
+    and "21.30" in q[0].stdout
+    and "2.5 mm" in q[0].stdout
+    and q[1].returncode == 1
+    and "分開查" not in q[1].stdout,
+    "一次問兩個不相干的詞，會分開各查一次；都沒有的還是說沒有",
+    [x.stdout[:400] for x in q],
+)
 
 # 每一支工具都要跟著案子的包走。這一包說 POOL 開頭的是我們畫的、「更衣室」要避開
 import clash_check
@@ -316,5 +327,4 @@ b = clash_check.check(C / "p.dxf")[0]
 say(len(b) == 1 and "更衣室" in b[0], "碰撞檢查照案子的包：什麼是我們畫的、什麼要避開", b)
 (C / "case.toml").unlink()
 say(not clash_check.check(C / "p.dxf")[0], "換回預設的包就不會這樣看")
-shutil.rmtree(T)
 print(f"{sum(r)}/{len(r)}")

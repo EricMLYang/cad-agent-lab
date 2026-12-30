@@ -32,7 +32,7 @@ LIST = """待設計者決定
 
 
 def draw(f, labels, note="", marks=(), name="", view=True, lines=(), title=()):
-    """一張小圖：模型裡幾條線和幾個字，圖紙上一個視窗、一欄說明、幾個三角形編號。"""
+    """一張小圖：模型裡幾條線和幾個字，圖紙上一個視埠、一欄說明、幾個三角形編號。"""
     d = ezdxf.new("R2018", setup=True, units=6)
     m = d.modelspace()
     m.add_lwpolyline([(4, 4), (19, 4), (19, 12), (4, 12)], close=True)
@@ -123,7 +123,7 @@ g = draw(T / "二/空框.dxf", TEXT, view=False)
 d = rp.make(g)[1]
 say(
     d["sheets"][0]["n"] == "模型空間" and len(d["sheets"][0]["g"]) > 3,
-    "圖紙上只有圖框、沒有視窗：先看模型空間，不會第一眼是空的",
+    "圖紙上只有圖框、沒有視埠：先看模型空間，不會第一眼是空的",
     [s["n"] for s in d["sheets"]],
 )
 

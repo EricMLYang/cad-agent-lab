@@ -15,7 +15,8 @@ from ezdxf.tools.text import fast_plain_mtext
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
 import domain, pages
-from handoff_check import beside, hidden, layer_of, seen_by, sized, vports, words
+from handoff_check import beside, hidden, layer_of, measured, seen_by, sized, times, unscaled, vports, words
+from records import said, wording
 
 N = r"\d+(?:,\d{3})*(?:\.\d+)?"
 val = lambda s: float(s.replace(",", ""))
@@ -83,11 +84,11 @@ class Sheet:
     def read(e):
         t = e.dxftype()
         if t == "TEXT":
-            yield e, e.dxf.text, e.dxf.insert
+            yield e, said(e), e.dxf.insert
         elif t == "MTEXT":
             yield e, e.plain_text(), e.dxf.insert
         elif t == "INSERT":
-            yield from ((a, a.dxf.text, e.dxf.insert) for a in e.attribs)
+            yield from ((a, said(a), e.dxf.insert) for a in e.attribs)
         elif t == "MULTILEADER" and e.context.mtext:  # 位置用箭頭指到的點
             tip = [v for l in e.context.leaders for n in l.lines for v in n.vertices[:1]]
             yield e, fast_plain_mtext(e.context.mtext.default_content), tip[0] if tip else e.context.mtext.insert
@@ -125,7 +126,7 @@ def tables(need):
     for f in sorted(Path(need).rglob("*")) if need else []:
         x = f.suffix.lower()
         if x == ".csv":
-            T = {f.name: list(csv.reader(f.read_text(encoding="utf-8-sig", errors="replace").splitlines()))}
+            T = {f.name: list(csv.reader(wording(f).splitlines()))}
         elif x == ".xlsx" and not f.name.startswith("~"):
             import ledger
 
@@ -171,7 +172,7 @@ def briefs(need, count):
         if f.name in ("AGENTS.md", "CLAUDE.md", "README.md", "cad-standard.md", "notes.md", "changes.md"):
             continue
         if x in (".md", ".txt"):
-            out.append((f.name, f.read_text(encoding="utf-8-sig", errors="replace").replace("*", ""), True))
+            out.append((f.name, wording(f).replace("*", ""), True))
         elif x in (".pdf", ".docx") and not f.name.startswith("~"):
             try:
                 L = ledger.pages(f)
@@ -219,17 +220,52 @@ def finder(items, at):
     ]
 
 
+def as_drawn(t, m):
+    """手打的尺寸 t 跟量到的 m 一不一樣：公尺、公分、公釐都算。"""
+    return any(same(n, m * u) for n in re.findall(N, nfkc(t)) for u in (1, 1000, 100, 0.01, 0.001))
+
+
 def typed_dims(S, T, count):
     """尺寸的數字是手打的，跟量到的不一樣。"""
+    loose = {}  # 寫了不按比例的小圖：{哪一張: [(手打的字, 量到的, 差幾倍, 物件)]}
     for where, e in S.dims:
         t = nfkc(fast_plain_mtext(e.dxf.get("text", "")))
         ns = re.findall(N, t)
-        if not ns or "<>" in t or e.dimtype in (2, 5) or re.search(r"\d\s*['\"′″]", t):  # 呎吋的分數不比
+        if t.strip() == "<>":
+            t = ""  # 沒有手打，CAD 自己量的
+        if e.dimtype in (2, 5) or re.search(r"\d\s*['\"′″]", t) or t and (not ns or "<>" in t):  # 呎吋的分數不比
             continue
-        m = e.get_measurement() * e.override().get("dimlfac", 1)
+        free = lambda: unscaled(  # 沒有手打的，張數多才需要看，字多的圖不要每個尺寸都找一次
+            [(s, p[0], p[1]) for w, m, _, s, p, _ in S.txt if (m if where == "Model" else w == where)], e.dxf.defpoint
+        )
+        if not ns:
+            loose.setdefault(where, []).append(("", 0, 1, e, free))
+            continue
+        m = e.get_measurement() * times(e)
+        if free():
+            if len(ns) == 1 and m:
+                loose.setdefault(where, []).append((t, m, val(ns[0]) / m, e, None))
+            continue  # 圖名寫了 N.T.S.，量出來的長度本來就不算數。沒有對過，照樣標橘色
         count.hit("手打的尺寸", e.dxf.handle)
-        if not any(same(n, m * u) for n in ns for u in (1, 1000, 100, 0.01, 0.001)):
+        if not as_drawn(t, m):
             yield f"尺寸寫 {t}，實際量是 {m:.4g}（{S.on(e.dxf.defpoint, e.dxf.layer) if where == 'Model' else where}，物件 #{e.dxf.handle}）"
+    for (
+        L
+    ) in loose.values():  # 說是不按比例，其實多半還是照比例畫的：同一張圖差不多倍數都一樣，只有幾個不一樣，那幾個要看
+        if not any(t for t, *_ in L):
+            continue
+        L = [x for x in L if x[4] is None or x[4]()]
+        r = Counter(float(f"{x[2]:.2g}") for x in L).most_common(1)[0][0]
+        same_ = [x for x in L if abs(x[2] / r - 1) < 0.03]
+        odd = [x for x in L if x[0] and x not in same_]
+        if len(same_) >= 5 and 0 < len(odd) <= 0.3 * len(L):
+            count.odd.append(
+                f"寫了不按比例的圖上，{len(same_)} 個尺寸都"
+                + ("跟畫的一樣" if r == 1 else f"是畫的 {r:g} 倍")
+                + f"，有 {len(odd)} 個跟畫的對不上："
+                + "、".join(f"寫 {t}、畫的是 {m * r:.4g}（#{e.dxf.handle}）" for t, m, _, e, _ in odd[:6])
+                + "…" * (len(odd) > 6)
+            )
 
 
 def sums(S, T, count):
@@ -369,10 +405,16 @@ def names(s):
                     yield who, m[2], m[3], m[4] or ""  # 沒寫是誰的，只跟需求裡也沒寫的比
 
 
+UNIT = {"mm": 0.001, "cm": 0.01, "公分": 0.01, "m": 1, "公尺": 1}
+scale = lambda u: [UNIT[u]] if u else UNIT.values()  # 沒寫單位的，每一種都可能
+_U = "mm|cm|m|公分|公尺"
+_ONE = rf"{N}(?:\s*(?:{_U}))?"
+TIMES = re.compile(rf"(?<![\d.×xX*])({_ONE}(?:\s*[×xX*]\s*{_ONE}){{1,2}})(?!\s*[×xX*]?\s*[\d.:/%])")
+
+
 def named(S, need, count):
     """同一個名稱（像池底、底版厚）在各張圖和需求寫的值要一樣。"""
-    U = {"mm": 0.001, "cm": 0.01, "公分": 0.01, "m": 1, "公尺": 1}
-    meters = lambda t, u: {round(val(t) * f, 5) for f in ([U[u]] if u else U.values())}
+    meters = lambda t, u: {round(val(t) * f, 5) for f in scale(u)}
     got = defaultdict(list)
     for where, _, h, s, _, _ in S.txt:
         [got[n, k].append((t, meters(t, u), f"{where}，物件 #{h}", h)) for n, k, t, u in names(s)]
@@ -386,7 +428,8 @@ def named(S, need, count):
             count.hit("同名的值", *(a[3] for a in g))
             if not any(a[1] & want[0][1] for a in g):
                 at = next((w[2] for w in want if w[2]), "") if all(w[2] for w in want) else ""
-                bad = f"{n}寫 {'、'.join(sorted({a[0] for a in g}))}，需求{f'（{at}）' if at else ''}是 {want[0][0]}（{g[0][2]}）"
+                more = "、".join(f"#{a[3]}" for a in g[1:7])
+                bad = f"{n}寫 {'、'.join(sorted({a[0] for a in g}))}，需求{f'（{at}）' if at else ''}是 {want[0][0]}（{g[0][2]}{f'；還有 {more}' if more else ''}）"
                 if at:
                     count.odd.append(bad)
                 else:
@@ -399,6 +442,105 @@ def named(S, need, count):
         count.hit("同名的值", *(a[3] for a in g), n=0 if want else None)
         if len(odd) == 1:
             yield f"{n}這裡寫 {odd[0][0]}，另外 {len(g) - 1} 處寫 {top[0]}（{odd[0][2]}）"
+
+
+def boxes(s):
+    """寫成連乘的大小：（什麼東西, 幾個數字, 單位, 原文）。「集水坑 50×50×30 cm」「60 × 60 × 30 cm 的集水坑」「設 1.0 × 1.0 m 集水坑」。"""
+    for line in re.split(r"[。;\n|]", nfkc(s)):
+        for m in TIMES.finditer(line):
+            a = re.search(r"([\u4e00-\u9fff]{2,8})\s*[:(]?\s*$", line[: m.start()])
+            b = re.match(r"\s*(的)?\s*([\u4e00-\u9fff]{2,8})", line[m.end() :])
+            after = b and (b[1] or not a or re.search("[設有和與及為是作做挖留開用]$", a[1]))
+            n = re.sub("[淨內外]$", "", b[2] if after else a[1] if a else "")
+            if len(n) > 1 and not re.match("[既現原]有", n):
+                yield n, re.findall(N, m[1]), (re.findall(_U, m[1]) or [""])[-1], m[0]
+
+
+def sizes(S, need, count):
+    """寫成「集水坑 50×50×30 cm」的，跟需求寫的一樣大嗎。圖上有好幾種大小的，有一個對得起來就不說。"""
+    told, got = defaultdict(list), defaultdict(list)
+    for at, text, sure in need:
+        for n, v, u, raw in boxes(text):
+            told[n].append((v, u, raw, "" if sure else at))
+    for where, _, h, s, _, _ in S.txt if told else []:
+        for n, v, u, raw in boxes(s):
+            [got[k].append((v, u, raw, where, h)) for k in told if n.endswith(k) or k.endswith(n)]
+    each = lambda q: {tuple(sorted(round(val(x) * f, 4) for x in q[0])) for f in scale(q[1])}
+    for k, G in got.items():
+        W = told[k]
+        if ok := [g[4] for g in G if any(each(g) & each(w) for w in W)]:
+            count.hit("同名的值", *ok)
+            continue
+        _, _, raw, where, h = G[0]
+        at = W[0][3] if all(w[3] for w in W) else ""
+        bad = f"{k}寫 {raw}，需求{f'（{at}）' if at else ''}是 {W[0][2]}（{where}，物件 #{h}）"
+        if at:
+            count.odd.append(bad)
+        else:
+            yield bad
+
+
+def lacking(S, need, count):
+    """需求寫了名字和尺寸（牆厚 35 cm），圖上從頭到尾沒標的。表格裡光一個數字的不算有標，除非整張圖都沒有標註物件。"""
+    told = nfkc("\n".join(text for _, text, _ in need))
+    want = dict.fromkeys(q for q in names(told) if q[0])
+    want = [q for q in want if not re.search(rf"(?<![\d.]){re.escape(q[2])}\s*{q[3]}\s*以[上下內]", told)]
+    if not want:
+        return
+    have, bare = set(), set()  # 都換成公尺，到公釐
+    for *_, s, _, _ in S.txt:
+        put = bare if S.dims and re.fullmatch(rf"\s*[-+±]?{N}\s*", s) else have
+        for m in re.finditer(rf"(?<![\d.])({N})\s*({_U})?(?![a-zA-Z\d%/:])", s):
+            put.update(round(val(m[1]) * f, 3) for f in scale(m[2]))
+    for _, e in S.dims:
+        t = nfkc(fast_plain_mtext(e.dxf.get("text", "")))
+        have.update(round(val(m[1]) * f, 3) for m in re.finditer(rf"({N})\s*({_U})?", t) for f in scale(m[2]))
+        if v := measured(e):
+            have.update(round(v * f, 3) for f in UNIT.values())
+    lost = [
+        f"{n}{'' if k == '高程' else k} {'EL.' if k == '高程' else ''}{t}{'' if k == '高程' or not u else ' ' + u}"
+        for n, k, t, u in want
+        if not {round(val(t) * f, 3) for f in scale(u)} & (have | bare if k == "高程" else have)
+    ]
+    if len(lost) > 8 and 2 * len(lost) > len(want):
+        count.odd.append(
+            f"需求寫的 {len(want)} 個尺寸，有 {len(lost)} 個這個檔裡找不到，像是別張圖或計算書裡的，**沒有一個一個對**：{'、'.join(lost[:3])}…"
+        )
+    elif lost:
+        count.odd.append(f"需求寫了、這個檔裡找不到的尺寸 {len(lost)} 個：{'、'.join(lost)}。沒有標，還是畫成別的？")
+    return ()
+
+
+def absent(S, need, count):
+    """需求寫了要設、要有的東西（「池內設爬梯一處」「要有孔口、欄杆」），這個檔從頭到尾一個字都沒有提到。"""
+    from han import trad
+
+    told = trad(nfkc("\n".join(text for _, text, _ in need)))
+    size = rf"(?:{N}\s*[×xX*]\s*)*{N}\s*{_U}?\s*的?"
+    many = r"[一二兩三四五六七八九十\d]+\s*[處座支個道組台樘]"
+    want = [
+        m[1] or m[2]
+        for m in re.finditer(
+            rf"(?:增設|加設|設置|裝設|(?<![建假預])設(?![計定施備想]))\s*(?:(?:{many}|{size})\s*([\u4e00-\u9fff]{{2,6}})|([\u4e00-\u9fff]{{2,6}}?)\s*{many})",
+            told,
+        )
+    ]
+    for m in re.finditer(r"(?:要|需|應|須)(?:標|畫|有|包括|包含)(?:出|明)?([^。；;\n]{4,120})", told):
+        s = re.sub(r"[（(][^）)]*[）)]", "", m[1])
+        want += (
+            [q for q in re.split(r"[、,，和與及]", s) if re.fullmatch(r"[\u4e00-\u9fff]{2,5}", q)] if "、" in s else []
+        )
+    if not want:
+        return ()
+    way = "[圖標線針]|尺寸|比例|流向|高程|水位|說明|所有|各|位置|範圍|編號|方向|[剖平斷立]面|單位|日期|名稱|數量|面積|坡度|間距|[厚寬長深高]度|計算"
+    want = [q for q in want if not re.search(way, q)]  # 要怎麼畫、怎麼標的，不是要蓋的東西
+    have = re.sub(r"\s", "", trad(nfkc("".join(s for *_, s, _, _ in S.txt))))
+    if len(have) < 60:  # 圖上幾乎沒有字，沒得比
+        return ()
+    lost = [q for q in dict.fromkeys(want) if q not in have and not (len(q) > 2 and q[-2:] in have)]
+    if lost and len(lost) <= max(3, 0.4 * len(set(want))):  # 大半都沒有，是別的檔的事
+        count.odd.append(f"需求寫了要有、這個檔一個字都沒提到的：{'、'.join(lost[:8])}。是沒畫，還是圖上換了名字？")
+    return ()
 
 
 def flow(S, T, count):
@@ -719,7 +861,7 @@ def rows(S, T, count):
 
 
 def sheets(S, T, count):
-    """說明提到的圖號要真的有；圖名寫的比例要跟視窗一樣；有內容的一整塊圖不能沒印出來。"""
+    """說明提到的圖號要真的有；圖名寫的比例要跟視埠一樣；有內容的一整塊圖不能沒印出來。"""
     no_ = r"[A-Z]{1,2}-\d{1,3}"
     have = " ".join(nfkc(n) for n in S.doc.layout_names_in_taborder())
     if not re.search(no_, have):  # 圖都畫在模型空間的，圖號寫在圖簽裡
@@ -742,12 +884,12 @@ def sheets(S, T, count):
         ):  # 圖簽和圖名下面的比例
             count.hit("比例", h)
             if int(m[2]) not in scale[where]:
-                yield f"比例寫 {s.strip()}，這張圖的視窗是 {'、'.join(f'1:{q}' for q in sorted(scale[where]))}（{where}，物件 #{h}）"
+                yield f"比例寫 {s.strip()}，這張圖的視埠是 {'、'.join(f'1:{q}' for q in sorted(scale[where]))}（{where}，物件 #{h}）"
         elif not model and not re.search("縱|V", s):
             for x in re.findall(r"S\s*=\s*1\s*[:/]\s*(\d+)", s):
                 count.hit("比例", h)
                 if where in scale and int(x) not in scale[where]:
-                    yield f"圖名寫 S = 1:{x}，這張圖的視窗是 {'、'.join(f'1:{q}' for q in sorted(scale[where]))}（{where}，物件 #{h}）"
+                    yield f"圖名寫 S = 1:{x}，這張圖的視埠是 {'、'.join(f'1:{q}' for q in sorted(scale[where]))}（{where}，物件 #{h}）"
     no = {
         n: m[0] for n in S.doc.layout_names_in_taborder() if (m := re.match(r"[A-Z]{1,3}-?\d{1,3}(?!\d)", nfkc(n)))
     }  # 配置名開頭的圖號
@@ -761,7 +903,7 @@ def sheets(S, T, count):
             yield f"圖簽的圖號寫 {q}，這張的配置名是 {no[n]}（{n}，物件 #{said[q]}）"
     if not S.vp:
         return
-    lost = []
+    lost, n = [], 0
     at = {id(q): p for _, _, _, _, p, q in S.txt}
     for e in S.msp:
         p = at.get(id(e)) or (
@@ -775,10 +917,13 @@ def sheets(S, T, count):
             if e.dxftype() in ("INSERT", "TEXT", "MTEXT")
             else None
         )
+        n += p is not None
         if p is not None and not any(
             w[0] - 1e-6 <= p[0] <= w[2] + 1e-6 and w[1] - 1e-6 <= p[1] <= w[3] + 1e-6 for _, _, _, w, _ in S.vp
         ):
             lost.append((p[0], p[1], e))
+    if len(lost) == n:  # 圖紙上什麼都沒有，交接那邊講過了
+        return
     lost.sort(key=lambda q: q[0])
     group = []
     for q in lost + [None]:
@@ -789,7 +934,7 @@ def sheets(S, T, count):
         says = [t.replace("\n", " ").strip() for _, _, _, t, _, o in S.txt if id(o) in ids]
         solid = sum(g[2].dxftype() in ("LINE", "LWPOLYLINE", "HATCH", "DIMENSION") for g in group)
         if solid >= 5 and any(re.search(rf"EL|{N}", t) for t in says):
-            yield f"有一塊圖沒有任何視窗照到，印不出來：模型 X {group[0][0] / S.k:.0f}～{group[-1][0] / S.k:.0f}，{len(group)} 個物件，裡面寫著 {'、'.join(f'「{t[:16]}」' for t in says[:4])}"
+            yield f"有一塊圖沒有任何視埠照到，印不出來：模型 X {group[0][0] / S.k:.0f}～{group[-1][0] / S.k:.0f}，{len(group)} 個物件，裡面寫著 {'、'.join(f'「{t[:16]}」' for t in says[:4])}"
         group = [q] if q else []
 
 
@@ -840,10 +985,11 @@ def slopes(S, T, count):
         )
         for k, g in row.items()
     }
-    pegs = {k: v for k, v in pegs.items() if len(v) >= 4}
+    named_ = {k for k, g in row.items() if any(re.search("樁號|里程|測站", t) for _, t, _ in g)}
+    pegs = {k: v for k, v in pegs.items() if len(v) >= (2 if k in named_ else 4)}  # 寫了「樁號」的，短短一段也算
 
     def mine(k, y, up=False):
-        """一張圖有幾條縱斷面時，這個高度的東西屬於哪一條樁號列：要在同一個視窗，再找最近的；標在圖上的字（up）找它下面那一條。"""
+        """一張圖有幾條縱斷面時，這個高度的東西屬於哪一條樁號列：要在同一個視埠，再找最近的；標在圖上的字（up）找它下面那一條。"""
         w = [v for n, _, _, v, _ in S.vp if n == k[0] and v[1] <= k[2] * S.k <= v[3]] if k[1] else []
         c = [q for q in pegs if q[:2] == k[:2]]
         return (not w or any(v[1] <= y <= v[3] for v in w)) and min(
@@ -863,7 +1009,7 @@ def slopes(S, T, count):
                 if re.fullmatch(rf"{N}(?:\s*/\s*{N})?", t):
                     i = min(range(len(st)), key=lambda i: abs(st[i][0] - x))
                     at[i] += [(q, h) for q in re.findall(N, t)]
-            if len(at) < 4:
+            if len(at) < min(4, len(st)):
                 continue
             says = [
                 (f"1/{m[1]}" if m[1] else f"{m[2]}%", 1 / val(m[1]) if m[1] else val(m[2]) / 100, h)
@@ -871,7 +1017,7 @@ def slopes(S, T, count):
                 if w3 == where and len(t) < 60 and mine(key, p[1], True) and st[0][0] - 1e-6 <= p[0] <= st[-1][0] + 1e-6
                 for m in re.finditer(rf"(?<![\d.])1\s*/\s*({N})|({N})\s*%", t)
             ]
-            seen = set()
+            seen, miss = set(), []
             for i in range(len(st) - 1):
                 if i not in at or i + 1 not in at:
                     continue
@@ -886,14 +1032,20 @@ def slopes(S, T, count):
                 fit = [q for q in says if abs(q[1] - g1) <= tol + 0.01 * q[1]]
                 seen |= {q[2] for q in fit}
                 if says and not fit:
-                    yield (
-                        f"{seg} 由 {a} 到 {b}，算出來是 1/{1 / g1:.0f}，圖上標的是 {'、'.join(sorted({q[0] for q in says}))}（{where}，物件 #{ha}、#{hb}）"
-                        if g1 > 0
-                        else f"{seg} 設計溝底是平的（{a}），圖上標的坡度是 {'、'.join(sorted({q[0] for q in says}))}（{where}，物件 #{ha}、#{hb}）"
-                    )
-            yield from (
-                f"標的坡度 {t} 跟資料列算出來的都不一樣（{where}，物件 #{h}）" for t, _, h in says if h not in seen
-            )
+                    miss.append((seg, a, b, g1, ha, hb))
+            left = [(t, h) for t, _, h in says if h not in seen]
+            one = len(miss) == 1 and len({t for t, _ in left}) == 1  # 剛好一段對不上、剩一個坡度沒有人要：就是標它的
+            for seg, a, b, g1, ha, hb in miss:
+                said_ = left[0][0] if one else "、".join(sorted({q[0] for q in says}))
+                h = f"#{ha}、#{hb}" + (f"、#{left[0][1]}" if one else "")
+                d = len(m[1]) if (m := re.fullmatch(r"\d+\.(\d+)%", said_)) else 1  # 小數幾位跟圖上標的一樣，才好比
+                yield (
+                    f"{seg} 由 {a} 到 {b}，算出來是 1/{1 / g1:.0f}（{g1 * 100:.{d}f}%），圖上標的是 {said_}（{where}，物件 {h}）"
+                    if g1 > 0
+                    else f"{seg} 設計溝底是平的（{a}），圖上標的坡度是 {said_}（{where}，物件 {h}）"
+                )
+            if not one:
+                yield from (f"標的坡度 {t} 跟資料列算出來的都不一樣（{where}，物件 #{h}）" for t, h in left)
 
 
 def reaches(S, T, count):
@@ -1104,7 +1256,7 @@ def levels(S, T, count):
             m
             for m in marks
             if w[0] <= m[0][0] <= w[2] and w[1] <= m[0][1] <= w[3] and m[4].dxf.layer.lower() not in frozen
-        ]  # 一條縱斷面常拆成幾個視窗
+        ]  # 一條縱斷面常拆成幾個視埠
     for (name, _, _, scale), g in view.items():
         if "平面" in name and not re.search("剖面|斷面|立面", name):
             continue  # 平面圖的高程跟圖上的高度無關，山坡地會剛好湊得起來
@@ -1123,7 +1275,7 @@ def levels(S, T, count):
         for p, v, h, t, e in g:
             off = abs((p[1] - c) / k - v)
             lead = e.dxftype() == "MULTILEADER"
-            # 紙上差 1 mm 左右的是引線指在構件中間，不算；差超過 1 m 的，多半是同一個視窗裡的另一個剖面
+            # 紙上差 1 mm 左右的是引線指在構件中間，不算；差超過 1 m 的，多半是同一個視埠裡的另一個剖面
             if off < 1 and off * k * scale > 1.2 or off >= 1 and len(best) == len(g) - 1 >= 4:
                 yield f"標高「{t}」標的位置差了 {off:.2f} m，跟同一張圖的其他標高對不起來（{name}，物件 #{h}）"
             elif lead and off < 0.005 and bare(p):
@@ -1374,7 +1526,7 @@ def holes(S, T, count):
 
 
 def north(S, T, count):
-    """指北針的角度。圖是國家坐標（領域包的 grid），正北就朝上；是自己的坐標，就跟著國家坐標的底圖轉；視窗轉過角度，畫在圖紙上的再跟著轉。都不是就不比。"""
+    """指北針的角度。圖是國家坐標（領域包的 grid），正北就朝上；是自己的坐標，就跟著國家坐標的底圖轉；視埠轉過角度，畫在圖紙上的再跟著轉。都不是就不比。"""
     tw = lambda x, y: domain.grid(S.D, x, y)
     want = defaultdict(list)
     for name, v, _, w, _ in S.vp:
@@ -1401,20 +1553,90 @@ def north(S, T, count):
             count.hit("指北針", e.dxf.handle)
             ok = [
                 a if lay.name == "Model" else a + t for a, t in want[where]
-            ]  # 一張圖有好幾個視窗的，對得上其中一個就好
+            ]  # 一張圖有好幾個視埠的，對得上其中一個就好
             if all(abs((e.dxf.rotation - a + 180) % 360 - 180) > 0.6 for a in ok):
                 yield f"指北針轉了 {e.dxf.rotation:.1f}°，照圖上的坐標（{S.D.grids[0]['name']}）應該是 {(ok[0] + 180) % 360 - 180:.1f}°（{where}，物件 #{e.dxf.handle}）"
+
+
+def spans(S, T, count):
+    """溝、管旁邊寫的 L=49.86 m，是不是兩頭兩個點（陰井、人孔、折點）的距離。對得到的記下來，對不到的不敢說錯：可能是彎的、斜的。
+    記下來就夠用：改圖以後從對得到變成對不到，edit 會說。"""
+    L = [
+        (h, m[1], p)
+        for _, model, h, s, p, _ in S.txt
+        if model and len(s) < 80
+        for m in re.finditer(rf"(?<![A-Za-z])L\s*=\s*({N})\s*(?:m(?![a-z²³])|公尺)", s)
+        if "." in m[1] and val(m[1]) > 1
+    ]
+    if not L:
+        return
+    small = 3 * S.k  # 陰井、人孔的符號不會比 3 公尺大
+    P = [(e.dxf.insert.x, e.dxf.insert.y) for e in S.msp.query("INSERT")]
+    P += [(e.dxf.center.x, e.dxf.center.y) for e in S.msp.query("CIRCLE") if e.dxf.radius < small]
+    P += [
+        tuple(np.mean(q[:4], 0)) for _, q, shut in S.lines() if shut and len(q) in (4, 5) and np.ptp(q, 0).max() < small
+    ]
+    P = np.unique(np.round(np.array(P or np.zeros((0, 2)), float), 6), axis=0)
+    W = np.array([(*q[0], *q[-1]) for _, q, shut in S.lines() if not shut and len(q) > 1] or np.zeros((0, 4)), float)
+    size = np.hypot(*(W[:, 2:] - W[:, :2]).T)
+
+    def beside(a, b, p, n):  # 字要寫在這一段旁邊
+        t = (p - a) @ (b - a) / n**2
+        return 0 <= t <= 1 and np.linalg.norm(p - a - t * (b - a)) < 0.15 * n
+
+    for h, raw, p in L:
+        n, p = val(raw) * S.k, np.array([p[0], p[1]], float)
+        near = lambda d: np.flatnonzero(np.abs(d - n) <= (0.51 * ulp(raw) + 0.002) * S.k)
+        if any(beside(W[i, :2], W[i, 2:], p, n) for i in near(size)):  # 就是這條線畫的長度
+            count.hit("標的長度", h)
+            continue
+        Q = P[np.abs(P - p).max(1) <= 1.05 * n] if len(P) else P  # 井中心到井中心
+        if len(Q) <= 3000 and any(beside(Q[i], Q[i + 1 + j], p, n) for i in range(len(Q) - 1) for j in near(np.hypot(*(Q[i + 1 :] - Q[i]).T))):  # fmt: skip
+            count.hit("標的長度", h)
+
+
+def bores(S, T, count):
+    """引線寫 φ12 cm，箭頭指著的（或字旁邊的）圓，是不是真的畫 12 cm。對得到的記下來；對不到的可能是詳圖放大畫的，不敢說錯。
+    記下來就夠用：字改成 φ10、圓沒有跟著改，edit 會說本來對得起來、現在對不上。"""
+    L = [
+        (h, float(m[1]) * {"mm": 0.001, "公厘": 0.001, "cm": 0.01, "公分": 0.01, "m": 1, "公尺": 1}[m[2]] * S.k, p, e)
+        for _, model, h, s, p, e in S.txt
+        if model and len(s) < 80
+        for m in re.finditer(r"[φØø⌀∅]\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|公分|公厘|公尺)(?![a-z²³])", s)
+    ]
+    O = [(e.dxf.center.x, e.dxf.center.y, e.dxf.radius) for e in S.msp.query("CIRCLE")] if L else []
+    if not O:
+        return
+    O = np.array(O, float)
+    for h, d, p, e in L:
+        far = np.hypot(O[:, 0] - p[0], O[:, 1] - p[1])
+        reach = 1.5 if e.dxftype() == "MULTILEADER" else 8  # 箭頭會指在圓上；字只會寫在旁邊
+        if np.any((np.abs(2 * O[:, 2] - d) < 0.01 * d) & (far < reach * O[:, 2])):
+            count.hit("畫的口徑", h)
 
 
 def check(path, need=None, D=None):
     """回傳（對不上的清單, 各種各對過幾個；.got 是對過的物件）。哪一種圖都要對的一定跑；專業的（水流、縱斷面、等高線…）看領域包寫了哪些。"""
     S, T, count, out = Sheet(path), list(tables(need)), Tally(), []
     S.D, count.sheet = (D := D or domain.of(path, S.doc)), S  # 要看哪些數字對過的，不用再讀一次圖
-    for f in (typed_dims, sums, levels, levels_on, scales, rows, sheets, north, corners, *(f for _, f in D.checks())):
+    for f in (
+        typed_dims,
+        sums,
+        levels,
+        levels_on,
+        scales,
+        rows,
+        sheets,
+        north,
+        corners,
+        spans,
+        bores,
+        *(f for _, f in D.checks()),
+    ):
         out += f(S, T, count) or []
     B = briefs(need, count)
-    for f in (named, specs, asked):
-        out += f(S, B, count)
+    for f in (named, sizes, lacking, absent, specs, asked):
+        out += f(S, B, count) or []
     return list(dict.fromkeys(out)), count
 
 

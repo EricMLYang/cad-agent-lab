@@ -146,9 +146,7 @@ ly.add_text("平面圖", height=5, dxfattribs={"insert": (10, 10)})
 d.saveas(T / "a.dxf")
 
 # ---------------- 攤平對不對 ----------------
-t = time.time()
 I = Index.open(T / "a.dxf")
-first = time.time() - t
 doc = ezdxf.readfile(T / "a.dxf")
 
 
@@ -219,10 +217,14 @@ say(
     "每一種物件都讀得出來",
     I.sql("select kind, extra from obj where extra like '%讀不出來%'"),
 )
-t = time.time()
-Index.open(T / "a.dxf")
-again = time.time() - t
-say(again < 0.05 < first, "第二次開不用重建", (first, again))
+real, index.build = index.build, lambda *a, **k: 1 / 0  # 主機忙的時候快慢不準，直接看它有沒有去重建
+try:
+    Index.open(T / "a.dxf")
+    again = True
+except ZeroDivisionError:
+    again = False
+index.build = real
+say(again, "第二次開不用重建")
 
 # ---------------- 印在哪 ----------------
 R = rd.Reader(T / "a.dxf", domain.load(["tw-site-drainage"]))
@@ -234,7 +236,7 @@ for v, (n, w) in zip(vp, R.views):
         a, c = M.transform((*p, 0)), R.to_paper(w, *p)
         if math.hypot(a.x - c[0], a.y - c[1]) > 1e-6:
             far.append((p, a, c))
-say(not far, "模型上的一點印在圖紙哪裡，跟 ezdxf 算的一樣（視窗有轉角度的也是）", far[:2])
+say(not far, "模型上的一點印在圖紙哪裡，跟 ezdxf 算的一樣（視埠有轉角度的也是）", far[:2])
 G = lambda q: R.place(q)["rows"][0]
 say(
     [n for n, *_ in R.printed(G("陰井 A1"))] == ["D-01 平面圖"]
@@ -245,10 +247,10 @@ say(
 w = one("layer = 'C-DRAN' and kind = 'LWPOLYLINE' and len > 13")[0]
 say(
     len(R.printed(w)) == 1 and near(R.printed(w)[0][1], R.to_paper(R.views[0][1], w["x"], w["y"])[0]),
-    "在視窗裡凍結的圖層，不算印在那個視窗",
+    "在視埠裡凍結的圖層，不算印在那個視埠",
 )
 L = {**one("handle = ?", ring.dxf.handle)[0], "x": 1e4, "y": 1e4}
-say(R.printed(L), "中心在視窗外、有一段在裡面的，也算印得出來")
+say(R.printed(L), "中心在視埠外、有一段在裡面的，也算印得出來")
 
 # ---------------- 找 ----------------
 F = R.find("陰井 A1")
@@ -444,7 +446,7 @@ c = R.to_paper(R.views[0][1], 20, 0)
 z = json.loads(Image.open(T / "s.png").info["cad"])["panes"][1]
 inv = np.linalg.inv(np.array([z["back"][:3], z["back"][3:], [0, 0, 1]])) @ [20, 0, 1]
 got = rd.pixel(T / "s.png", float(inv[0]), float(inv[1]))
-say(math.hypot(got[0] - 20, got[1]) < 1e-6, "整張圖紙：視窗裡的一點換回模型坐標", got)
+say(math.hypot(got[0] - 20, got[1]) < 1e-6, "整張圖紙：視埠裡的一點換回模型坐標", got)
 say(Path(rd.album(R, out=T / "all.png")["png"]).stat().st_size > 500, "全部的圖拼成一張")
 
 
@@ -461,6 +463,7 @@ for a in (
     ("find", f, "陰井"),
     ("what", f, "陰井 A2"),
     ("what", f, "20,5"),
+    ("what", f, "900,900"),
     ("near", f, "主臥室"),
     ("in", f, "D-01"),
     ("trace", f, "陰井 A1"),
@@ -568,5 +571,34 @@ say(
     sorted(left),
 )
 
-(shutil.rmtree(T) if "--keep" not in sys.argv else print(T, file=sys.stderr))
+# ---------------- 壓在視埠上的圖名、一次列很多個 ----------------
+d = ezdxf.new("R2018", setup=True, units=6)
+for i in range(130):
+    d.modelspace().add_text("樁", height=0.2, dxfattribs={"insert": (i % 13, i // 13)})
+p = d.layouts.get("Layout1")
+p.page_setup(size=(420, 297), margins=(0, 0, 0, 0), units="mm")
+p.add_viewport(center=(210, 150), size=(300, 200), view_center_point=(200, 200), view_height=20)  # 看的地方是空的
+p.add_text("A-A SECTION", height=14, dxfattribs={"insert": (140, 145)})
+d.saveas(T / "v.dxf")
+rd.look(rd.Reader(T / "v.dxf", quiet=True), "Layout1", out=T / "v.png")
+im = Image.open(T / "v.png").convert("L")
+w, h_ = im.size
+dark = sum(im.crop((w // 3, 2 * h_ // 5, 3 * w // 4, 3 * h_ // 5)).histogram()[:128])
+say(dark > 100, "視埠是透明的，寫在上面的圖名看得到", dark)
+c, o, _ = cli("find", str(T / "v.dxf"), "樁", "--all")
+say(
+    c == 0 and sum("樁" in x and "#" in x for x in o.splitlines()) >= 130, "--all 是真的全部列出來", len(o.splitlines())
+)
+
+d = ezdxf.new("R2018", setup=True, units=6)
+b = d.modelspace().add_lwpolyline([(1, 2), (5, 2), (5, 6)], close=True)
+a = d.modelspace().add_line((0, 0), (3, 4))
+d.saveas(T / "角.dxf")
+o = [cli("what", str(T / "角.dxf"), f"#{e.dxf.handle}")[1] for e in (b, a)]
+say(
+    "角點：(1, 2)、(5, 2)、(5, 6)\n" in o[0] and "兩端：(0, 0)、(3, 4)" in o[1],
+    "一條線的兩端、一個框的角，直接說出坐標",
+    [x[:300] for x in o],
+)
+
 print(f"{sum(r)}/{len(r)}")

@@ -65,6 +65,31 @@ x = h("<<open>> Drawing1.dwg\n<<audit>> Drawing1.dwg\nTotal errors found 0 fixed
 say(not x["opened"] and "轉成 DWG" in x["errors"][0], "AutoCAD 的輸出：其實沒打開我們的檔，要說", x)
 x = h(log(*C.STEPS).replace("found 0", "found 3") + "\nSubstituting [simplex.shx] for [kaiu.shx].", "drawing.dxf")
 say("3" in x["errors"][0] and x["fonts_missing"] == ["kaiu.shx"], "AutoCAD 的輸出：錯誤數和少的字型", x)
+
+seen, was = {}, C.subprocess.run
+
+
+def fake(cmd, **k):  # 假裝是 accoreconsole：記下在哪裡跑、指令檔寫了什麼，照指令檔說的地方放一個檔
+    b = Path(cmd[cmd.index("/s") + 1]).read_bytes()
+    seen.update(cwd=Path(k["cwd"]), text=b.decode("mbcs" if os.name == "nt" else "utf-8"))
+    (seen["cwd"] / "again.dxf").write_text("x")
+    return C.subprocess.CompletedProcess(cmd, 0, log(*C.STEPS).encode(), b"")
+
+
+w = T / "技師ก的圖"  # 中文加泰文：不管這台 Windows 是哪一國的，總有一個字寫不進指令檔
+w.mkdir()
+C.subprocess.run = fake
+x = C.autocad(T / "accoreconsole.exe", w / "drawing.dxf", w)
+C.subprocess.run = was
+say(
+    not x["errors"]
+    and x["again"] == w / "again.dxf"
+    and (w / "go.scr").is_file()
+    and seen["cwd"].as_posix() in seen["text"]
+    and (seen["cwd"] == w or not seen["cwd"].exists()),
+    "資料夾名稱有這台電腦寫不出來的字，AutoCAD 那一段也跑得動，結果還是放回原來的地方",
+    (x, seen),
+)
 box = lambda t, x, y: (t, (x, y, x + 10, y + 3))
 say(
     len(C.piled([box("甲", 0, 0), box("乙", 5, 1), box("丙", 40, 0)])) == 1

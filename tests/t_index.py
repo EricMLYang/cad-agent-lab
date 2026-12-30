@@ -1,7 +1,7 @@
 """大圖改一次，索引只換改過的那幾列（index.patch）。結果要跟整份重建一模一樣，不然後面讀到的就是錯的；做不到的要說做不到，不能硬換。"""
 
 import json, os, random, shutil, sqlite3, sys, tempfile
-import tidy  # noqa: F401  暫存的東西跑完自己收
+import tidy  # 暫存的東西跑完自己收
 from collections import defaultdict
 from pathlib import Path
 
@@ -75,7 +75,7 @@ for c in ("01_house/opus56", "02_channel/opus56_r2", "04_site_drainage/opus56"):
             continue
         x = dump(p)
         index.Index.open(p, fresh=True)
-        [f.unlink() for f in index.CACHE.glob("*.db")]
+        tidy.wipe(*index.CACHE.glob("*.db"))
         index.Index.open(p, fresh=True)
         y = dump(p)
         if x != y:
@@ -96,7 +96,7 @@ A = change(p, lambda m: m.add_line((0, 0), (1, 1)))
 say(not index.patch(p, *A), "有加東西的，說做不到，照舊整份重建")
 A = change(p, lambda m: [e.set_dxf_attrib("text", e.dxf.text + "改") for e in m.query("TEXT")[:1]])
 p.write_bytes(p.read_bytes() + b"")
-[f.unlink() for f in index.CACHE.glob("*.db")]
+tidy.wipe(*index.CACHE.glob("*.db"))
 say(not index.patch(p, *A), "改之前的索引已經不在，也說做不到")
 
 print(f"{sum(r)}/{len(r)}")

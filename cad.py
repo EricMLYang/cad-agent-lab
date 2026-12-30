@@ -3,6 +3,8 @@
 
 看懂一張圖（map、find 也可以給一個資料夾）
   map 圖            全圖概況。不管多大的檔，先跑這個
+  things 圖         圖上有哪些東西。things 圖 陰井：全部列成表；things 圖 B2：每個數字、寫在哪幾處、接著誰
+  blocks 圖         有哪些圖塊、各幾個、在哪；--look 拼成一張圖來認
   find 圖 要找的    找字、找物件；--near、--in、--layer、--kind 縮小範圍
   what 圖 "#2D7"    這個物件是什麼、誰標它、接著什麼
   look 圖 "#2D7"    切一張小圖來看；--all 是全部的圖拼成一張
@@ -23,8 +25,9 @@
   preview 圖        整張轉成圖片或 PDF
 
 給負責的人審
-  review 圖         產生審圖網頁：要決定什麼、改了什麼、根據在哪、什麼還沒有人查過
-  reply 圖 回覆     收下他的回覆，變成要做的事
+  next              每個案子走到哪、輪到誰、接下來跑哪個指令；next 案子 看每一張圖
+  review 圖         產生審圖網頁：要決定什麼、改了什麼、根據在哪、什麼還沒有人查過。--first 先初審，人只看關鍵的
+  reply 圖 回覆     收下他的回覆，變成要做的事；--write 把決定寫回圖上
   record 圖         審查紀錄草稿：每個數字的來源、算法、誰確認的
 
 版本
@@ -39,7 +42,7 @@
   know 管徑 --for 圖      這個案子的領域包怎麼說，附出處。沒寫的不要自己填
   domain 圖         這張圖用哪幾包、動手前要讀什麼、哪些規定要自己看。換一包：--domain tw-soil-water，或寫在 case.toml
   real 圖           只用真的 CAD 開
-  doctor            這台電腦缺什麼
+  doctor            這台電腦缺什麼；--get 把缺的補齊
 
 每個指令加 --help 看全部用法，多半可以加 --json。
 程式看錯單位，任何指令都可以加 --unit 公釐；讀錯、沒想到的怎麼自己補，看 AGENTS.md「哪些不能變，哪些可以換」。"""
@@ -49,6 +52,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE / "tools"
+for f in (sys.stdout, sys.stderr):  # 中文 Windows 接管線時用 Big5，圖上的字印不出來就整個當掉
+    if hasattr(f, "reconfigure"):
+        f.reconfigure(encoding="utf-8", errors="replace")
+    if f and f.isatty():  # 「**」是給 agent 看的粗體，人在視窗裡看到只是一堆星號
+        f.write = lambda s, w=f.write: w(s.replace("**", ""))
+os.environ.setdefault("PYTHONUTF8", "1")  # 往下開的 Python 也一樣
 READ = ("map", "find", "what", "near", "in", "trace", "measure", "table", "look", "layers", "sql")
 KEEP = ("save", "log", "diff", "prove", "back", "undo", "merge", "approve")
 RUN = {  # 指令：(tools/ 裡的哪一支, 哪個函式)
@@ -73,14 +82,15 @@ RUN = {  # 指令：(tools/ 裡的哪一支, 哪個函式)
     "template": ("template", "cli"),
     "cloud": ("rev_cloud", "cli"),
     "dwg": ("dwg", "cli"),
+    "things": ("things", "main"),
+    "blocks": ("things", "main_blocks"),
     "preview": ("preview", "cli"),
     "audit": ("run_review", "cli"),
+    "next": ("turn", "main"),
 }
 
 
-ONE = (
-    "what near in trace measure table look layers sql edit known pour real record cloud dwg preview audit marks".split()
-)  # 一次給一張圖的
+ONE = "what near in trace measure table look layers sql blocks edit known pour real record cloud dwg preview audit marks".split()  # 一次給一張圖的
 
 
 def single(v, rest):
@@ -93,9 +103,9 @@ def single(v, rest):
     d = Path(rest[i])
     F = ours(d)
     if len(F) == 1:
-        print(f"（{d.name} 裡只有一張圖，用 {F[0].relative_to(d.resolve())}）", file=sys.stderr)
+        print(f"（{d.name} 裡只有一張圖，用 {F[0].relative_to(d.resolve()).as_posix()}）", file=sys.stderr)
         return [*rest[:i], str(F[0]), *rest[i + 1 :]]
-    L = "、".join(str(f.relative_to(d.resolve())) for f in F[:12]) + (f"…共 {len(F)} 個" if len(F) > 12 else "")
+    L = "、".join(f.relative_to(d.resolve()).as_posix() for f in F[:12]) + (f"…共 {len(F)} 個" if len(F) > 12 else "")
     print(
         f"{d} 是資料夾，{v} 一次給一個檔。"
         + (f"裡面我們畫的有：{L}" if F else "裡面沒有我們畫的圖（對方的原檔、底圖、交出去的不算）")
@@ -136,7 +146,23 @@ def main(argv):
         if type(e).__name__ in ("Bad", "Stop", "Wrong", "Lost", "NoCad"):
             print(e, file=sys.stderr)
             return 2
-        raise
+        note = HERE / ".cad" / "上次的錯.txt"
+        try:
+            import traceback
+
+            note.parent.mkdir(exist_ok=True)
+            note.write_text(
+                f"python cad.py {' '.join(argv)}\n\n{''.join(traceback.format_exception(e))}", encoding="utf-8"
+            )
+        except OSError:
+            raise e from None
+        if not sys.stderr.isatty():  # agent 和測試要看整串；人在視窗裡看到的，講清楚就好
+            traceback.print_exception(e)
+        print(
+            f"\n程式自己出錯了，不是你的圖有問題。先再做一次；還是一樣，就把這個檔傳給幫你的人：{note}\n（{type(e).__name__}：{str(e)[:120]}）",
+            file=sys.stderr,
+        )
+        return 3
 
 
 class Bad(Exception):
@@ -183,6 +209,8 @@ def run(argv):
     v, rest = argv[0], argv[1:]
     ready()
     sys.path.insert(0, str(TOOLS))
+    if (HERE / ".cad").is_dir() or os.environ.get("CAD_BOX"):  # doctor --get 補過的，放進 PATH
+        import outfit  # noqa: F401
     if v in ONE:
         rest = single(v, rest)
         if rest is None:

@@ -1,6 +1,6 @@
 """交付：只交核可過的那一版，一個位元組都不差；沒核可、還有要改的不給交；交出去的檔被改過驗得出來。"""
 
-import subprocess, sys, tempfile
+import os, re, subprocess, sys, tempfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
@@ -78,9 +78,20 @@ t = stop(lambda: deliver.pack(W, "v2"))
 say("指定沒核可的那一版，不給交", "v2 沒有人核可過" in t and "核可過的是 v1" in t, t)
 
 say("交出去的檔驗得過", deliver.broken(B) == [])
-q = subprocess.run(["shasum", "-a", "256", "-c", deliver.MARK], cwd=B, capture_output=True, text=True)
-say("別人用系統內建的指令也驗得過", q.returncode == 0, q.stdout + q.stderr)
+
+
+def told():
+    """照清單.txt 寫的，用系統內建的指令驗。回傳它印的有問題的檔。"""
+    win = os.name == "nt"
+    way = re.search(r"Windows 開 PowerShell 貼上：\n(.+)" if win else r"Mac 開終端機貼上：\n(.+)", s)[1].strip()
+    cmd = ["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); " + way]
+    q = subprocess.run(cmd if win else ["sh", "-c", way], cwd=B, capture_output=True, encoding="utf-8")
+    return [l for l in (q.stdout + q.stderr).splitlines() if l.strip() and not l.endswith(": OK")]
+
+
+say("別人照清單寫的，用系統內建的指令也驗得過", told() == [], told())
 (B / "圖.pdf").write_bytes(b"x")
+say("改過的檔，照清單的指令也驗得出來", "圖.pdf" in "".join(told()), told())
 (B / "base.dwg").unlink()
 say("被改過、少了檔，都抓得到", deliver.broken(B) == ["圖.pdf（內容變了）", "base.dwg（不見了）"], deliver.broken(B))
 say(
@@ -104,7 +115,4 @@ say(
 )
 c = deliver.main([str(W), "--draft", "--json"])
 say("指令跑得起來", c == 0)
-import shutil
-
-shutil.rmtree(T)
 print(f"{ok}/{n}")

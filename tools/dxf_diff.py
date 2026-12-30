@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from facts import XYZ, ZH, differ, dots, look, plain, same, say as tell_diff, show, tidy
 from handoff_check import layer_of, read
-from records import NAME, Dxf, hits, parse, spread
+from records import NAME, Dxf, hits, parse, said, spread
 
 TABLES = {"layers": "圖層", "styles": "字型樣式", "dimstyles": "標註樣式", "linetypes": "線型"}
 HEADER = {
@@ -67,11 +67,9 @@ def tell(e):
     """一個物件的簡介。"""
     t = e.dxftype()
     s = (
-        e.plain_text()
-        if t == "MTEXT"
-        else e.dxf.text
-        if t in ("TEXT", "ATTDEF", "ATTRIB")
-        else e.dxf.name + str({a.dxf.tag: a.dxf.text for a in e.attribs})
+        said(e)
+        if t in ("TEXT", "MTEXT", "ATTDEF", "ATTRIB")
+        else e.dxf.name + str({a.dxf.tag: said(a) for a in e.attribs})
         if t == "INSERT"
         else e.context.mtext.default_content
         if t == "MULTILEADER" and e.context.mtext
@@ -413,8 +411,8 @@ if __name__ == "__main__":
     p.add_argument("--protect")
     p.add_argument("--json")
     p = p.parse_args()
-    r = diff(p.a, p.b, json.loads(Path(p.protect).read_text()) if p.protect else ())
-    Path(p.json).write_text(json.dumps(r, ensure_ascii=False, indent=1)) if p.json else None
+    r = diff(p.a, p.b, json.loads(Path(p.protect).read_text(encoding="utf-8")) if p.protect else ())
+    Path(p.json).write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding="utf-8") if p.json else None
     print(
         json.dumps(
             {k: v for k, v in r.items() if not k.endswith("_list") and k != "settings_changed"}, ensure_ascii=False

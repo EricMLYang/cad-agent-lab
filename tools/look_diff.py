@@ -146,6 +146,118 @@ def compare(a, b, c=None, out=None, pad=2.0, every=False):
     return res
 
 
+def seen_at(R, k):
+    """這個物件印在哪：[(圖名, [左, 下, 右, 上])]。有圖紙的是圖紙 mm，沒有的是模型的坐標。用建好的索引，不重讀圖。"""
+    out = []
+    for r in R.tagged(k.split("/")[-1])[:12]:
+        if r["x"] is None:
+            continue
+        b = [r["x0"], r["y0"], r["x1"], r["y1"]] if r["x0"] is not None else [r["x"], r["y"]] * 2
+        if r["space"] != "Model" or not R.views:
+            mm = next((s.get("mm", 1) for s in R.sheets if s["name"] == r["space"]), 1) if r["space"] != "Model" else 1
+            out.append((r["space"], [v * mm for v in b]))
+            continue
+        on = {n for n, *_ in R.printed(r)}
+        for n, v in R.views:
+            if n not in on:
+                continue
+            mm = next(s.get("mm", 1) for s in R.sheets if s["name"] == n)
+            X, Y = R.to_paper(v, np.array([b[0], b[2], b[2], b[0]], float), np.array([b[1], b[1], b[3], b[3]], float))
+            w = v["box"]
+            q = [max(X.min(), w[0]), max(Y.min(), w[1]), min(X.max(), w[2]), min(Y.max(), w[3])]
+            if q[0] <= q[2] and q[1] <= q[3]:
+                out.append((n, [float(x) * mm for x in q]))
+    return out
+
+
+def spots(RA, RB, c):
+    """改到的地方：[(圖名, 範圍, 哪幾個編號)]，靠在一起的併成一塊，改得多的在前；還有每一個物件自己的 [(圖名, 範圍, 編號)]。"""
+    L = [(n, q, k) for R, K in ((RA, [*c["changed"], *c["deleted"]]), (RB, [*c["changed"], *c["added"]])) for k in K[:300] for n, q in seen_at(R, k)]  # fmt: skip
+    if not L:
+        return [], []
+    pad = 12 if RB.views else 2 * max(float(np.median([max(q[2] - q[0], q[3] - q[1]) for _, q, _ in L])), 1e-6)
+    out = []
+    for n, q, k in L:
+        q, K = [q[0] - pad, q[1] - pad, q[2] + pad, q[3] + pad], {k}
+        near = lambda o: o[0] == n and o[1][0] < q[2] and o[1][2] > q[0] and o[1][1] < q[3] and o[1][3] > q[1]
+        while hit := next(filter(near, out), None):
+            out.remove(hit)
+            q = [min(q[0], hit[1][0]), min(q[1], hit[1][1]), max(q[2], hit[1][2]), max(q[3], hit[1][3])]
+            K |= hit[2]
+        out.append((n, q, K))
+    return sorted(out, key=lambda o: -len(o[2])), L
+
+
+def show(a, b, c, out, most=6, wide=560):
+    """改之前、改之後並排的一張圖，改到的地方塗黃，傳給人看用。回傳畫了幾塊、一共幾塊。"""
+    from PIL import ImageDraw
+    from base_map import font
+    from marks import pieces
+    from names import clean
+    from read import Reader, clip, look, short
+    from tempfile import TemporaryDirectory
+
+    RA, RB = Reader(a, quiet=True), Reader(b, quiet=True)
+    P, L = spots(RA, RB, c)
+    if not P:
+        return 0, 0
+    paper = P[0][0] != "Model"
+    rows = []
+
+    def say(k):
+        """這個物件怎麼了，幾個字。整段字只說改的那一段。"""
+        if k not in c["changed"]:
+            return "刪掉" if k in c["deleted"] else "新加的"
+        out = []
+        for d in c["changed"][k][:3]:
+            if len(d) > 2 and "文字" in str(d[0]):
+                out += [f"{a or '（空）'} → {b or '（拿掉）'}" for a, b in pieces(clean(str(d[1])), clean(str(d[2])))]
+            else:
+                out.append({"位置": "搬了"}.get(str(d[0]), str(d[0])))
+        return "、".join(dict.fromkeys(out))
+
+    with TemporaryDirectory(ignore_cleanup_errors=True) as t:
+        for i, (n, q, K) in enumerate(P[:most]):
+            need = (110, 70) if paper else (0, 0)
+            for j in (0, 1):  # 太小的一塊要看得到旁邊是什麼
+                if (gap := need[j] - (q[j + 2] - q[j])) > 0:
+                    q[j], q[j + 2] = q[j] - gap / 2, q[j + 2] + gap / 2
+            at = ",".join(f"{v:.6g}" for v in q) + (f"@{n}" if paper else "")
+            two = []
+            for R, no in ((RA, "added"), (RB, "deleted")):
+                try:
+                    r = look(R, at, px=wide, out=Path(t) / f"{i}{no}.png")
+                except Exception:  # 這張圖那一版還沒有
+                    two.append(None)
+                    continue
+                im = Image.open(r["png"]).convert("RGB")
+                k, edge = (im.width - 34) / (q[2] - q[0]), 34
+                m = Image.new("RGB", im.size, "white")
+                d = ImageDraw.Draw(m)
+                for n2, s, kk in L:
+                    if n2 == n and kk in K and kk not in c[no]:
+                        d.rectangle((edge + (s[0] - q[0]) * k - 3, im.height - edge - (s[3] - q[1]) * k - 3, edge + (s[2] - q[0]) * k + 3, im.height - edge - (s[1] - q[1]) * k + 3), fill=(255, 236, 120))  # fmt: skip
+                two.append(Image.fromarray(np.minimum(np.asarray(im), np.asarray(m))))
+            w = dict.fromkeys(x for k in sorted(K) if (x := say(k)))
+            rows.append((f"{i + 1}　{short(n) if paper else ''}　{clip('；'.join(w), 60)}", two))
+    h = [max(im.height for im in two if im) + 34 for _, two in rows]
+    page = Image.new("RGB", (2 * wide + 30, sum(h) + 40), "white")
+    d = ImageDraw.Draw(page)
+    d.text((40, 8), "改之前", fill=(120, 120, 120), font=font(18))
+    d.text((wide + 60, 8), "改之後", fill=(0, 90, 200), font=font(18))
+    y = 40
+    for (head, two), step in zip(rows, h):
+        d.rectangle((0, y, page.width, y + 28), fill=(242, 242, 242))
+        d.text((10, y + 4), head, fill=(0, 0, 0), font=font(16))
+        for im, x in zip(two, (0, wide + 24)):
+            page.paste(im, (x, y + 30)) if im else 0
+        y += step
+    from ezdxf_fix import small
+
+    small(page).save(out, optimize=True)
+    return len(rows), len(P)
+
+
 if __name__ == "__main__":
     r = compare(sys.argv[1], sys.argv[2], out=sys.argv[3] if len(sys.argv) > 3 else None)
     print(json.dumps(r, ensure_ascii=False, indent=1))

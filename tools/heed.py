@@ -45,6 +45,7 @@ FOLLOW = re.compile(
             rf"{_ADV}{_VERB}(?:{_REST})?{_LINK}{_WHAT}",
             rf"(?:(?![不別勿先未除])[\u4e00-\u9fffA-Za-z0-9、]){{0,14}}?(?:也|都|要|請)*(?:跟[著着]|連動|配合|同步)(?:一起|一併|也|要)*{_VERB}",
             rf"{_REST}{_WHAT}{_ADV}(?:一致|對得?起來|對得上)",
+            rf"(?:{_REST}|{_LINK}|該[改調動變]的?){_WHAT}(?:都|也|要|請|就|再)*(?:跟[著着]|連動|配合|同步)(?:一起|一併|也|要)*(?:調|動|變|走|改)",
         )
     )
     + r")(?:好|掉|一下|過來|即可|就好|喔|哦|吧|謝謝)*(?=$|[，,。；;、！!\s])"
@@ -77,8 +78,103 @@ def follow(say):
     return left, got
 
 
+HOLD = r"(?:不[變動]|不(?:要|能|可以?|用|必|得|准)(?:去)?[動改變]到?|(?:先|暫時?)(?:不要?|別)[動改]|別[動改]到?|照舊|照原[來本樣]的?(?:樣子)?|維持(?:原[樣狀來]|不[變動]|現[況狀])|保持(?:原[樣狀來]|不[變動]))"
+_LEAD = r"(?:但是?|而且|不過|可是|其中|只是|並且?|然後|請|麻煩)*"
+_TAIL = r"(?:喔|哦|吧|就好|即可|就可以|謝謝|了|的)*"
+
+
+def hold(say, know):
+    """(拿掉「坡度不變」「縱斷面先不要改」以後的話, [不能動的])。know(「坡度」) 說得出那是什麼才拿，聽不懂的留在話裡。
+    整句只有這個意思的也不拿：那是他對這個東西的決定。"""
+    t = say or ""
+    u = trad(t)
+    if len(u) != len(t) or not re.search(rf"{HOLD}|維持|保持|固定|不要動|不要改|別動|別改", u):
+        return t, []
+    quoted = [m.span() for m in re.finditer(r"「[^」]*」|『[^』]*』|\"[^\"]*\"", u)]
+    got, left = [], t
+    for m in reversed(list(re.finditer(r"(?:[^，,、。；;\n！!]|(?<=\d),(?=\d))+", u))):
+        c = m[0].strip()
+        if any(a < m.end() and m.start() < b for a, b in quoted):
+            continue
+        k = re.fullmatch(
+            rf"{_LEAD}(\S.{{0,15}}?)(?:都|也|要|請|先|就|的話|部分|還是|一樣)*{HOLD}{_TAIL}", c
+        ) or re.fullmatch(
+            rf"{_LEAD}(?:維持|保持|固定|不(?:要|能|可|准)[動改]到?|別[動改]到?)(\S.{{0,15}}?)(?:不[變動]|原[樣狀])?{_TAIL}",
+            c,
+        )
+        if (
+            k and not re.search(r"(?<![A-Za-z\d-])\d|改[成為到]|[換移刪加]", k[1]) and (w := know(k[1].strip()))
+        ):  # 「坡度維持 1%」有數字的，照原來的走
+            got.insert(0, {"say": t[m.start() : m.end()].strip(), **w})
+            left = left[: m.start()] + " " + left[m.end() :]
+    left = re.sub(r"^[\s，,、；;。]+|[\s，,、；;]+$", "", re.sub(r"\s*[，,、；;]\s*(?=[，,、；;。]|$)", "", left))
+    return (left, got) if got and re.search(r"[A-Za-z0-9\u4e00-\u9fff]", RX.sub("", trad(left))) else (t, [])
+
+
+def metric(t):
+    """米、厘米、毫米、公厘換成公尺、公分、公釐。只換數字後面的，引號裡面的字不動。"""
+    out = []
+    for i, x in enumerate(re.split(r"(「[^」]*」|『[^』]*』)", t)):
+        if not i % 2:
+            x = re.sub(r"(?<=\d)(\s*)(?:厘米|㎝)", r"\1公分", x)
+            x = re.sub(r"(?<=\d)(\s*)(?:毫米|公厘|㎜)", r"\1公釐", x)
+            x = re.sub(r"(?<=\d)(\s*)米(?![色字])", r"\1公尺", x)
+        out.append(x)
+    return "".join(out)
+
+
 def plain(say):
-    return " ".join(literal.quotes(trad(say)).split())
+    return " ".join(literal.quotes(metric(trad(say))).split())
+
+
+# 相對的講法：「再低 5 公分」「往下 5 公分」。寫法是 (關鍵字, 數字, 單位)
+_N = rf"\s*(?:個|了|約|大約|差不多)?\s*({NUM})\s*(公尺|公分|公釐|cm|mm|m(?![a-z]))"
+STEP = (
+    rf"((?:(?:再|還要|要|往下|再往下)\s*)*[低淺窄短薄]){_N}",  # 低、淺、窄這些字，本來就是跟現在比
+    rf"((?:(?:再|還要|多)\s*)+(?:往[上下])?[高深寬長厚大]){_N}",  # 「高 1.2 公尺」是要多高，「再高 5 公分」才是跟現在比
+    rf"((?:再)?往[上下](?:調|抬|降|挖|修)?){_N}",
+)
+
+
+def step(t):
+    """「再低 5 公分」→ {"step": 0.05, "down": True, "deep": False}。聽不出來回傳 None。"""
+    for p in STEP:
+        if m := re.search(p, t, re.I):
+            w, v = m[1], val(m[2]) * UNIT[m[3].lower()]
+            if re.search("[深淺]", w):  # 池底變深是往下，深度變深是變大；變淺相反
+                return {"step": -v if "淺" in w else v, "down": False, "deep": True, "said": m[0]}
+            return {"step": v, "down": bool(re.search("[低窄短薄下]", w)), "deep": False, "said": m[0]}
+    return None
+
+
+WAY = {
+    "東": (1, 0),
+    "右": (1, 0),
+    "西": (-1, 0),
+    "左": (-1, 0),
+    "北": (0, 1),
+    "上": (0, 1),
+    "南": (0, -1),
+    "下": (0, -1),
+}
+SHIFT = (
+    rf"(?:往|向|朝)\s*([東西南北左右上下])(?:邊|側|方|面)?\s*(?:再|平)?(?:移動?|挪|搬|退|推|靠|偏)?(?:過去|開)?{_N}",
+    rf"([東西南北左右上下])(?:邊|側|方)?(?:移動?|挪|退|推|偏){_N}",
+    rf"(?:移動?|挪|搬|平移)(?:到|往|向)?\s*([東西南北左右上下])(?:邊|側|方|面)?{_N}",
+)
+LEVEL = r"底|頂|高程|標高|水位|水面|地面|(?<![A-Za-z])EL"
+
+
+def shift(t):
+    """「往右移 2 公尺」→ {"dx": 2, "dy": 0, "said": …}，單位公尺。說的是高程（溝底往下 5 公分）就不是搬，回傳 None。"""
+    for p in SHIFT:
+        if m := re.search(p, t, re.I):
+            if m[1] in "上下" and re.search(LEVEL, t[: m.start()], re.I):
+                return None
+            x, y = WAY[m[1]]
+            v = val(m[2]) * UNIT[m[3].lower()]
+            return {"dx": x * v, "dy": y * v, "mm": m[3].lower() in ("mm", "公釐"), "said": m[0], "way": m[1]}
+    return None
 
 
 RISK = r"[不別只除非勿先暫另未以而或]|其[他它餘]|全|每|兩|各|只有"  # 這些字會改變意思，不能當成形容詞放過
@@ -115,6 +211,8 @@ def rest(
                 for k in ([UNIT[unit]] if unit in UNIT else (1, 0.01, 0.001) if not size or 0.15 < size < 7 else ())
             ):
                 strike(m.start(), m.end())
+    if step and (m := next(filter(None, (re.search(p, t, re.I) for p in STEP)), None)):
+        strike(*m.span())
     if step and (
         m := re.search(
             rf"(?:(?:加|挖|降|下降|調|抬|提|墊|升|放|增|縮|減|改)[深低高大寬長厚加小短少窄]|[降升抬墊])\s*(?:了|約)?\s*{NUM}\s*(?:公尺|公分|公釐|cm|mm|m(?![a-z]))?",

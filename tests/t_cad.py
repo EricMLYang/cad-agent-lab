@@ -107,7 +107,7 @@ c, o, e = run("new", T / "丙", "--from", G, G / "A/說明.md", G / "B/說明.md
 q = T / "丙/需求"
 say(
     c == 0
-    and sorted(str(p.relative_to(q)) for p in q.rglob("*") if p.is_file())
+    and sorted(p.relative_to(q).as_posix() for p in q.rglob("*") if p.is_file())
     == ["B/說明.md", "對方寄來的/A/說明.md", "對方寄來的/B/說明.md", "說明.md"]
     and (q / "B/說明.md").read_text(encoding="utf-8") == "B 的說明\n"
     and "內容不一樣" in o,
@@ -316,4 +316,37 @@ say(
     "看這台電腦缺什麼，要裝的套件每一個都有看",
     e,
 )
+# 後面取了一個前面已經有的名字，前面那個就不見了，用到它的地方會突然壞掉。連 import 進來的也算
+import ast
+
+
+def twice(f):
+    seen, out = {}, []
+    for n in ast.parse(f.read_text(encoding="utf-8")).body:
+        big = isinstance(n, ast.Assign)
+        N = (
+            [n.name]
+            if isinstance(n, (ast.FunctionDef, ast.ClassDef))
+            else [t.id for t in n.targets if isinstance(t, ast.Name)]
+            if big
+            else [(a.asname or a.name).split(".")[0] for a in n.names]
+            if isinstance(n, (ast.Import, ast.ImportFrom))
+            else []
+        )
+        for x in N:
+            old = seen.get(x)
+            again = big and any(isinstance(k, ast.Name) and k.id == x for k in ast.walk(n.value))  # X = f(X) 是接著改
+            if old and not again and not (big and old == "=" and not x.isupper()) and not (old == "import" == kind(n)):
+                out.append(f"{f.name}:{n.lineno} {x}")
+            seen[x] = kind(n)
+    return out
+
+
+kind = lambda n: "=" if isinstance(n, ast.Assign) else "def" if hasattr(n, "name") else "import"
+q = [x for f in (R / "cad.py", *sorted((R / "tools").glob("*.py"))) for x in twice(f)]
+say(not q, "同一個檔裡，沒有把用過的名字又拿來用", q)
+(Z / "壞.py").write_text(
+    "from re import sub\nAA = 1\n\n\ndef f(): ...\n\n\ndef sub(): ...\n\n\nAA = 2\n\n\ndef f(): ...\n", encoding="utf-8"
+)
+say([x.split()[1] for x in twice(Z / "壞.py")] == ["sub", "AA", "f"], "撞名的抓得到", twice(Z / "壞.py"))
 print(f"{sum(r)}/{len(r)}")

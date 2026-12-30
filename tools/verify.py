@@ -10,13 +10,22 @@
 
 需求資料夾和圖層對照表會自己在圖旁邊找。結束碼 1 是有要改的。**過了只代表程式查得到的沒錯**：設計對不對、數字該是多少，程式不知道。"""
 
-import argparse, csv, json, re, sys, time
+import argparse, csv, io, json, re, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from records import rel
+
 KNOWN = "已知不改.json"
 NAMES = {"handoff": "交接", "number": "數字", "clash": "碰撞", "water": "放水", "form": "檢查表", "real": "真的 CAD"}
 KINDS = ("handoff", "number", "clash", "water", "form")
+
+
+def wrong_dims(q):
+    """印出來的數字是錯的尺寸：[(哪一種, 印的字, 量到的, 物件編號)]。照著做會做錯，審圖頁要排成第一題。"""
+    from handoff_check import ITEMS
+
+    return [(ITEMS[k][0], x[0], x[1], x[-1]) for k in ("dims_stale", "dims_coarse") for x in q[k + "_examples"]]
 
 
 def one(job):
@@ -30,7 +39,7 @@ def one(job):
             from handoff_check import check, told
 
             q = check(path, domain.SET[1])
-            return told(q), {"sheets": q["sheets_why"]}
+            return told(q), {"sheets": q["sheets_why"], "dims": wrong_dims(q), "jobs": q["jobs"]}
         if kind == "number":
             import number_check as nc
 
@@ -60,7 +69,9 @@ def one(job):
 
             T, sure = {}, True
             if table:
-                R = list(csv.DictReader(open(table, encoding="utf-8-sig")))
+                from records import wording
+
+                R = list(csv.DictReader(io.StringIO(wording(table))))
                 T = {r["原圖層"]: r["人確認"].strip() or r["看起來是"] for r in R}
                 sure = any(r["人確認"].strip() for r in R)
             bad, ask, near, site, N, other, miss = cc.check(path, T)
@@ -167,10 +178,15 @@ def versus(old, new, need=None, table=None):
             worse.remove(x)
             better.remove(y)
             still.append(x)
-    slip = [
-        f"#{h}「{now[h][1][:40]}」（{'、'.join(k)}）" for h, (k, _) in was.items() if k and h in now and not now[h][0]
+    lost = {h: [x for x in k if x not in now[h][0]] for h, (k, _) in was.items() if h in now}
+    own = {x for h, L in lost.items() if was[h][1] != now[h][1] for x in L}
+    slip = [  # 一個數字會跟好幾種東西對，少對到一種就要說：坡度還對，長度不對了。別人的字改了才少掉的，講那個人就好
+        f"#{h}「{now[h][1][:40]}」（{'、'.join(L)}）"
+        for h, L in lost.items()
+        if L and (not now[h][0] or was[h][1] != now[h][1] or set(L) - own)
     ]
-    return {"worse": worse, "better": better, "still": still, "slip": slip, "had": len(b) - len(worse)}
+    blind = [x for x in b if "檢查跑不完" in x and x not in worse]  # 改之前就跑不完的：不是新的毛病，但這次等於沒查
+    return {"worse": worse, "better": better, "still": still, "slip": slip, "blind": blind, "had": len(b) - len(worse)}
 
 
 def since(path, v, need=None, table=None):
@@ -183,7 +199,7 @@ def since(path, v, need=None, table=None):
     t = time.time()
     V = Vault(path.parent)
     n = V.rev(v)[0]
-    f = path.relative_to(V.dir).as_posix()
+    f = rel(path, V.dir)
     if f not in V.files(n):
         raise ValueError(f"v{n} 還沒有 {f}")
     r = V.worse(f, path, n, *around(path, need, table))
@@ -205,6 +221,7 @@ def say_since(r, all_=False):
         [
             f"{r['file']}　跟 v{r['since']} 比：多了 {n('worse')} 個毛病、修好 {n('better')} 個、原本就有的 {r['had']} 個（{r['sec']} 秒）"
         ]
+        + [f"  **{x}**" for x in r.get("blind", [])]
         + [f"  多了　{x}" for x in r["worse"][:most]]
         + ([f"  …還有 {n('worse') - most} 個，加 --all 看全部"] if n("worse") > most else [])
         + [f"  改之前對得起來，現在對不上　{x}" for x in r["slip"][:most]]
@@ -281,6 +298,8 @@ def report(path, need, R, K, sec):
         "cover": R["number"][1],
         "water": R["water"][1],
         "sheets": R["handoff"][1].get("sheets", ""),
+        "dims": [x[1:] for x in R["handoff"][1].get("dims", []) if not any(x[0] in s for s in W)],
+        "jobs": [] if any("工程名稱不一樣" in s for s in W) else R["handoff"][1].get("jobs", []),
         "forms": R["form"][1].get("forms", []),
     }
     for i, x in enumerate((*r["fix"], *r["look"]), 1):
@@ -324,7 +343,7 @@ def whole(folder, need=None, table=None, real=False):
 def say_whole(w, all_=False):
     L = [f"{w['folder']}　{len(w['files'])} 個檔（{w['sec']} 秒）"]
     for r in w["files"]:
-        name = Path(r["file"]).relative_to(w["folder"])
+        name = rel(r["file"], w["folder"])
         L.append(f"{name}　讀不了：{r['error']}" if "error" in r else say({**r, "file": str(name)}, all_))
     if len(w["files"]) > 1:
         L.append(
@@ -373,7 +392,7 @@ def accept(path, nums, why, who="agent", **k):
     d.setdefault(Path(path).name, {}).update(
         {L[n]: {"why": why.strip(), "who": who, "time": time.strftime("%Y-%m-%d %H:%M")} for n in nums}
     )
-    f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
     return [L[n] for n in nums]
 
 

@@ -86,8 +86,8 @@ def facts(path):
             froz = {l.lower() for l in v.frozen_layers}
             k = (1000 if doc.header.get("$INSUNITS") == 6 else 1) / s
             out.append(
-                f"\n-- {name} 的視窗 {v.dxf.handle}：比例 1:{k:.4g}，看到模型的 X {w[0]:.2f}～{w[2]:.2f}、Y {w[1]:.2f}～{w[3]:.2f}"
-                + (f"，視窗轉了 {v.dxf.view_twist_angle:.1f}°" if v.dxf.get("view_twist_angle", 0) else "")
+                f"\n-- {name} 的視埠 {v.dxf.handle}：比例 1:{k:.4g}，看到模型的 X {w[0]:.2f}～{w[2]:.2f}、Y {w[1]:.2f}～{w[3]:.2f}"
+                + (f"，視埠轉了 {v.dxf.view_twist_angle:.1f}°" if v.dxf.get("view_twist_angle", 0) else "")
                 + (f"，凍結圖層 {'、'.join(sorted(v.frozen_layers))}" if froz else "")
             )
             for e in msp:

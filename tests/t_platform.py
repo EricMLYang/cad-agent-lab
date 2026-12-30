@@ -1,0 +1,197 @@
+"""Windows 和 Mac 都要一樣好用。兩邊不同的地方：換行、路徑的斜線、字碼、開著的檔、外面的程式裝在哪。
+另一種電腦才會發生的事，用假裝的方式也測得到，所以在哪一邊跑都全部跑。"""
+
+import hashlib, io, os, re, subprocess, sys, tempfile, types, zipfile
+import tidy  # noqa: F401  暫存的東西跑完自己收
+from pathlib import Path
+
+R = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(R / "tools"), str(R)]
+import dim_fix, ezdxf, outfit, records  # noqa: F401
+from records import Bad
+
+T = Path(tempfile.mkdtemp())
+r = []
+
+
+def say(ok, name, more=""):
+    r.append(bool(ok))
+    print("OK " if ok else "錯 ", name, more if not ok else "")
+
+
+def stop(fn):
+    try:
+        fn()
+    except Bad as e:
+        return str(e)
+    return ""
+
+
+# ---- 換行和斜線 ----
+d = ezdxf.new("R2018")
+d.modelspace().add_text("甲")
+d.saveas(T / "a.dxf")
+say(b"\r\n" not in (T / "a.dxf").read_bytes(), "存出來的 DXF 兩邊一個位元組都不差：換行一律是 LF")
+say(records.rel(T / "圖" / "剖面.dxf", T) == "圖/剖面.dxf", "給人看、給 git 的路徑一律用 /")
+raw = subprocess.run(["git", "check-attr", "eol", "text", "--", "cad.py", "cases/x.dxf", "安裝.cmd"], cwd=R, capture_output=True)  # fmt: skip
+raw = raw.stdout.decode("utf-8", "replace")
+say(
+    "cad.py: eol: lf" in raw and "cases/x.dxf: text: unset" in raw and re.search(r"cmd\"?: eol: crlf", raw),
+    "git 抓下來：程式是 LF，DXF 原封不動，.cmd 是 CRLF",
+    raw,
+)
+
+# ---- 字碼 ----
+W = "圖層,用途\n地下室,要避開\n"
+for name, b in (
+    ("UTF-8", W.encode()),
+    ("Excel 存的 UTF-8", b"\xef\xbb\xbf" + W.replace("\n", "\r\n").encode()),
+    ("Excel、舊記事本存的 Big5", W.replace("\n", "\r\n").encode("cp950")),
+    ("PowerShell 5 存的 UTF-16", b"\xff\xfe" + W.replace("\n", "\r\n").encode("utf-16-le")),
+):
+    (T / "表.csv").write_bytes(b)
+    say(records.wording(T / "表.csv") == W, f"{name}，讀得到一樣的字", records.wording(b))
+env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+go = lambda *a, **k: subprocess.run([sys.executable, *a], cwd=R, capture_output=True, **k)
+q = go("-X", "utf8=0", "cad.py", env={**env, "PYTHONIOENCODING": "cp950"})
+say("讀圖、改圖、查圖" in q.stdout.decode("utf-8", "replace"), "接管線時一律印 UTF-8，不看電腦設的是哪一種", q.stderr[-200:])  # fmt: skip
+
+
+def feed(b):
+    old, sys.stdin = sys.stdin, types.SimpleNamespace(buffer=io.BytesIO(b), read=lambda: "")
+    try:
+        return records.piped()
+    finally:
+        sys.stdin = old
+
+
+say(feed('swap("#1", "甲", "乙")\r\n'.encode("cp950")) == 'swap("#1", "甲", "乙")\n', "cmd 用管線送進來的中文讀得到")
+say(
+    "問號" in stop(lambda: records.sure('swap("#1", "??", "??")')),
+    "舊的 PowerShell 把中文變成問號，要講清楚，不能照問號去改",
+)
+
+# ---- 別的程式開著 ----
+(T / "開著.dxf").write_bytes(b"old")
+(T / "新的").write_bytes(b"new")
+real, os.replace = os.replace, lambda *a: (_ for _ in ()).throw(PermissionError(13, "in use"))
+try:
+    t = stop(lambda: records.swap_in(T / "新的", T / "開著.dxf", wait=0.2))
+finally:
+    os.replace = real
+say("AutoCAD" in t and (T / "開著.dxf").read_bytes() == b"old" and not (T / "新的").exists(), "圖被別的程式開著：說清楚，原檔不動，不留半成品", t)  # fmt: skip
+(T / "新的").write_bytes(b"new")
+say(not records.swap_in(T / "新的", T / "開著.dxf") and (T / "開著.dxf").read_bytes() == b"new", "沒有人開著就換得進去")
+
+
+def fail(*_):
+    raise PermissionError(13, "in use")
+
+
+import index  # noqa: E402
+
+(T / "索引").write_bytes(b"same")
+(T / "半成品").write_bytes(b"same")
+real, os.replace = os.replace, fail
+try:
+    index.settle(T / "半成品", T / "索引", wait=0.2)
+finally:
+    os.replace = real
+say(
+    not (T / "半成品").exists() and (T / "索引").read_bytes() == b"same",
+    "兩個工作同時做好同一份、換不掉：用別人做好的那份，不當掉",
+)
+P = [subprocess.Popen([sys.executable, str(R / "cad.py"), "map", str(R / "cases/04_site_drainage/input/base_arch.dwg")], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={**os.environ, "CAD_CACHE": str(T / "同時")}) for _ in range(3)]  # fmt: skip
+Q = [(*p.communicate(), p.returncode) for p in P]
+say(
+    all(c == 0 and o == Q[0][0] for o, _, c in Q),
+    "三個人同時第一次讀同一張 DWG，都讀得到，答案一樣",
+    [e[-300:] for _, e, c in Q if c],
+)
+
+# ---- 程式自己當掉 ----
+import cad  # noqa: E402
+
+real, cad.go, cad.HERE = (cad.go, cad.HERE), lambda a: 1 / 0, T
+err, sys.stderr = sys.stderr, io.StringIO()
+try:
+    code, t = cad.main(["what", "圖.dxf"]), sys.stderr.getvalue()
+finally:
+    sys.stderr, (cad.go, cad.HERE) = err, real
+note = T / ".cad/上次的錯.txt"
+say(code == 3 and "不是你的圖有問題" in t and "ZeroDivisionError" in note.read_text(encoding="utf-8"), "程式自己當掉：說人話，整串錯誤存成檔可以傳給幫忙的人", (code, t[-300:]))  # fmt: skip
+
+import ezdxf, vault  # noqa: E402
+
+d = ezdxf.new("R2018")
+d.modelspace().add_text("甲", dxfattribs={"insert": (0, 0)})
+d.saveas(T / "有人開.dxf")
+h = d.modelspace()[0].dxf.handle
+say(not vault.opened(T / "有人開.dxf"), "沒有人開著，不吭聲")
+(T / "有人開.dwl").write_bytes("王小明\r\nPC-07\r\n".encode("cp950"))
+with vault.edit(T / "有人開.dxf", "改字", check=False) as d:
+    d.entitydb[h].dxf.text = "乙"
+t = vault.say("save", d.result)
+say("王小明 正在 AutoCAD 開著" in t and "改 1" in t, "有人在 AutoCAD 開著同一張圖：改得成，但要提醒他會蓋掉", t)
+(T / "有人開.dwl").write_bytes(b"")
+say(vault.opened(T / "有人開.dxf") == "有人", "看不出來是誰也要提醒")
+
+# ---- 外面的程式 ----
+z = T / "pack.zip"
+with zipfile.ZipFile(z, "w") as f:
+    f.writestr("top/bin/tool.exe", "x")
+    f.writestr("top/bin/other.exe", "x")
+    f.writestr("top/LICENSE", "x")
+code = hashlib.sha256(z.read_bytes()).hexdigest()
+got = outfit.fetch(z.as_uri(), code, T / "盒" / "tool", r"tool\.exe$|LICENSE")
+have = sorted(p.relative_to(got).as_posix() for p in got.rglob("*") if p.is_file())
+say(have == ["LICENSE", "bin/tool.exe"], "下載回來只留要用的，最外面那一層拿掉", have)
+t = stop(lambda: outfit.fetch(z.as_uri(), "0" * 64, T / "盒" / "tool", "."))
+say("不一樣" in t and (got / "bin/tool.exe").is_file(), "指紋不對就不用，原來的還在", t)
+say(all(re.fullmatch(r"[0-9a-f]{64}", x[3]) and x[2].startswith("https://") for x in outfit.GET.values()), "每一個要下載的都寫了指紋")  # fmt: skip
+say(all(outfit.how(n) for n in (*outfit.GET, ".NET")), "每一樣缺了都說得出這台電腦要怎麼補")
+uv = [set(re.findall(r"uv/releases/download/([\d.]+)/", (R / "tools/setup" / f).read_text(encoding="utf-8"))) for f in ("windows.cmd", "mac.sh")]  # fmt: skip
+say(len(uv[0]) == 1 and uv[0] == uv[1], "Windows 和 Mac 裝的 uv 是同一版", uv)
+
+old = outfit.dotnets, outfit._list
+sets = {"舊的": [((8, 0, 34), "8.0.34"), ((9, 0, 23), "9.0.23")], "新的": [((10, 0, 15), "10.0.15")], "空的": []}
+outfit.dotnets, outfit._list = lambda: ["空的", "舊的", "新的"], lambda p, what: sorted(sets[p], reverse=True)
+outfit.runtime.cache_clear()
+try:
+    a = outfit.runtime()
+    outfit.runtime.cache_clear()
+    outfit.dotnets = lambda: ["空的", "舊的"]
+    b = outfit.runtime()
+finally:
+    outfit.dotnets, outfit._list = old
+    outfit.runtime.cache_clear()
+say(a == ("新的", "10.0.15") and not outfit.old(a[1]), "有好幾個 .NET，用最新的那一個開別人的檔", a)
+say(b == ("舊的", "9.0.23") and outfit.old(b[1]), "只有停止更新的，認得出來", b)
+s = (R / "tools/dwg_src/dwg.csproj").read_text(encoding="utf-8")
+say("<RollForward>LatestMajor</RollForward>" in s, "轉檔程式會跑在這台電腦最新的 .NET 上，不會停在編它的那一版")
+
+# ---- 叫別的 agent ----
+import json, run_draw  # noqa: E402
+
+(T / "空 格").mkdir()
+(T / "空 格/recv.py").write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n", encoding="utf-8")
+if os.name == "nt":  # npm 裝的 claude、codex 在 Windows 是 .cmd，參數會先經過 cmd 再轉手一次
+    f = T / "空 格/fake.cmd"  # 內容只用英文：英文版 Windows 的 .cmd 裡寫不了中文，Python 的路徑用環境變數帶進去
+    f.write_bytes(b'@ECHO off\r\n"%CAD_TEST_PY%" "%~dp0recv.py" %*\r\n')
+else:
+    f = T / "空 格/fake"
+    f.write_text(f'#!/bin/sh\nexec "$CAD_TEST_PY" "{T}/空 格/recv.py" "$@"\n', encoding="utf-8")
+    f.chmod(0o755)
+for make, model in ((run_draw.claude, "claude-opus-5-6"), (run_draw.codex, "gpt-6.3-astra")):
+    cmd, _ = make(T / "案子 一", model)
+    q = subprocess.run([str(f), *cmd[1:]], capture_output=True, env={**os.environ, "CAD_TEST_PY": sys.executable})
+    say(json.loads(q.stdout or b"[]") == cmd[1:], f"叫 {cmd[0]} 的參數（括號、引號、中文路徑）轉手以後一字不差", q.stderr[-200:])  # fmt: skip
+
+# ---- 雙擊就能用的 ----
+for n in ("安裝", "審圖"):
+    w, m = (R / f"{n}.cmd").read_bytes(), (R / f"{n}.command").read_bytes()
+    say(w.isascii() and b"\r\n" in w and b"\n" not in w.replace(b"\r\n", b""), f"{n}.cmd 只用英文和 CRLF，哪一種語言的 Windows 都讀得懂")  # fmt: skip
+    say(m.startswith(b"#!/bin/") and b"\r" not in m, f"{n}.command 是 Mac 跑得起來的格式")
+mode = subprocess.run(["git", "ls-files", "-s", "安裝.command", "審圖.command"], cwd=R, capture_output=True).stdout
+say(mode.count(b"100755") == 2 or not mode, "Mac 的兩個檔在 git 裡是可以執行的", mode)
+print(f"{sum(r)}/{len(r)}")

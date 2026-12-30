@@ -9,7 +9,7 @@
 
 編號就是 CAD 給的 handle。折線的頂點、圖塊的屬性文字沒有主人就沒有意義，跟主人算同一筆。"""
 
-import codecs, io, logging, re, threading
+import codecs, io, logging, os, re, sys, threading, time
 from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
@@ -29,6 +29,88 @@ LINKS = {5, 105, 480, 481, 1005, *range(320, 370), *range(390, 400)}  # 值是�
 
 class Bad(Exception):
     """這個檔讀不了，和怎麼辦。"""
+
+
+def rel(p, base):
+    """相對路徑，一律用 / 隔開。Windows 的 \\ 貼進 bash 會不見，git 也不認得。"""
+    return Path(p).relative_to(base).as_posix()
+
+
+def swap_in(new, p, wait=3):
+    """把寫好的 new 換成 p。Windows 上有別的程式開著 p 就換不掉：防毒、雲端硬碟等一下就放開；AutoCAD 開著的要請人關掉。"""
+    t = time.monotonic()
+    while True:
+        try:
+            return os.replace(new, p)
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() - t > wait:
+                gone(new)
+                raise Bad(
+                    f"{Path(p).name} 寫不進去，檔案沒有動。多半是別的程式（像 AutoCAD）正開著它，或檔案設成唯讀；關掉那張圖再做一次"
+                ) from None
+            time.sleep(0.1)
+
+
+def wording(f):
+    """讀一個文字檔（或它的位元組）。Windows 的 Excel、舊記事本會存成 Big5，PowerShell 會存成 UTF-16，都認得；換行一律變成 \\n。"""
+    b = f if isinstance(f, bytes) else Path(f).read_bytes()
+    for mark, code in (
+        (codecs.BOM_UTF8, "utf-8"),
+        (codecs.BOM_UTF16_LE, "utf-16-le"),
+        (codecs.BOM_UTF16_BE, "utf-16-be"),
+    ):
+        if b.startswith(mark):
+            t = b[len(mark) :].decode(code, "replace")
+            break
+    else:
+        for code in ("utf-8", "cp950"):
+            try:
+                t = b.decode(code)
+                break
+            except UnicodeDecodeError:
+                t = b.decode("utf-8", "replace")
+    return t.replace("\r\n", "\n").replace("\r", "\n")
+
+
+SIGN = {"c": "Ø", "d": "°", "p": "±", "%": "%", "k": "", "o": "", "u": ""}
+
+
+def decode(t):
+    """單行文字裡的 %% 代碼換成印出來的樣子：%%C 是 Ø、%%% 是 %、%%U（底線）拿掉。"""
+    if "%%" not in t:
+        return t
+    seen = lambda x: chr(int(x)) if len(x) == 3 and 32 <= int(x) < 127 else SIGN.get(x.lower())
+    return re.sub(r"%%(\d{3}|[^\n])", lambda m: m[0] if (s := seen(m[1])) is None else s, t)
+
+
+def said(e):
+    """TEXT、MTEXT、圖塊屬性上看得到的字。"""
+    return e.plain_text() if e.dxftype() == "MTEXT" else decode(e.dxf.text)
+
+
+def piped():
+    """從管線接進來的字。cmd 用 Big5、PowerShell 7 用 UTF-8；PowerShell 5 預設只送英文，中文全變成問號，救不回來就講清楚。"""
+    raw = getattr(sys.stdin, "buffer", None)
+    t = wording(raw.read()) if raw else sys.stdin.read()
+    return sure(t) if os.name == "nt" else t
+
+
+def sure(t):
+    """中文變成問號的不能收，照著改會把問號寫進圖裡。"""
+    if t.isascii() and "??" in t:
+        raise Bad(
+            "接進來的中文變成問號了：這是舊的 PowerShell（5.1），它預設只送英文。把內容存成檔案再給檔名，或先打 $OutputEncoding = [Text.UTF8Encoding]::new()"
+        )
+    return t
+
+
+def gone(f):
+    """刪掉用不到的檔。Windows 上有別的程式開著就刪不掉，回傳 False，留到下次。"""
+    try:
+        Path(f).unlink(missing_ok=True)
+        return True
+    except PermissionError:
+        return False
 
 
 def sniff(b, name="這個檔"):

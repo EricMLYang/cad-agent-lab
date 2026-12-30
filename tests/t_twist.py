@@ -1,4 +1,4 @@
-"""視窗轉過角度的圖（把斜的基地轉正）。整張模型轉一個角度、視窗再轉回來，印出來跟原本一樣，檢查的結果也要一樣。"""
+"""視埠轉過角度的圖（把斜的基地轉正）。整張模型轉一個角度、視埠再轉回來，印出來跟原本一樣，檢查的結果也要一樣。"""
 
 import math, sys, tempfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
@@ -58,7 +58,7 @@ def job(c):
 
 
 def fig(a, dst):
-    """同一張圖：模型斜 a 度、用 TWD97 的大坐標，視窗用 along=a 轉正。a=0 是正著畫的，拿來當答案。"""
+    """同一張圖：模型斜 a 度、用 TWD97 的大坐標，視埠用 along=a 轉正。a=0 是正著畫的，拿來當答案。"""
     from kit import Drawing
     from terrain import Ground as Terrain
 
@@ -102,7 +102,7 @@ def fig(a, dst):
 
 
 def on_paper(f):
-    """視窗裡每個字、每條線印在紙上的位置（mm）。"""
+    """視埠裡每個字、每條線印在紙上的位置（mm）。"""
     d = ezdxf.readfile(f)
     l = d.paperspace(d.layout_names_in_taborder()[1])
     v = next(v for v in l.query("VIEWPORT") if v.dxf.id != 1)
@@ -144,8 +144,8 @@ if __name__ == "__main__":
     T = Path(tempfile.mkdtemp())
     f = R / "cases/03_detention/opus56_r2/output.dxf"
     q = hc.check(turn(f, T / "no.dxf", back=False))
-    say(q["text_hidden"] + q["text_cut"] > 20, "視窗沒轉回來的，要報", (q["text_hidden"], q["text_cut"]))
-    # 上下顛倒和切一半：基地斜 200°，視窗轉 -200° 看成正的。字跟著基地轉的才讀得順
+    say(q["text_hidden"] + q["text_cut"] > 20, "視埠沒轉回來的，要報", (q["text_hidden"], q["text_cut"]))
+    # 上下顛倒和切一半：基地斜 200°，視埠轉 -200° 看成正的。字跟著基地轉的才讀得順
     d = ezdxf.new("R2018")
     d.header["$INSUNITS"] = 6
     m = d.modelspace()
@@ -174,11 +174,11 @@ if __name__ == "__main__":
         [x[1] for x in q["text_upside_down_examples"]] == ["顛倒的"]
         and [x[1] for x in q["text_cut_examples"]] == ["被切一半的字"]
         and [x[0] for x in q["text_hidden_examples"]] == ["外面的"],
-        "轉過的視窗裡，顛倒、切一半、在外面的字各報一個",
+        "轉過的視埠裡，顛倒、切一半、在外面的字各報一個",
         (q["text_upside_down_examples"], q["text_cut_examples"], q["text_hidden_examples"]),
     )
 
-    # 哪些物件印不出來，是用外框一次篩的，要跟一個一個算的一樣。視窗轉過、沒轉回來的都要對
+    # 哪些物件印不出來，是用外框一次篩的，要跟一個一個算的一樣。視埠轉過、沒轉回來的都要對
     from read import Reader
 
     turn(f, T / "yes.dxf")
@@ -188,7 +188,7 @@ if __name__ == "__main__":
         a, b = [x["handle"] for x in s.unseen(L)], [x["handle"] for x in L if not s.printed(x)]
         say(a == b and 0 < len(a) < len(L), f"{n}：{len(L)} 個物件裡 {len(a)} 個印不出來，跟一個一個算的一樣", (a, b))
 
-    # 審圖頁和轉圖只畫視窗框得到的，跟每個視窗都把整個模型空間畫一次要一模一樣，視窗轉過的也是
+    # 審圖頁和轉圖只畫視埠框得到的，跟每個視埠都把整個模型空間畫一次要一模一樣，視埠轉過的也是
     import ezdxf_fix, review_page as rp
 
     def lines(f):
@@ -216,10 +216,10 @@ if __name__ == "__main__":
         ezdxf_fix.framed = keep
         k = sum(len(s[2]) for s in few[0])
         say(
-            few == every and k >= 3, f"{n}：只畫視窗框得到的，{k} 筆線跟全部都畫一模一樣", [len(s[2]) for s in every[0]]
+            few == every and k >= 3, f"{n}：只畫視埠框得到的，{k} 筆線跟全部都畫一模一樣", [len(s[2]) for s in every[0]]
         )
 
-    # 指北針：TWD97 坐標，視窗轉 -23°，圖紙上的指北針也要轉 -23°
+    # 指北針：TWD97 坐標，視埠轉 -23°，圖紙上的指北針也要轉 -23°
     def compass(rot, n):
         d = ezdxf.new("R2018")
         d.header["$INSUNITS"] = 6
@@ -244,7 +244,7 @@ if __name__ == "__main__":
     good, bad = compass(-A, "n1.dxf"), compass(0, "n2.dxf")
     say(
         good == ([], 1) and len(bad[0]) == 1 and "-23.0" in bad[0][0],
-        "視窗轉過的圖，指北針跟著轉的不報，沒轉的報",
+        "視埠轉過的圖，指北針跟著轉的不報，沒轉的報",
         (good, bad),
     )
     # 零件庫直接畫斜的基地：紙上每個字、每條線都要跟正著畫的一樣

@@ -4,7 +4,7 @@
 對照表是猜的，給人確認過再畫：kit.Drawing("工程名稱", template="work/案子/範本")。存檔時會換成範本的名稱。
 圖簽的位置有三種寫法：屬性的標籤（圖名）、換掉原本的字（#物件編號）、寫在空格裡（@x,y,字高，紙上 mm）。"""
 
-import argparse, csv, math, re, shutil, sys, tempfile
+import argparse, csv, io, math, re, shutil, sys, tempfile
 from collections import Counter
 from pathlib import Path
 import numpy as np
@@ -14,6 +14,7 @@ from base_map import frames
 from domain import same
 from flat import flat
 from handoff_check import pieces, read, words
+from records import gone, wording
 
 ROLE = {  # 我們的圖層: 範本的圖層名稱或說明像什麼
     "C-BNDY": r"地界|基地(界|線|範圍)|境界|計畫範圍|BNDY|BOUND|PROP",
@@ -320,7 +321,7 @@ class Template:
 
     def __init__(s, folder):
         s.folder = Path(folder)
-        rows = list(csv.DictReader((s.folder / "範本對照.csv").open(encoding="utf-8-sig")))
+        rows = list(csv.DictReader(io.StringIO(wording(s.folder / "範本對照.csv"))))
         s.map = {
             k: {r["我們的"]: r["範本的"].strip() for r in rows if r["項目"] == k and r["範本的"].strip()}
             for k in ("圖層", "圖簽", "字型", "標註", "圖框")
@@ -397,7 +398,7 @@ class Template:
         return l
 
     def dim(s, sc, k):
-        """範本的標註樣式，照這個視窗的比例複製一個。長相照範本，數字一律公尺、兩位小數。"""
+        """範本的標註樣式，照這個視埠的比例複製一個。長相照範本，數字一律公尺、兩位小數。"""
         base = s.map["標註"].get("尺寸")
         if not base:
             return None
@@ -436,7 +437,7 @@ class Template:
         return name
 
     def finish(s, extra=()):
-        """換成範本的名稱。extra 是視窗專用的圖層（G-TEXT-A），長相照範本的那一層複製。"""
+        """換成範本的名稱。extra 是視埠專用的圖層（G-TEXT-A），長相照範本的那一層複製。"""
         d, m = s.doc, dict(s.map["圖層"])
         for n in extra:
             base = next((k for k in sorted(m, key=len, reverse=True) if n.startswith(k + "-")), None)
@@ -580,7 +581,7 @@ def make(src, out):
         ask.append(f"字型樣式 {'、'.join(odd[:5])} 用 SHX 字型，對方沒附字型檔的話，別台電腦看到的字會不一樣")
     (out / "範本說明.md").write_text(
         "# 範本說明\n\n"
-        + f"- 圖框：{said}\n- 可用範圍：x {fr[0]:.0f}～{fr[2]:.0f}、y {fr[1]:.0f}～{fr[3]:.0f} mm，左上角會放「{NOTE}」，視窗請從 y {fr[3] - 6:.0f} 以下開始排\n- 圖層 {len(doc.layers)} 個，對上 {len(ROLE) - len(lost)}／{len(ROLE)}\n\n看 `圖框.png`，再改 `範本對照.csv` 的「範本的」那一欄。都是猜的，沒有人確認過。\n\n## 要問\n\n"
+        + f"- 圖框：{said}\n- 可用範圍：x {fr[0]:.0f}～{fr[2]:.0f}、y {fr[1]:.0f}～{fr[3]:.0f} mm，左上角會放「{NOTE}」，視埠請從 y {fr[3] - 6:.0f} 以下開始排\n- 圖層 {len(doc.layers)} 個，對上 {len(ROLE) - len(lost)}／{len(ROLE)}\n\n看 `圖框.png`，再改 `範本對照.csv` 的「範本的」那一欄。都是猜的，沒有人確認過。\n\n## 要問\n\n"
         + "\n".join(f"- {a}" for a in dict.fromkeys(ask))
         + "\n",
         encoding="utf-8",
@@ -594,13 +595,13 @@ def make(src, out):
     t.doc.saveas(out / "t.dxf")
     p = render(out / "t.dxf", out, 100)[0]
     Path(p).replace(out / "圖框.png")
-    (out / "t.dxf").unlink()
+    gone(out / "t.dxf")
     print((out / "範本說明.md").read_text(encoding="utf-8"))
     return rows
 
 
 def check(dxf, folder):
-    """圖上用了哪些範本沒有的東西。視窗專用的圖層（文字-A）算範本的。"""
+    """圖上用了哪些範本沒有的東西。視埠專用的圖層（文字-A）算範本的。"""
     d, t = read(dxf), read(Path(folder) / "範本.dxf")
     L, S, D = ({x.dxf.name for x in q} for q in (t.layers, t.styles, t.dimstyles))
     used = {"圖層": Counter(), "字型": Counter(), "標註樣式": Counter()}

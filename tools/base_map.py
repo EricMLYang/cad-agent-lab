@@ -147,7 +147,7 @@ def measure(e):
 
 
 def shown_at(doc):
-    """圖紙視窗最常用的比例：模型一個單位在紙上是幾公釐。沒有圖紙是 0。"""
+    """圖紙視埠最常用的比例：模型一個單位在紙上是幾公釐。沒有圖紙是 0。"""
     P = Counter(
         round(s * mm(l.dxf), 6)
         for l in getattr(doc, "layouts", ())

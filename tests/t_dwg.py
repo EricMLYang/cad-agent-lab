@@ -137,7 +137,7 @@ for name, f, word in (
     ("圖層顏色變了", lambda b: b.layers.get("排水設施").dxf.set("color", 7), "color"),
     ("上下順序變了", swap, "上下順序"),
     (
-        "視窗少凍結一個圖層",
+        "視埠少凍結一個圖層",
         lambda b: setattr(
             next(v for v in b.paperspace(b.layout_names_in_taborder()[1]).query("VIEWPORT") if v.frozen_layers),
             "frozen_layers",

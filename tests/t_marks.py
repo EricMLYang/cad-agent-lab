@@ -60,9 +60,9 @@ try:
     q = say("B2 陰井溝底改 22.70")[0]
     text = lambda h: next(iter(K.tagged(h.lstrip("#"))))["text"]
     ok(
-        "B2 溝底：找到平面、表格、縱斷面三處，一起改",
+        "B2 溝底：找到平面、表格、縱斷面、剖面四處，一起改",
         q["kind"] == "改"
-        and len(q["do"]) == 3
+        and len(q["do"]) == 4
         and not q["ask"]
         and all(d[1:] == ["22.72", "22.70"] and "22.72" in text(d[0]) for d in q["do"]),
         q,
@@ -83,8 +83,8 @@ try:
         )
     q = say("B2 溝底改 22.70，連動的一起改")[0]
     ok(
-        "連動的一起改：一樣找到三處，另外記著後果要處理",
-        len(q["do"]) == 3 and q["follow"] == ["連動的一起改"] and not q["ask"] and not q["rest"],
+        "連動的一起改：一樣找到四處，另外記著後果要處理",
+        len(q["do"]) == 4 and q["follow"] == ["連動的一起改"] and not q["ask"] and not q["rest"],
         (q["do"], q["ask"], q["rest"]),
     )
     q = say("D-01 指北針刪掉")[0]
@@ -211,7 +211,7 @@ try:
     )
     g = fresh("回")
     L, new, _ = marks.take(g, [text])
-    ok("點的變成交辦：A2 溝底三處一起改", new[0]["thing"] == "A2 溝底" and len(new[0]["do"]) == 3, new[0])
+    ok("點的變成交辦：A2 溝底四處一起改", new[0]["thing"] == "A2 溝底" and len(new[0]["do"]) == 4, new[0])
     ok(
         "圈起來加、刪掉、問的各歸各的",
         [q["kind"] for q in new[1:3]] == ["加", "刪"] and new[1]["box"][:2] == [10, 20],
@@ -268,7 +268,7 @@ try:
     doc.saveas(f.with_name("圈過.dxf"))
     L, new, _ = marks.take(f, [f.with_name("圈過.dxf")])
     L.save()
-    ok("雲形圈和旁邊的註記配成一件", len(new) == 1 and new[0]["thing"] == "B2 溝底" and len(new[0]["do"]) == 3, new)
+    ok("雲形圈和旁邊的註記配成一件", len(new) == 1 and new[0]["thing"] == "B2 溝底" and len(new[0]["do"]) == 4, new)
     ok("只加註記的，不算他自己改了圖", not L.his, L.his)
     doc = ezdxf.readfile(f)
     doc.layers.add("溝的字", color=3)
@@ -316,7 +316,7 @@ try:
     _, new, _ = marks.take(f, [f.with_name("意見.csv")])
     ok(
         "意見表：一列一件，改、問、刪分得開",
-        [q["kind"] for q in new] == ["改", "問", "刪"] and len(new[0]["do"]) == 3,
+        [q["kind"] for q in new] == ["改", "問", "刪"] and len(new[0]["do"]) == 4,
         [(q["kind"], q["ask"]) for q in new],
     )
 
@@ -361,7 +361,6 @@ try:
     ok("PDF：誰寫的留著", new[0]["by"] == "王技師")
 
     # ---- 斜拍的照片，上面畫紅筆 ----
-    import photo
     from PIL import Image, ImageDraw
 
     f = fresh("照")

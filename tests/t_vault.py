@@ -587,5 +587,4 @@ say(
     "大檔存的時候沒有查新的毛病，要說出來",
     q,
 )
-shutil.rmtree(T)
 print(f"{sum(r)}/{len(r)}")

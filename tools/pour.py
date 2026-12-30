@@ -576,7 +576,7 @@ class Water:
         }
 
     def title(s, r, box):
-        """縱斷面的圖名：印在同一個視窗裡，或在它正下方。"""
+        """縱斷面的圖名：印在同一個視埠裡，或在它正下方。"""
         for name, v in s.R.views:
             X, Y = s.R.to_paper(v, (box[0] + box[2]) / 2, (box[1] + (r["y0"] or 0)) / 2)
             b = v["box"]
@@ -1961,7 +1961,10 @@ def report(t):
         (
             None,
             f"{k}寫了不同的數字："
-            + "、".join(f"{v:g}（{n} 處）" for v, n in C.most_common())
+            + "、".join(
+                f"{v:g}（{n} 處{'：' + '、'.join('#' + q.id for q in W.parts[k] if round(q.v, 4) == v) if i else ''}）"
+                for i, (v, n) in enumerate(C.most_common())
+            )
             + "，放水用最多處寫的那個",
         )
         for k, C in W.clash
@@ -2035,8 +2038,9 @@ def wet(W):
     """要不要交代放水沒有跑：讀到了水理的數字、有人選了這一包，或圖上有字會讓審圖頁問水的題（條件用領域包同一條）。"""
     import domain
 
-    T, K = trad("\n".join(r["text"] for r in W.T)), [q for q in W.R.D.asks if q.get("by") == "放水" and q.get("when")]
-    return bool(set(W.parts) - {"建物地面"}) or W.R.D.picked or any(domain.wants(q, T) for q in K)
+    D, T = W.R.D, trad("\n".join(r["text"] for r in W.T))
+    K = [q for q in D.asks if q.get("by") == "放水" and q.get("when")]
+    return bool(set(W.parts) - {"建物地面"}) or D.picked or any(domain.wants(q, T) and domain.whole(D, q, T) for q in K)
 
 
 def dry(W):

@@ -1,4 +1,4 @@
-"""「字被線穿過」的測試：該報的報，不該報的不報。1:100 視窗，單位公尺。"""
+"""「字被線穿過」的測試：該報的報，不該報的不報。1:100 視埠，單位公尺。"""
 
 import sys, tempfile, ezdxf
 import tidy  # noqa: F401  暫存的東西跑完自己收
@@ -80,7 +80,7 @@ def frozen(d, m, p, v):
     v.frozen_layers = ["X"]
 
 
-go("線的圖層在視窗凍結", 0, frozen)
+go("線的圖層在視埠凍結", 0, frozen)
 
 
 def off(d, m, p, v):
@@ -90,7 +90,7 @@ def off(d, m, p, v):
 
 
 go("線的圖層關掉", 0, off)
-go("視窗外面的不算", 0, lambda d, m, p, v: (mt(m, at=(100, 100)), m.add_line((99, 99.87), (104, 99.87))))
+go("視埠外面的不算", 0, lambda d, m, p, v: (mt(m, at=(100, 100)), m.add_line((99, 99.87), (104, 99.87))))
 go(
     "單行文字置中，直線穿過",
     1,
@@ -227,17 +227,17 @@ def symbol(x, both=False):
     return fn
 
 
-go("剖面記號的圈被視窗切掉一半，字還在", 1, symbol(39.7), "text_cut")
-go("剖面記號整個在視窗裡", 0, symbol(39.4), "text_cut")
-go("在別的視窗看得到完整的，不算", 0, symbol(39.7, True), "text_cut")
+go("剖面記號的圈被視埠切掉一半，字還在", 1, symbol(39.7), "text_cut")
+go("剖面記號整個在視埠裡", 0, symbol(39.4), "text_cut")
+go("在別的視埠看得到完整的，不算", 0, symbol(39.7, True), "text_cut")
 edge = lambda dy, both=False: (
     lambda d, m, p, v: (
         m.add_line((5, dy), (30, dy)),
         both and p.add_viewport(center=(210, 148.5), size=(100, 100), view_center_point=(15, 0), view_height=10),
     )
-)  # 視窗下緣在 y=0
-go("表格最下面那條線剛好在視窗外 1 mm", 1, edge(-0.1), "lines_cut")
-go("線在視窗裡", 0, edge(0.1), "lines_cut")
-go("線離視窗 20 mm，不是漏畫", 0, edge(-2), "lines_cut")
-go("在別的視窗看得到的線", 0, edge(-0.1, True), "lines_cut")
+)  # 視埠下緣在 y=0
+go("表格最下面那條線剛好在視埠外 1 mm", 1, edge(-0.1), "lines_cut")
+go("線在視埠裡", 0, edge(0.1), "lines_cut")
+go("線離視埠 20 mm，不是漏畫", 0, edge(-2), "lines_cut")
+go("在別的視埠看得到的線", 0, edge(-0.1, True), "lines_cut")
 print(f"{ok}/{n}")

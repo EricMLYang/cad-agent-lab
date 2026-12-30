@@ -1,0 +1,11 @@
+# 每台電腦抓下來都要一模一樣。Windows 的 git 會自己把換行改成 CRLF：圖檔差一個位元組，指紋就不同，審過的版本會對不起來。
+* text=auto eol=lf
+*.dxf -text
+*.csv -text
+*.dwg binary
+*.png binary
+*.pdf binary
+*.xlsx binary
+*.docx binary
+# cmd 讀 LF 的批次檔會跳錯行
+*.cmd text eol=crlf

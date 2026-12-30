@@ -93,10 +93,14 @@ def spoken(text):
             if m[2][0] in "+-±" and re.match(r"[A-Za-z0-9]", part[max(0, m.start(2) - 1) :]):
                 continue  # A-01、0K+020
             high = re.search(r"\b[EIGF]L\s*$", left)
+            # 「10cm厚」：說是哪一種的字在後面。「30cm 高 50cm」的高是下一個數字的
+            tell = re.match(r"\s*([厚寬高深長])(?!\s*度?\s*[=:：]?\s*\d)", part[m.end() :]) if m[3] != "%" else None
             W = [w for w in re.split(r"\s+", re.sub(r"\b[EIGF]L\b", " ", left)) if w]
             name, tail = named_(W), W[-1] if W else ""
             kind = (
-                "距"
+                tell[1]
+                if tell
+                else "距"
                 if re.search(r"@\s*$", before)
                 else "高程"
                 if high
@@ -108,7 +112,14 @@ def spoken(text):
             if name and (len(name) > 1 or not who or name[-1] != tail):  # 前面是東西，最後那個詞是量；有代號的連代號
                 who = " ".join(dict.fromkeys([name[0], *(w for w in name[1:] if re.fullmatch(CODE, w))]))
             out.append(
-                {"who": who, "label": tail, "sort": kind, "sym": m[1] or "", "raw": m[2], "unit": (m[3] or "").lower()}
+                {
+                    "who": who,
+                    "label": tell[1] if tell else tail,
+                    "sort": kind,
+                    "sym": m[1] or "",
+                    "raw": m[2],
+                    "unit": (m[3] or "").lower(),
+                }
             )
         if at == 0 and not who:  # 「排放孔口」自己一行，數字在下一行
             who = next(iter(named_(re.split(r"\s+", part.strip()))), "")
@@ -530,7 +541,14 @@ def named(R):
                     for x in v[-1:]:
                         G.setdefault(float(x), []).append((h, x))
                 for v, H in G.items():
-                    old = next((q for q in out if q["node"] == node and q["src"][0][0] in {h for h, _ in H}), None)
+                    old = next(  # 同一段引線會寫好幾個高程，編號一樣不夠，數字也要一樣
+                        (
+                            q
+                            for q in out
+                            if q["node"] == node and abs(q["v"] - v) < 1e-6 and q["src"][0][0] in {h for h, _ in H}
+                        ),
+                        None,
+                    )
                     if old:
                         old["src"] = list(dict.fromkeys([*old["src"], *H]))
                         old["rx"] = nc.HIGH[kind]
@@ -559,6 +577,13 @@ def thing(R, say, h):
             2 * len(w) if w in t else max((k for k in range(2, len(w)) if w[:k] in t), default=0) for w in q["call"]
         )
         s = max(s, 2 * len(m[0]) if q.get("rx") and (m := re.search(q["rx"], t)) else 0)
+        if (
+            h.get("deep")
+            and not q["node"]
+            and re.fullmatch("[池井溝渠坑]底", q["name"])
+            and re.search(rf"[\u4e00-\u9fff]{q['name'][0]}", t)
+        ):
+            s = max(s, 4)  # 「滯洪池加深 20 公分」：變的是池底
         if not s and not (q["node"] and h.get("to")):
             continue
         s += 4 * bool(q["node"]) + (q["name"][-1] in "寬深長高厚徑" and q["name"][-1] in t)

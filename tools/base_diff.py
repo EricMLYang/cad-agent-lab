@@ -3,7 +3,7 @@
 產生 改版說明.md 和 改版比較.png（紅：不見的，藍：新的，灰：沒變，綠：我們的）。--ours 的圖要掛著這份底圖，舊版新版都可以。
 不到 1 公分的線不列。比不出來的：圖片、外部參照裡面的東西，還有「線沒動、意思變了」的事，要問建築師。"""
 
-import argparse, csv, math, re, sys
+import argparse, csv, io, math, re, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np, shapely
@@ -15,6 +15,7 @@ from base_map import UNIT, font, guess, paint, sheets, switch, units
 from ezdxf_fix import small
 from flat import flat
 from handoff_check import read
+from records import wording
 
 MIND = (
     "地界",
@@ -439,9 +440,7 @@ def cli(argv=None):
     a = a.parse_args(argv)
     T = {}
     if a.map:
-        T = {
-            r["原圖層"]: r["人確認"].strip() or r["看起來是"] for r in csv.DictReader(open(a.map, encoding="utf-8-sig"))
-        }
+        T = {r["原圖層"]: r["人確認"].strip() or r["看起來是"] for r in csv.DictReader(io.StringIO(wording(a.map)))}
     r = compare(a.old, a.new, ours(a.ours, {Path(a.old).stem, Path(a.new).stem}) if a.ours else None, T)
     out = Path(a.out or domain.home(a.ours or a.new) / "改版")
     out.mkdir(parents=True, exist_ok=True)

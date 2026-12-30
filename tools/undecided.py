@@ -3,10 +3,18 @@
 規則是要人決定的事都寫在圖上，所以審圖頁直接讀圖，不用再抄一份題目。
 位置先看三角形編號（三條線圍著同一個數字）；沒有畫三角形的，找圖上寫著同一個數字、說法也像的標註。"""
 
-import re
+import re, sys
 from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
 
+DONE = "已決定："
+# 一條裡面，從哪裡開始是在問人
+REQ = re.compile(
+    r"要不要|需不需要|該不該|是否(?:需要|應該|要|應|需)|還是|請|要(?:先)?問|[跟向]誰|能不能|可不可以|或(?=改(?:用|成|為|採|走))|[？?]"
+)
 HEAD = re.compile(r"待\S{0,6}(?:決定|確認|釐清|核定|答覆)|疑義|未決")
 SKIP = re.compile(r"^(?:其他|其餘)?(?:項目)?(?:見|看|詳) ?\S{1,8}。?$|^三角形編號")
 
@@ -87,7 +95,7 @@ def listed(R):
         for no, t, r in P:
             body = re.sub(r"^[（(]?(?:\d{1,2}|[①-⑳])[)）.、]?\s*", "", t) if no else t
             body = "".join(s for s in re.findall(r"[^。]+。?", body) if not SKIP.match(s.strip())).strip()
-            if not body or (k := re.sub(r"\W", "", body)[:24]) in seen:
+            if not body or DONE in body or (k := re.sub(r"\W", "", body)[:24]) in seen:
                 continue
             seen.add(k)
             at = [(p[0], m["handle"]) for m in tri if no and m["text"].strip() == no for p in R.printed(m)]
@@ -132,3 +140,126 @@ def ask(t):
     return S[0] + (S[last] if last else ""), ["".join(s for i, s in enumerate(S) if i not in (0, last))] if len(S) > (
         2 if last else 1
     ) else []
+
+
+# ---- 決定好的寫回去 ----
+def wording(a, answers=()):
+    """他按的答案，寫成一句看得懂的話：「不用」→「不用在出口加逆止閥」；「要，在出口加逆止閥」→「在出口加逆止閥」；「要改」加說明 → 說明。"""
+    yes = next((x[0][2:] for x in answers if x[0].startswith("要，")), "")
+    say, note = a["a"], a.get("note", "").strip().rstrip("。")
+    if say in ("要改", "") and note:
+        return note
+    say = yes if say.startswith("要，") else "不用" + yes if say == "不用" else re.sub(r"^要(?=用|做|加)", "", say)
+    return say + (f"，{note}" if note else "")
+
+
+def settled(t, say, who):
+    """一條的字，問人的那一段換成「已決定：…（誰 哪一天）」，事情本身留著。找不到在問什麼，就接在後面。"""
+    end = f"{DONE}{say}（{who}）。"
+    if m := re.search(r"。?\s*(（標在[^）]*）)\s*。?$", t):  # 三角形標在哪一張，留在最後面
+        return settled(t[: m.start()] + "。", say, who) + m[1]
+    S = re.findall(r"[^。？?！!]+[。？?！!]*", t)
+    for i in range(len(S) - 1, -1, -1):
+        P = re.findall(r"[^，]+，?", S[i])
+        k = next((k for k, p in enumerate(P) if REQ.search(trad(p))), None)
+        if k is None:
+            continue
+        if k and re.match(r"\s*還是", trad(P[k])):  # 「A，還是 B？」A 也是在問的
+            k -= 1
+        if not (i or k):  # 整條都在問，全換掉就不知道在講什麼了
+            break
+        return "".join([*S[:i], *P[:k], end, *S[i + 1 :]])
+    return t.rstrip("。") + "。" + end
+
+
+def wrap(t, w, pad):
+    """照原本最寬的那一行斷行（用字型真的量）：數字和英文不從中間斷，標點不放在行首，前括號不放在行尾。"""
+    from kit import wid
+
+    out, line = [], []
+    for x in re.findall(rf"{DONE}|[A-Za-z0-9.,+±×φ%°²³/~～#-]+|.", t):
+        if len(line) > 1 and wid("".join(line) + x) > w + 1e-6:
+            k, L = len(line), [*line, x]
+            while k > 2 and (L[k] in "，。、；：）」』！？" or L[k - 1] in "（「『("):  # 帶著前一個字一起換到下一行
+                k -= 1
+            out.append("".join(line[:k]).rstrip())
+            line = [pad, *(L[k:] if L[k] != " " else L[k + 1 :])]
+        else:
+            line.append(x)
+    return out + (["".join(line)] if "".join(line).strip() else [])
+
+
+def rewrite(raw, no, say, who):
+    """一整段多行文字（原始的寫法，\\P 是換行）裡，第 no 條寫成已決定。回傳 (新的字, 多了幾行)；寫過了就原樣回傳；這一條裡有格式碼、認不出來的回 None。"""
+    L = re.split(r"\\P|\n", raw)
+    head = [i for i, x in enumerate(L) if re.match(r"[\s\u3000]*\d{1,2}[.、](?!\d)", x)]
+    at = next((i for i in head if re.match(rf"[\s\u3000]*{no}[.、]", L[i])), None) if no else 0
+    if at is None:
+        return None
+    to = next((i for i in head if i > at), len(L)) if no else len(L)
+    G = L[at:to]
+    while len(G) > 1 and not G[-1].strip(" \u3000"):  # 條和條中間的空行留著
+        G, to = G[:-1], to - 1
+    t = G[0].strip(" \u3000")
+    for x in G[1:]:
+        x = x.strip(" \u3000")
+        t += (" " if t[-1:].isascii() and x[:1].isascii() else "") + x
+    if DONE in t:
+        return raw, 0
+    if re.search(r"[\\{}]", t):
+        return None
+    m = re.match(r"\d{1,2}[.、]\s*", t) if no else None
+    n = m.end() if m else 0
+    new = t[:n] + settled(t[n:], say, who)
+    pad = re.match(r"[\s\u3000]*", G[1])[0] if len(G) > 1 else "\u3000"
+    if len(L) > len(head) or len(G) > 1:  # 圖上是一行一行自己斷的
+        from kit import wid
+
+        w = max(map(wid, L))
+        N = wrap(new, w, pad)
+        if len(N) > len(G):  # 位置是固定的，多一行就會壓到下面：年份省掉，再把多出來的說明收短
+            N = min((wrap(re.sub(r"(（\S+ )\d{4}-(\d\d)-(\d\d)）", r"\1\2/\3）", new), w, pad), N), key=len)
+    else:
+        N = [new]
+    return "\\P".join([*L[:at], *N, *L[to:]]), len(N) - len(G)
+
+
+def write(path, rows):
+    """把決定寫回圖上，存成一版。rows：[(第幾條, 物件編號, 說什麼, 誰和哪一天)]。回傳要說的話；沒寫成的講是哪一條、為什麼。"""
+    import vault
+    from kit import wid
+
+    path, out, no_, more = Path(path), [], [], 0
+    if path.suffix.lower() != ".dxf":
+        return [f"{path.name} 不是 DXF，沒有寫：先用 python cad.py edit 把它換成案子裡的 DXF"]
+    H = list(dict.fromkeys(h for _, h, *_ in rows))
+    try:
+        with vault.edit(path, "決定寫回圖上：" + "、".join(f"第 {n} 條" if n else f"#{h}" for n, h, *_ in rows[:8]), ["#" + h for h in H]) as doc:  # fmt: skip
+            for no, h, say, who in rows:
+                e = doc.entitydb.get(h)
+                name = f"第 {no} 條" if no else f"#{h}"
+                if e is None or e.dxftype() not in ("MTEXT", "TEXT"):
+                    no_.append(f"{name}：不是一般的文字，請自己改")
+                    continue
+                old = e.text if e.dxftype() == "MTEXT" else e.dxf.text
+                got = rewrite(old, no, say, who)
+                if got and got[0] == old:
+                    continue  # 寫過了
+                if not got:
+                    no_.append(f"{name}：這一條裡有格式碼，請自己改")
+                elif e.dxftype() == "MTEXT":
+                    e.text, more = got[0], more + got[1]
+                    out.append(name)
+                elif wid(got[0]) > 1.05 * wid(old):
+                    no_.append(f"{name}：是單行文字，寫上去會太長，請自己排")
+                else:
+                    e.dxf.text = got[0]
+                    out.append(name)
+    except vault.Stop as e:
+        return [str(e)]
+    bad = (((doc.result or {}).get("files") or {}).get(path.name) or {}).get("worse") or [] if out else []
+    return [
+        *([f"寫回圖上了：{'、'.join(out)}" + (f"（多了 {more} 行）" if more > 0 else "")] if out else []),
+        *(f"**寫上去以後多了這個毛病**：{x}" for x in bad),
+        *(["**沒有寫的**　" + "；".join(no_)] if no_ else []),
+    ] or ["都寫過了"]

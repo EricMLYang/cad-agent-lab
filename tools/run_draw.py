@@ -6,7 +6,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]
-PY = R / ".venv/bin/python"
+PY = R / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python")
+PY = (PY if PY.is_file() else Path(sys.executable)).as_posix()  # 寫進給 agent 的指令，Windows 也用 /
+rooted = lambda p: re.sub(
+    r"^([A-Za-z]):", lambda m: "/" + m[1].lower(), Path(p).as_posix()
+)  # Claude Code 的權限規則把 C:\ 寫成 /c/
 EXAM = {
     "make_inputs",
     "make_human_edits",
@@ -61,10 +65,10 @@ def kit(ws):
 
 def claude(ws, model, usd=12, turns=150, effort="medium"):
     allow = ["Read", "Write", "Edit", "Glob", "Grep"] + [
-        f"Bash({b}:*)" for b in (str(PY), "ls", "cat", "head", "tail", "mkdir", "cd", "echo", "wc", "cp", "sed", "grep")
+        f"Bash({b}:*)" for b in (PY, "ls", "cat", "head", "tail", "mkdir", "cd", "echo", "wc", "cp", "sed", "grep")
     ]
     deny = [
-        f"{t}(//{str(R).lstrip('/')}/{d}/**)"
+        f"{t}(/{rooted(R)}/{d}/**)"
         for t in ("Read", "Edit", "Write")
         for d in ("checks", "cases", "docs", "tools", "edits", "work", "domains")
         if not Path(ws).is_relative_to(R / d)
@@ -123,16 +127,17 @@ def run(ws, model, prompt, tag, W, **limit):
     cmd, env = (claude if re.match("claude|opus|sonnet|haiku|fable", model) else codex)(ws, model, **limit)
     t0 = time.time()
     log = W / f"{tag}.jsonl"
-    with open(log, "w") as o, open(W / f"{tag}.err", "w") as e:
+    cmd[0] = shutil.which(cmd[0]) or cmd[0]  # Windows 上是 claude.cmd，只寫 claude 開不起來
+    with open(log, "w", encoding="utf-8") as o, open(W / f"{tag}.err", "w", encoding="utf-8") as e:
         try:
             rc = subprocess.run(
-                cmd, cwd=ws, input=prompt, text=True, stdout=o, stderr=e, env=env, timeout=3600
+                cmd, cwd=ws, input=prompt, encoding="utf-8", stdout=o, stderr=e, env=env, timeout=3600
             ).returncode
         except subprocess.TimeoutExpired:
             rc = "timeout"
     usd = turns = tok = None
     say = ""
-    for line in open(log):
+    for line in open(log, encoding="utf-8", errors="replace"):
         try:
             j = json.loads(line)
         except ValueError:
@@ -144,7 +149,7 @@ def run(ws, model, prompt, tag, W, **limit):
         if j.get("type") == "item.completed" and j.get("item", {}).get("type") == "agent_message":
             say = j["item"].get("text", "")
     m = dict(tag=tag, model=model, rc=rc, seconds=round(time.time() - t0), usd=usd, turns=turns, tokens=tok, reply=say)
-    (W / f"{tag}.meta.json").write_text(json.dumps(m, ensure_ascii=False, indent=1))
+    (W / f"{tag}.meta.json").write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     print(tag, rc, m["seconds"], "s", usd, flush=True)
 
 

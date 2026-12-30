@@ -59,7 +59,7 @@ def nice(r):
 
 
 def used(others, scales):
-    """這張圖紙有沒有人用：有視窗以外的東西，或有一個視窗的比例是人選的。"""
+    """這張圖紙有沒有人用：有視埠以外的東西，或有一個視埠的比例是人選的。"""
     return bool(others) or any(map(nice, scales))
 
 
@@ -118,6 +118,13 @@ def find(path):
     ]
 
 
+def idle(path):
+    """空的圖紙：有圖框，視埠卻什麼都沒照到。多半是拿舊圖來改，圖畫在模型空間，圖紙忘了刪。"""
+    from index import Index
+
+    return Index.open(path).meta.get("idle", []) if path else []
+
+
 def names(path):
     """這個檔有哪幾張，照順序：有人用的圖紙，加上模型空間裡的圖框。"""
     from index import Index
@@ -148,8 +155,10 @@ def lay_out(doc, path=None, got=None, drop=True):
     """在記憶體裡排好。回傳 {圖名: 那一張}，只有圖框在模型空間的；都排好圖紙的回傳 {}。沒有人用的圖紙拿掉（drop）。"""
     open_tables(doc)
     names = [n for n in doc.layout_names_in_taborder() if n != "Model"]
-    keep = []
+    keep, empty = [], idle(path)
     for n in names:
+        if n in empty:
+            continue
         lay = doc.paperspace(n)
         metric(lay)
         V = [v.dxf for v in lay.query("VIEWPORT") if v.dxf.id != 1 and v.dxf.view_height]

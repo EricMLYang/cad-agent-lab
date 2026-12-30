@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np, shapely
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import heed, literal
+import about, heed, literal
 from han import trad
 from ledger import typable
 from names import (
@@ -50,6 +50,7 @@ from names import (
     write,
 )
 from pages import short
+from records import swap_in, wording
 
 CAD, PIC = (".dxf", ".dwg"), (".png", ".jpg", ".jpeg", ".webp", ".heic", ".bmp", ".tif", ".tiff")
 TEXTS = ("TEXT", "MTEXT", "ATTRIB", "DIMENSION", "MULTILEADER", "LEADER", "TABLE")
@@ -248,7 +249,7 @@ VAGUE = r"(?:大|小|長|短|高|低|寬|窄|深|淺|多|少|厚|薄|粗|細|密
 def hear(say, known=lambda s: False):
     """一句話先聽個大概：改、加、刪、照，舊的和新的是什麼。拿不準的留空，不要硬猜。
     known(一段字) 說圖上是不是本來就這樣寫：「挖深2.0m」是圖上的字，不是要他再加深 2 公尺；「20cm級配」的 20 也不是新的數字。"""
-    t = literal.quotes(trad(say))
+    t = heed.metric(literal.quotes(trad(say)))
     o = re.sub(
         r"「[^」]*」", "「」", t
     )  # 引號裡面是圖上的字，不是他要我們做的事：「旁邊加註「可改作書房」」是加，不是改
@@ -266,6 +267,10 @@ def hear(say, known=lambda s: False):
             "down": m[1] in ("降", "降低", "下降", "調低", "縮小", "縮短", "減少", "減小", "改窄", "改短"),
             "deep": m[1] in ("加深", "挖深"),
         }
+    elif (d := heed.shift(t)) and not known(d["said"]):  # 「往右移 2 公尺」
+        return out | {"kind": "改", "shift": d}
+    elif (d := heed.step(t)) and not known(d["said"]):  # 「再低 5 公分」
+        out |= {"kind": "改", **d}
     elif m := re.search(rf"({X}){M}\s*(?:{SAME})\s*({X}){M}", t, re.I):
         out |= {"was": bare(m[1]), "to": bare(m[3])} | ({"unit": m[4].lower()} if m[4] else {})
         if re.fullmatch(r"[A-Za-z]{1,3}-?\d{1,3}", out["was"]) and re.fullmatch(rf"[φΦ⌀]?{NUM}.*", out["to"]):
@@ -586,16 +591,24 @@ def homes(R, rows):
 
 
 # ---- 一筆 → 指的是誰、要變成什麼 ----
-core = lambda q: heed.follow(q.get("say", ""))[0]
+def core(q, told=False):
+    """拿掉「連動的一起改」「坡度不變」以後，他要改的那一句。told 是他本來怎麼說的（「其他的照這樣」）。"""
+    say = heed.follow(told and q.get("told") or q.get("say", ""))[0]
+    return heed.hold(say, lambda w: next((k for k in q.get("keep", []) if w in k["say"]), None))[0]
 
 
 def settle(R, q):
     """q 是收進來的一筆。補上 sheet、box、ents、kind、was、to、do（照這樣換字）、ask。程式猜的，看過的人說了算。"""
     say, q["follow"] = heed.follow(q.get("say", ""))  # 「連動的一起改」不是在說改哪裡，另外記
+    say, q["keep"] = heed.hold(say, lambda w: about.held(R, w))  # 「坡度不變」也不是，是改的時候要守住的
     tight = lambda s: re.sub(r"\s", "", clean(trad(s))).casefold()
     h = hear(say, lambda s: any(tight(s) in tight(x) for _, x in literal.lines(R)))
     free = not (q.get("area") or q.get("line") or q.get("point") or q.get("ents") or q.get("like"))
     E = literal.exact(R, say) if say and free else None  # 照著圖上整行字唸的
+    q |= {"ask": "", "opts": [], "do": [], "thing": "", "also": {}, "else": [], "rest": []}
+    [q.pop(k, None) for k in ("set", "many", "via", "held", "move", "turn")]
+    G = about.find(R, q, h, say) if say and free else None  # 搬東西、「W4 改成 W1 那種」、「主臥的窗」
+    E = None if G else E
     part = re.split(LIKEWISE, clean(trad(say)), maxsplit=1) if not E or re.search(LIKEWISE, E["rest"]) else []
     if E and not E["value"]:
         h |= {"kind": "改", "was": "", "to": ""}
@@ -612,12 +625,10 @@ def settle(R, q):
     if not E and not q["to"] and "step" not in h and q["kind"] in ("改", "", "問") and (two := swapped(R, say)):
         q["kind"], q["was"], q["to"] = h["kind"], h["was"], h["to"] = "改", *two
         say = f"{re.sub('|'.join(map(re.escape, two)), ' ', re.split(LIKEWISE, say)[0])} {two[0]} 改成 {two[1]}"
-    q |= {"ask": "", "opts": [], "do": [], "thing": "", "also": {}, "else": [], "rest": []}
     q |= {"all": h["all"], "unit": h.get("unit", "")}
-    [q.pop(k, None) for k in ("set", "many", "via")]
     S = sheet(R, q["sheet"]) if q.get("sheet") else None
     I, T = [], []
-    said = literal.split(say) if q["kind"] in ("改", "") and not q.get("like") else None
+    said = literal.split(say) if q["kind"] in ("改", "") and not q.get("like") and not G else None
     lit = bool(said and said[1] and not literal.plain(said[1]))  # 要變成的不是單單一個數字：照字面換
     on = lambda: [sheet(R, sh) for sh in told_sheets(R, E["rest"] if E else say)]
     weak = E if E and E["value"] else None  # 「電氣室 改成 G.05」：先當成量去找，都找不到才問是不是要換這幾個字
@@ -685,6 +696,8 @@ def settle(R, q):
                 for o, (a, b) in zip(q["opts"], two):
                     o |= {"was": a, "to": b, "say": f"「{a}」→「{b}」"}
                 q["ask"], q["was"], q["to"] = "有兩種讀法，要換成哪一種？", "", ""
+    elif G:
+        S, I = G
     elif L := slopes(R, say):
         q["opts"] = [
             option(R, s.name, I, what=o["say"]) | {k: o[k] for k in ("say", "ents", "was", "to") if k in o}
@@ -775,7 +788,11 @@ def settle(R, q):
         q["what"] = []
         return q
     q["sheet"] = S.name
-    t = [i for i in I if S.rows[i][0]["text"] and S.rows[i][0]["kind"] in TEXTS]
+    if h.get("shift"):
+        about.plan(R, q, h, S, I)
+    t = [
+        i for i in I if S.rows[i][0]["text"] and S.rows[i][0]["kind"] in TEXTS and not (q.get("move") or q.get("turn"))
+    ]
     if (
         (lit or say and not said and not q["to"])
         and t
@@ -898,6 +915,7 @@ def settle(R, q):
         q["also"] = {KIN: K} if (K := [t for t in L if t not in q["ents"]]) else {}
     if not I and q["kind"] not in ("加", "照", "問") and not q["ask"]:
         q["ask"] = "這個位置沒有東西，是指旁邊的哪一個？"
+    about.spare(R, q)
     unsaid(R, q, S, I, T[0] if len(T) == 1 else None, h)
     return q
 
@@ -934,7 +952,7 @@ def match_(R, q, S, I, say):
 
 def unsaid(R, q, S, I, T, h):
     """要直接動手的，他說的每一個字都要用到；沒用到的記在 rest，那一件就不能直接改。"""
-    say = heed.follow(q.get("told") or q.get("say", ""))[0]
+    say = core(q, told=True)
     if not say or q["ask"] or not S or not (q["do"] or q.get("set") or q["kind"] == "刪" and q["ents"]):
         return
     tags = list(dict.fromkeys([*(d[0] for d in q["do"]), *(d[0] for d in q.get("set", [])), *q["ents"]]))
@@ -1173,7 +1191,7 @@ def change(R, q, h, S, I, t, T):
             T = (said or [fits[0][1]])[0]
     if T:
         q["thing"] = f"{T['node']} {T['name']}".strip()
-        for s in T["src"]:
+        for s in [*T["src"], *about.more(R, T)]:
             old, neu = write(T, s, h)
             if neu is not None and neu != old:
                 q["do"].append(["#" + s[0], old, neu])
@@ -1252,7 +1270,7 @@ def elsewhere(R, q):
     if not (m and first):
         return {}
     num, own = m[0], f"{q.get('thing', '')} {clean(trad(first['text']))}"
-    if re.fullmatch(rf"[\s\d.φΦ⌀±+-]*", own) and (c := cell(R, first)):  # 表格裡只有數字的那一格：名字在列名
+    if re.fullmatch(r"[\s\d.φΦ⌀±+-]*", own) and (c := cell(R, first)):  # 表格裡只有數字的那一格：名字在列名
         own += " " + " ".join(c)
     B = {w for w in re.findall(NAME, own) if not re.fullmatch(BARE, w)}
     kin = []
@@ -1357,7 +1375,7 @@ def beside(S, i):
     best = None
     for j, (r, _) in enumerate(S.rows):
         t = " ".join((r["text"] or "").split())
-        if j == i or r["kind"] not in WORD or not 1 < len(t) <= 12 or re.fullmatch(rf"[\s\d.:/+-]+", t):
+        if j == i or r["kind"] not in WORD or not 1 < len(t) <= 12 or re.fullmatch(r"[\s\d.:/+-]+", t):
             continue
         d = float(np.hypot(*(np.maximum(0, np.maximum(S.box[j][:2] - c, c - S.box[j][2:])))))
         if d < 40 and (best is None or d < best[0]):
@@ -1680,7 +1698,7 @@ def from_cad(f, R, path):
     shapes, words, used = [], [], set()
 
     def paper(r):
-        """畫在哪一張圖紙上：一次換一個，用看得到它的那個視窗。"""
+        """畫在哪一張圖紙上：一次換一個，用看得到它的那個視埠。"""
         for sh in N.sheets:
             S = sheet(N, sh)
             for i, (q, v) in enumerate(S.rows):
@@ -1705,7 +1723,7 @@ def from_cad(f, R, path):
     seen = [z for r in new if r["kind"] not in ("TEXT", "MTEXT", "MULTILEADER") and (z := paper(r))]
 
     def nearby(r):
-        """字寫在圖紙視窗外面、哪一張都照不到的：照他畫的圈所在的那一張換算，是在講旁邊那個圈。"""
+        """字寫在圖紙視埠外面、哪一張都照不到的：照他畫的圈所在的那一張換算，是在講旁邊那個圈。"""
         if r["x0"] is None or not seen:
             return None
         b, best = [r["x0"], r["y0"], r["x1"], r["y1"]], None
@@ -1955,14 +1973,10 @@ def tables(f):
             for i, b in enumerate(re.findall(r"<w:tbl>.*?</w:tbl>", t, re.S))
         ]
     if x in (".csv", ".tsv"):
-        t = f.read_text(encoding="utf-8-sig", errors="replace")
+        t = wording(f)
         return [("", [r for r in csv.reader(io.StringIO(t), delimiter="\t" if x == ".tsv" else ",")])]
     if x in (".md", ".txt"):
-        L = [
-            [c.strip() for c in l.strip().strip("|").split("|")]
-            for l in f.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-            if l.count("|") > 2
-        ]
+        L = [[c.strip() for c in l.strip().strip("|").split("|")] for l in wording(f).splitlines() if l.count("|") > 2]
         return [("", [r for r in L if not all(re.fullmatch(r":?-+:?", c) for c in r)])] if L else []
     return []
 
@@ -2240,7 +2254,9 @@ class List:
 
     def save(s):
         d = {"base": s.base, "items": s.items, "his": s.his, "files": s.files}
-        s.f.write_text(json.dumps(d, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        t = s.f.with_name(s.f.name + ".new")
+        t.write_text(json.dumps(d, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        swap_in(t, s.f)
 
     def __getitem__(s, n):
         q = next((q for q in s.items if q["n"] == n), None)
@@ -2346,7 +2362,7 @@ def take(path, things, R=None, by="", want=None, pair=None):
                         note.append(
                             f"{p.name} 裡除了註記，他還自己改了 {n} 個物件："
                             + "；".join(list(his["say"].values())[:3])
-                            + f"。要收進來用 python cad.py merge，或照他改的那一處，其他的也改"
+                            + "。要收進來用 python cad.py merge，或照他改的那一處，其他的也改"
                         )
                 except Other:
                     ref.append(p)
@@ -2354,7 +2370,7 @@ def take(path, things, R=None, by="", want=None, pair=None):
             elif x in (".xlsx", ".docx", ".csv", ".tsv", ".md"):
                 got = from_table(p, R)
             elif x == ".txt":
-                t = p.read_text(encoding="utf-8-sig", errors="replace")
+                t = wording(p)
                 got = (
                     once(L, t, R, p.name, note)
                     if "審圖回覆" in t
@@ -2620,6 +2636,8 @@ def check(path, L, R=None, c=None):
                 ok = bool(T) and all(map(fits, T))
             elif q["kind"] == "刪":
                 ok = bool(hit) and all(h in c["deleted"] for h in hit)
+            if q.get("move") and hit:  # 他說搬多少，圖上就要動多少
+                ok = moved(old, R, q, hit)
             if q.get("since") == sha:  # 他說不對、重講了，圖還是那時候的樣子：前面改的不算
                 own |= {*hit, *also, *near}
                 hit, also, near, ok = [], [], [], None
@@ -2636,6 +2654,11 @@ def check(path, L, R=None, c=None):
             }
             own |= {*hit, *also, *near}
         loose = [h for h in (*c["changed"], *c["deleted"], *c["added"]) if h not in own]
+        if any(q.get("keep") for q in L.items if open_(q)):
+            A = Reader(old, quiet=True)
+            for q in L.items:
+                if open_(q) and q.get("keep") and (d := out[q["n"]]) and (d["hit"] or d["near"]):
+                    d["broke"] = about.broken(A, R, q, [*d["hit"], *d["near"]], d["also"], loose)
         return {
             "items": out,
             "loose": loose,
@@ -2644,10 +2667,25 @@ def check(path, L, R=None, c=None):
         }
 
 
+def moved(old, R, q, hit):
+    """搬的那一個，前後差的是不是他說的那麼多。"""
+    from read import Reader
+
+    A, d = Reader(old, quiet=True), q["move"]
+    for h in hit:
+        a, b = (next(iter(X.tagged(h.split("/")[-1])), None) for X in (A, R))
+        if a and b and a["x"] is not None and b["x"] is not None and "#" + h.split("/")[-1] in q["ents"]:
+            dx, dy = ((b[k] - a[k]) * (R.k or 1) for k in ("x", "y"))
+            return abs(dx - d["dx"]) < 1e-3 and abs(dy - d["dy"]) < 1e-3
+    return None
+
+
 # ---- 怎麼說 ----
 def mean(q):
     """我懂的是這樣，一句話。"""
     at = short(q["sheet"]) if q.get("sheet") else ""
+    if q.get("topic") and not any(q.get(x) for x in ("do", "move", "turn")):
+        return f"照他的回答做：「{q['say'][:80]}」"
     k, n = q.get("kind"), len(q.get("ents", []))
     if q["how"] == "他改好一處":
         d, s = q.get("do", []), q.get("set", [])
@@ -2689,13 +2727,19 @@ def mean(q):
         return f"{at} 這裡照{'「' + q['like']['say'] + '」' if q.get('like') else '他說的那個'}做"
     if k == "問":
         return f"他問的是 {at} 的{w or '這裡'}，要回答"
+    if q.get("move"):
+        return f"{at} 的 {q['move'].get('who') or w or '東西'} {q['move']['say']}"
+    if t := q.get("turn"):
+        return f"{t['n']} 個 {t['from']} 換成 {t['to']} 那種：" + "、".join(
+            f"{k} {a or '沒寫'}→{b or '沒寫'}" for k, a, b in t["diff"][:6]
+        )
     if k == "改":
         like = f"，照{q['like']['say']} 那樣" if q.get("like") else ""
         return f"{at} 的{w or '這裡'}要改" + (f"成「{q['to']}」" if q.get("to") else "") + like
     return f"{at} 這個地方：{w}"
 
 
-def tell(L, D=None, new=None, note=()):
+def tell(L, D=None, new=None, note=(), R=None):
     N = L.items
     ask = [q for q in N if open_(q) and q["ask"]]
     out = [
@@ -2713,6 +2757,8 @@ def tell(L, D=None, new=None, note=()):
             continue
         head = "不改" if q.get("no") else "重複" if q.get("same") else "？" if q["ask"] else q["kind"] or "看"
         out.append(f"\n{q['n']}. {head}｜{mean(q)}")
+        if q.get("topic"):
+            out.append(f"   題目：{q['topic'][:120]}")
         if q.get("say"):
             out.append(f"   他說：「{q['say'][:120]}」（{src}）")
         else:
@@ -2731,6 +2777,24 @@ def tell(L, D=None, new=None, note=()):
         if q["ask"]:
             out.append(f"   **要問**：{q['ask']}")
             out += [f"      {chr(65 + i)}. {o['say']}　{o['ents'][0]}" for i, o in enumerate(q["opts"])]
+        for K in q.get("keep", []):
+            what = (
+                "照這句避開了 " + "、".join(q["held"][:6])
+                if q.get("held") and (K.get("sheets") or K.get("figs"))
+                else "改完會對有沒有守住"
+            )
+            out.append(f"   他說「{K['say']}」：{what}")
+        if (m := q.get("move")) and not s:
+            out.append(
+                "   搬法："
+                + (
+                    m["how"] + "，寫進 edit。框到的線頭、引線、標註會一起走；接著的長度、坡度、坐標表要跟著對"
+                    if m.get("how")
+                    else "指到的不只一個，框起來用 stretch 搬"
+                )
+            )
+        if q.get("turn") and not s:
+            out.append("   圖形、代號、數量表都要跟著換")
         if q.get("rest"):
             out.append(
                 f"   **他還說了{'、'.join(f'「{x}」' for x in q['rest'])}，程式沒有用到**：看過再動手，--do 不會直接改"
@@ -2758,6 +2822,9 @@ def tell(L, D=None, new=None, note=()):
                 + (f"，連動 {len(s['also'])} 個" if s["also"] else "")
                 + ("　✓ 跟他說的一樣" if s["ok"] else "　**改了，但跟他說的不一樣**" if s["ok"] is False else "")
             )
+            out += [f"   **{x}**" for x in s.get("broke", [])[:8]]
+            if did and q.get("keep") and not s.get("broke"):
+                out.append("   他說不能動的，對過都沒動")
         if q.get("follow"):
             w = "、".join(f"「{x}」" for x in q["follow"])
             out.append(
@@ -2769,6 +2836,19 @@ def tell(L, D=None, new=None, note=()):
                 if s and (s["hit"] or s["near"])
                 else f"   他說{w}：先改這幾處，再看 edit 列的舊數字、check 的新毛病，一起改"
             )
+        if (
+            R
+            and not (s and (s["hit"] or s["near"]))
+            and (
+                q["ask"]
+                or q.get("rest")
+                or q.get("keep")
+                or q.get("follow")
+                or not q.get("do")
+                and q["kind"] in ("改", "問", "")
+            )
+        ):
+            out += about.cards(R, q)
     if D:
         todo = [
             q["n"]
@@ -2804,6 +2884,8 @@ def asks(L, D=None):
         src = "，".join(dict.fromkeys(x for x in (q.get("by"), q["how"], q.get("file"), q.get("at")) if x))
         twin = [o["n"] for o in L.items if o.get("same") == q["n"]]
         facts = [f"交代的原話：「{q['say'][:160]}」（{src}）"] if q.get("say") else [f"沒有寫字（{src}）"]
+        if q.get("topic"):
+            facts.append(f"那時候問的是：{q['topic']}")
         if twin:
             facts.append(f"同一件事講了 {len(twin) + 1} 次，併成這一題")
         it = {
@@ -2819,7 +2901,13 @@ def asks(L, D=None):
         if q.get("no"):
             it |= {"q": f"{mean(q)}：沒有照改，{q['no']}。可以嗎？", "answers": [[KEEP, 0], [STILL, 1]]}
         elif did:
-            bad = s["ok"] is False or s["left"]
+            more = q.get("rest") and not s["also"] and not s["near"]  # 話還有一半，看不出來做了沒
+            bad = s["ok"] is False or s["left"] or more
+            if q.get("rest"):
+                facts.append(
+                    f"還說了{'、'.join(f'「{x}」' for x in q['rest'])}："
+                    + ("**圖上看不出來做了沒有**" if more else "另外改的那幾處就是")
+                )
             if s["also"]:
                 facts.append(f"跟著改的還有 {len(s['also'])} 處")
             elif q.get("follow"):
@@ -2850,7 +2938,8 @@ def asks(L, D=None):
                 facts.append(f"還有 {more} 處也在講同一樣東西，寫的是舊的數字，會一起看要不要改")
             if q.get("rest"):
                 facts.append(f"還不確定{'、'.join(f'「{x}」' for x in q['rest'])}要怎麼做，不對的話請寫在下面")
-            it |= {"q": f"我懂的是：{mean(q)}。對嗎？", "todo": True, "answers": [[YES, 0], [NOT, 1], [LATER, 0]]}
+            say = f"還沒有改到：「{q['say'][:80]}」。照這樣做嗎？" if q.get("topic") else f"我懂的是：{mean(q)}。對嗎？"
+            it |= {"q": say, "todo": True, "answers": [[YES, 0], [NOT, 1], [LATER, 0]]}
         out.append(it)
     return out
 
@@ -2907,6 +2996,66 @@ def answer(path, p, r, R=None):
         elif a["flag"]:
             out.append(f"{n}：他說不對，但沒寫要怎樣，**要問清楚**")
     L.save()
+    return out
+
+
+NOHOW = {  # 按了等於還沒說要怎麼做的答案
+    *("要改", "有問題", "不對", "不行", "有", "不夠", "還缺", "沒算到", "要跟著改", "要一起改"),
+}
+
+
+def decided(path, p, r, R=None):
+    """審圖頁上回答要改的題目，也是交辦：一題一件，改完才對得起來，下一頁也看得到改了沒。他後來改口說不用改，那一件就收掉。
+    回傳每一件怎麼了，一件一行。交辦的那幾題歸 answer 管，標在圖上的歸 take 管。"""
+    import ledger
+
+    L, out, when = List(path), [], {"by": r["by"], "time": now()}
+    for it in p["items"]:
+        a = r["answers"].get(str(it["id"]))
+        if it.get("told") or not a or "標在圖上" in a["a"]:
+            continue
+        note, k = a["note"].strip(), ledger.key(it)
+        want = a["flag"] or it.get("type") == "意見" and note not in ("", "沒有")
+        old = next((q for q in reversed(L.items) if q.get("qkey") == k and open_(q)), None)
+        if not want:
+            if old and a["a"] and not ledger.unsure(a["a"]):
+                old |= {"no": f"後來回答「{a['a']}」", "done": when}
+                out.append(f"第 {old['n']} 件：{r['by'] or '他'}後來說「{a['a']}」，不用做了")
+            continue
+        bare = not a["a"] or a["a"] in NOHOW
+        say = "，".join(x for x in ("" if bare and note else a["a"], note) if x)
+        if old and old["say"] == say:
+            continue
+        if not R:
+            from read import Reader
+
+            R = Reader(path, quiet=True)
+        q = {"how": "審圖頁", "file": "", "at": f"第 {it['id']} 題", "by": r["by"], "time": now(), "say": say}
+        q |= {"topic": it["q"], "tkind": it["kind"], "qkey": k}
+        settle(R, q)
+        if q["ask"] and not (bare and not note):
+            q |= {"ask": "", "opts": []}  # 要改什麼他說了，在哪裡題目上有寫，不用再問他一次
+        if bare and not note and it.get("type") != "改動":
+            q |= {"ask": f"他說「{a['a']}」，沒有說要改成怎樣", "opts": [], "ents": [], "do": [], "also": {}}
+        if it.get("line"):  # 待決定那一欄的字自己也會被找到，那不是要改的東西
+            here = "#" + it["line"][1]
+            q["what"] = [w for e, w in zip(q["ents"], q.get("what", [])) if e != here]
+            q["ents"] = [e for e in q["ents"] if e != here]
+            q["do"] = [d for d in q.get("do", []) if d[0] != here]
+        if not q["ents"] and it.get("at"):
+            q |= {"sheet": it["sheet"], "box": it["at"], "what": []}
+        if old:
+            q |= {"n": old["n"], "before": [*old.get("before", []), old["say"]]}
+            L.items[L.items.index(old)] = q
+        else:
+            if not any(map(open_, L.items)):
+                L.base = keep(path)
+            q["n"] = max((o["n"] for o in L.items), default=0) + 1
+            twice(q, L.items)
+            L.items.append(q)
+        out.append(f"第 {q['n']} 件（第 {it['id']} 題）：{mean(q)}" + (f"　**要問**：{q['ask']}" if q["ask"] else ""))
+    if out:
+        L.save()
     return out
 
 
@@ -3099,7 +3248,7 @@ def main(argv=None):
     elif not L.items:
         print(f"還沒有人交代要改什麼。收進來：python cad.py marks {typable(a.dxf)} 回來的檔，或直接打一句話")
     else:
-        print(tell(L, D, new, note))
+        print(tell(L, D, new, note, R))
     return 1 if any(open_(q) and q["ask"] for q in L.items) or D and D["loose"] else 0
 
 

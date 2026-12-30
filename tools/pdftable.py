@@ -7,6 +7,7 @@ PDF 只有「哪個字印在哪裡」，沒有表格。做法：
 
 import html, re, subprocess
 
+import outfit  # noqa: F401　.cad/ 裡補的 poppler 才找得到
 from names import clean
 
 HEAD = r"^(?:項\s*次|編\s*號|圖\s*號|圖\s*名|頁\s*次|位\s*置|.{0,4}意\s*見|說\s*明|內\s*容|.{0,4}建\s*議|回\s*覆.{0,4}|答\s*覆.{0,4}|辦\s*理.{0,4}|處\s*理.{0,4}|.{0,4}委\s*員|單\s*位|no\.?|item|sheet.{0,8}|drawing.{0,8}|(?:\w+ )?comments?|remarks?|description|(?:\w+ )?response|reply|status|reviewer)$"

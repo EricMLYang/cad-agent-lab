@@ -1,4 +1,4 @@
-"""零件庫的測試：故意排得很擠的一張圖，字不能互相壓、不能被線穿過、不能超出視窗；尺寸、標高、縱斷面的位置要對。"""
+"""零件庫的測試：故意排得很擠的一張圖，字不能互相壓、不能被線穿過、不能超出視埠；尺寸、標高、縱斷面的位置要對。"""
 
 import sys, tempfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
@@ -94,7 +94,7 @@ say(
         or c["text_hidden"]
         or c["text_below_2mm"]
     ),
-    "很擠的圖：字不互壓、不被線穿、不超出視窗",
+    "很擠的圖：字不互壓、不被線穿、不超出視埠",
     {k: v for k, v in c.items() if k.startswith(("text", "audit")) and v},
 )
 d = ezdxf.readfile(T / "k.dxf")
@@ -125,7 +125,7 @@ vs = {n: [q for q in d.paperspace(n).query("VIEWPORT") if q.dxf.id != 1] for n i
 say(
     "G-TEXT-A" not in vs["T-01 很擠的一張"][0].frozen_layers
     and all("G-TEXT-A" in q.frozen_layers for q in vs[f"T-02 {long}"]),
-    "視窗自己的字，別的視窗看不到",
+    "視埠自己的字，別的視埠看不到",
 )
 a = next(a for q in d.paperspace(f"T-02 {long}").query("INSERT") for a in q.attribs if a.dxf.tag == "圖名")
 say(2.5 <= a.dxf.height < 4 and wid(long) * a.dxf.height <= 86, "圖名太長會縮小，不壓到圖號", f"{a.dxf.height:.2f} mm")

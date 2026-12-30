@@ -1,9 +1,7 @@
-"""轉圖程式的測試：已知的虛線、線寬和文字遮罩，從 PNG 量回來。1:100 的視窗，模型單位公尺，A3。"""
+"""轉圖程式的測試：已知的虛線、線寬和文字遮罩，從 PNG 量回來。1:100 的視埠，模型單位公尺，A3。"""
 
 import re, sys, tempfile, ezdxf, numpy as np
-import tidy  # noqa: F401  暫存的東西跑完自己收
-from concurrent.futures import ProcessPoolExecutor
-from multiprocessing import get_context
+import tidy  # 暫存的東西跑完自己收
 from pathlib import Path
 from PIL import Image
 from ezdxf.math import Vec2
@@ -44,7 +42,7 @@ def runs(row):
 
 
 ok = n = 0
-pool = ProcessPoolExecutor(5, mp_context=get_context("fork"))
+pool = tidy.pool(5)
 shot = lambda f, dpi=150, **k: pool.submit(pv.render, f, T / f"out_{f.stem}", dpi, **k)  # 先全部送去轉，再一張一張量
 CASES = ((1, 1, (2, 1)), (0, 0.1, (2, 1)), (0, 0.2, (4, 2)), (1, 2, (4, 2)))
 big = [shot(make(ps, lt), DPI) for ps, lt, _ in CASES]
@@ -52,7 +50,7 @@ pdf = pool.submit(pv.render, R / "cases/02_channel/opus56_r2/output.dxf", T / "p
 
 
 def block(how, nest=False):
-    """圖塊所在的圖層：凍結（整張圖，或只在這個視窗）整塊看不到；只是關閉，塊裡別層的線還在。巢狀的也一樣。"""
+    """圖塊所在的圖層：凍結（整張圖，或只在這個視埠）整塊看不到；只是關閉，塊裡別層的線還在。巢狀的也一樣。"""
     d = ezdxf.new("R2018", setup=True)
     d.header["$INSUNITS"] = 6
     F = d.layers.add("F")
@@ -64,7 +62,7 @@ def block(how, nest=False):
     p.page_setup((420, 297), margins=(0, 0, 0, 0), units="mm")
     [p.delete_entity(v) for v in list(p.query("VIEWPORT")) if v.dxf.id != 1]
     v = p.add_viewport(center=(210, 148.5), size=(400, 280), view_center_point=(20, 14), view_height=28)
-    {"視窗凍結": lambda: setattr(v, "frozen_layers", ["F"]), "整張凍結": F.freeze, "關閉": F.off, "開著": lambda: 0}[
+    {"視埠凍結": lambda: setattr(v, "frozen_layers", ["F"]), "整張凍結": F.freeze, "關閉": F.off, "開著": lambda: 0}[
         how
     ]()
     f = T / f"b_{how}{int(nest)}.dxf"
@@ -72,7 +70,7 @@ def block(how, nest=False):
     return shot(f, 100)
 
 
-BLOCKS = (("開著", 0, True), ("關閉", 0, True), ("視窗凍結", 0, False), ("整張凍結", 0, False), ("視窗凍結", 1, False))
+BLOCKS = (("開著", 0, True), ("關閉", 0, True), ("視埠凍結", 0, False), ("整張凍結", 0, False), ("視埠凍結", 1, False))
 small = [block(h, q) for h, q, _ in BLOCKS]
 for (ps, lt, want), job in zip(CASES, big):  # 紙上固定長度；或跟著圖的比例：0.1 公尺的倍率在 1:100 是 1 mm
     g = np.asarray(Image.open(job.result()[0]).convert("RGB")).min(axis=2) / 255.0
@@ -84,7 +82,7 @@ for (ps, lt, want), job in zip(CASES, big):  # 紙上固定長度；或跟著圖
     ok += good
     print(
         "OK " if good else "錯 ",
-        f"PSLTSCALE {ps} LTSCALE {lt}：視窗裡的虛線",
+        f"PSLTSCALE {ps} LTSCALE {lt}：視埠裡的虛線",
         f"畫 {np.median(a):.2f} 空 {np.median(b) if len(b) else 0:.2f} mm，應該 {want}，共 {len(a)} 段",
     )
     if ps == 1 and lt == 1:

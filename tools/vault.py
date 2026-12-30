@@ -18,7 +18,7 @@ import dxf_diff as dd
 import graft
 from graft import KEY, alike, forget, own
 from ledger import typable
-from records import LINKS, Dxf, lame, mend, numbered, parse, remap, sniff, sound
+from records import LINKS, Dxf, gone, lame, mend, numbered, parse, piped, rel, remap, sniff, sound, swap_in, wording
 
 CAD = {".dxf", ".dwg"}
 HEAVY = 60e6  # 沒整理的超過這麼多，就讓 git 整理一次：99 MB 的圖存 13 版，整理前 129 MB，整理後 18 MB，花 7 秒
@@ -35,8 +35,8 @@ class Vault:
     def __init__(self, folder, make=False):
         self.asked = Path(folder)
         self.dir = domain.home(folder)  # 圖放在案子的子資料夾裡，也存在同一個案子的版本
-        q = subprocess.run(["git", "-C", str(self.dir), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-        top = Path(q.stdout.strip()).resolve() if q.returncode == 0 else None
+        q = subprocess.run(["git", "-C", str(self.dir), "rev-parse", "--show-toplevel"], capture_output=True)
+        top = Path(q.stdout.decode(errors="replace").strip()).resolve() if q.returncode == 0 else None
         if top == self.dir:
             return
         if top and subprocess.run(["git", "-C", str(top), "check-ignore", "-q", str(self.dir)]).returncode:
@@ -224,7 +224,7 @@ class Vault:
         if old and not D:
             return {"v": len(old), "nothing": True}
         r, self.pairs = {}, {}  # pairs：前後兩版和差別，提醒漏改的時候用
-        for f in D if old else [str(p.relative_to(self.dir)) for p in self.drawings()]:
+        for f in D if old else [rel(p, self.dir) for p in self.drawings()]:
             p = self.dir / f
             if p.suffix.lower() not in CAD:
                 continue
@@ -356,7 +356,7 @@ class Vault:
     def merge(self, theirs, base, name=None, by="agent", who="對方"):
         """對方拿 base 那一版去改，這邊也繼續改了。兩邊都改到的同一個物件會列出來，不會自己選。"""
         n, _ = self.rev(base)
-        name = name or self.which(n, theirs, self.asked)
+        name = Path(name).as_posix() if name else self.which(n, theirs, self.asked)
         new, d = apply(Dxf.open(self.dir / name), self.dxf(n, name), Dxf.open(theirs))
         if d["clash"]:
             return {"merge": name, "files": {name: d}, "stopped": True}
@@ -399,13 +399,17 @@ class Vault:
             r, L = R[-1][1:]
             by = r["by"]  # 照他在審圖頁上寫的
             t = led.tasks(next(p for p in L.pages if (p["ver"], p["q"]) == (r["ver"], r["q"])), r)
-            left = {k: len(t[k]) for k in ("要改", "標出來的", "看不出來", "沒回答") if t[k]}
+            left = {k: len(t[k]) for k in ("要改", "標出來的", "先問別人", "看不出來", "沒回答") if t[k]}
             left |= {"決定了要改圖的": len(D)} if (D := [q for q in t["決定"] if q["flag"]]) else {}
             if left:
                 raise Stop(
                     f"{by} 對 v{n} 的回覆還有" + "、".join(f"{k} {q} 件" for k, q in left.items()) + "，不能算核可"
                 )
-            words, where = f"審圖頁回覆，{len(t['確認'])} 件確認、{len(t['決定'])} 件決定", f"審查紀錄 {r['time']}"
+            fast = sum(q["bulk"] for k in ("確認", "決定") for q in t[k])
+            words = f"審圖頁回覆，{len(t['確認'])} 件確認、{len(t['決定'])} 件決定" + (
+                f"，其中 {fast} 件{led.FIRST}" if fast else ""
+            )
+            where = f"審查紀錄 {r['time']}"
         rec = {
             "v": n,
             "by": by,
@@ -423,7 +427,7 @@ class Vault:
 
         who = []
         for p in self.drawings():
-            f = str(p.relative_to(self.dir))
+            f = rel(p, self.dir)
             L = led.Ledger(p)
             for r in reversed(L.replies):
                 if r.get("ok"):
@@ -469,6 +473,36 @@ class Vault:
         }
 
 
+def rehearse(path):
+    """試改用的：圖、它用到的底圖、同案子的其他圖和設定，照原來的位置複製到暫存資料夾。回傳（資料夾, 原來的資料夾, 那一份圖）。"""
+    import after
+    from read import Reader
+
+    p = Path(path).resolve()
+    if not p.is_file():
+        raise FileNotFoundError(f"找不到 {path}")
+    f = domain.case(p.parent)
+    top = f.parent if f and p.is_relative_to(f.parent) else p.parent
+    t = Path(tempfile.mkdtemp())
+    want = {p: p.relative_to(top)}
+    for q in (p, *after.beside(p)):
+        want.setdefault(q, q.relative_to(top)) if q.is_relative_to(top) else 0
+        for x in Reader(q, quiet=True).m["xref"].values():
+            if x["file"] and (g := Path(x["file"]).resolve()).is_file():
+                for g in {g, *(g.with_suffix(s) for s in CAD if g.with_suffix(s).is_file())}:
+                    want.setdefault(
+                        g, g.relative_to(top) if g.is_relative_to(top) else q.relative_to(top).parent / g.name
+                    )
+    for d in {top, p.parent, *(top / n for n in ("需求", "input"))}:
+        for g in d.glob("*") if d.is_dir() else ():
+            if g.suffix.lower() in (".toml", ".json", ".md", ".csv", ".txt", ".py") and g.stat().st_size < 5e6:
+                want.setdefault(g, g.relative_to(top))
+    for g, to in want.items():
+        (t / to).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(g, t / to)
+    return t, top, t / want[p]
+
+
 def workcopy(path):
     """對方的原檔（DWG，或放在案子 需求/ 裡的）不改：複製一份到案子的資料夾，先存成第一版，改那一份。回傳（要改的檔, 要說的話）。"""
     p = Path(path).resolve()
@@ -478,7 +512,7 @@ def workcopy(path):
     if not d and p.suffix.lower() != ".dwg":
         return p, modern(p)
     to = (d or p.parent) / f"{p.stem}.dxf"
-    say = f"原圖 {p.relative_to(d or p.parent)}"
+    say = f"原圖 {rel(p, d or p.parent)}"
     if to.exists():
         try:
             L = [x for x in Vault(to.parent).log() if x["say"].startswith("原圖 ")]
@@ -571,13 +605,23 @@ def writable(p):
         )
 
 
+def opened(p):
+    """有人正在 AutoCAD 開著同名的圖（旁邊有 .dwl）：回傳他的名字，看不出來是誰就回「有人」；沒有是空的。
+    AutoCAD 當掉也會留下這個檔，所以只提醒，不擋。"""
+    f = Path(p).with_suffix(".dwl")
+    try:
+        return (wording(f).strip().split("\n")[0][:40] or "有人") if f.is_file() else ""
+    except OSError:  # 鎖著讀不到，那就是開著
+        return "有人"
+
+
 def write(p, b):
     """先寫到旁邊再換過去，寫到一半斷掉也不會壞。"""
     writable(p)
     p = Path(p)
     t = p.with_name(p.name + ".tmp")
     t.write_bytes(b)
-    os.replace(t, p)
+    swap_in(t, p)
 
 
 def home(e, doc):
@@ -631,6 +675,23 @@ def drop(doc, path):
     return go
 
 
+ALIKE = (("Øø⌀∅φΦ", "%%[cC]"), ("°", "%%[dD]"), ("±", "%%[pP]"), ("%", "%%%"))  # 同一個符號的幾種寫法
+
+
+def loose(t):
+    """一段字換成找它用的寫法：Ø、φ、%%C 是同一個符號，圖上寫哪一種都找得到。"""
+    same = {c: f"(?:{code}|[{signs}])" for signs, code in ALIKE for c in signs}
+    return "".join(same.get(c, re.escape(c)) for c in t)
+
+
+def as_drawn(new, was):
+    """換上去的字，符號照圖上那一處原本的寫法。"""
+    for signs, code in ALIKE if "%%" not in new else ():
+        if m := re.search(f"{code}|[{signs}]", was):
+            new = re.sub(f"[{signs}]", lambda _: m[0], new)
+    return new
+
+
 def swap(doc, path):
     """改圖的程式裡用的 swap("#8E3,#285", "22.72", "22.70")：這幾個物件上的字換掉，引線、屬性、多行文字都可以。
     哪一個上面沒有舊的字，就整個不算；22.7 不會換到 22.72 裡面的。"""
@@ -638,7 +699,7 @@ def swap(doc, path):
     def go(tags, old, new):
         rx = re.compile(
             (r"(?<!\d)(?<!\d\.)" if old[:1].isdigit() else "")
-            + re.escape(old)
+            + loose(old)
             + (r"(?!\d|\.\d)" if old[-1:].isdigit() else "")
         )
         n = 0
@@ -665,7 +726,7 @@ def swap(doc, path):
                     rf"(?<![\d(,])\d{{1,3}}(?:,\d{{3}})*,{re.escape(old)}", raw
                 ):
                     raise Stop(f"{tag} 上面的「{raw[:60]}」，{old} 是千分位後面的那一段，要整個數字一起寫，像 1,200")
-                s, m = rx.subn(lambda _: new, raw)
+                s, m = rx.subn(lambda m: as_drawn(new, m[0]), raw)
                 if m:
                     setattr(o, key, s)
                     k += m
@@ -939,7 +1000,7 @@ def edit(path, say, only=(), by="agent", save=True, strict=True, check=True, few
     if save:
         v = Vault(p.parent, make=True)
         x = v.save("開始改之前", by="自動", check=False)
-        if (c := x.get("files", {}).get(p.relative_to(v.dir).as_posix(), {})) and "changed" in c:
+        if (c := x.get("files", {}).get(rel(p, v.dir), {})) and "changed" in c:
             doc.before = {"v": x["v"], **{k: len(c[k]) for k in ("changed", "deleted", "added")}}
     only = [
         "#" + ",#".join(handle_of(h, doc, p) for h in re.split("[,、]", o)) if o.strip().startswith("#") else o
@@ -958,6 +1019,8 @@ def edit(path, say, only=(), by="agent", save=True, strict=True, check=True, few
     doc.change = (src, Dxf(b), c)
     try:
         doc.result = Vault(p.parent).save(say, by=by, only=only, check=check) if save else c
+        if save and (who := opened(p)):
+            doc.result["open"] = who
     except BaseException:
         write(p, before)
         raise  # 存版本失敗，圖也要回到原樣
@@ -1048,6 +1111,7 @@ def say_file(f, x, most=30):
         L.append(f"  **動到交代範圍以外的 {len(x['outside'])} 個**：" + "、".join(x["outside"][:12]))
     return (
         L
+        + [f"  **{w}**" for w in x.get("blind", [])]
         + [f"  **新的毛病** {w}" for w in x.get("worse", [])[:10]]
         + (
             [
@@ -1190,6 +1254,11 @@ def say(verb, r, most=30):
             f"\n  他多加的{'、'.join(f'「{i}」' for i in x['idle'][:8])}沒有東西在用，沒有帶過來"
             for x in (r.get("files", {}).values() if verb == "merge" else ())
             if x.get("idle")
+        )
+        + (
+            f"\n  **{r['open']} 正在 AutoCAD 開著這張圖**（旁邊有 .dwl）：他看到的還是舊的，一存檔就會蓋掉這次改的。請他先不要存，關掉再重開。AutoCAD 當掉也會留下這個檔，沒有人開著就不用管"
+            if r.get("open")
+            else ""
         )
     )
 
@@ -1393,6 +1462,67 @@ def do(C, q):
     }
 
 
+def before_after(doc, now, out):
+    """這次改的，改之前、改之後並排畫成一張。"""
+    import look_diff
+
+    was, _, c = doc.change
+    p = Path(now)
+    with tempfile.NamedTemporaryFile(dir=p.parent, prefix="~", suffix=".dxf", delete=False) as f:
+        f.write(was.data)  # 放在圖旁邊，底圖才找得到
+    try:
+        n, all_ = look_diff.show(f.name, p, c, out)
+    finally:
+        gone(f.name)
+    return (
+        f"前後對照圖：{out}" + (f"（改到 {all_} 個地方，畫了前 {n} 個）" if all_ > n else "")
+        if n
+        else "改到的東西在圖上看不到，沒有前後對照圖"
+    )
+
+
+def trial(q, argv):
+    """先試改給人看：整套在暫存的一份上做，原來的圖、版本紀錄都不動。"""
+    import contextlib, io, os, stat
+
+    p = Path(q.dxf).resolve()
+    pic = Path(q.pic or p.with_name(f"{p.stem}_試改.png")).resolve()
+    code = piped() if q.code == "-" else wording(q.code)
+    try:
+        t, top, to = rehearse(p)
+    except (FileNotFoundError, Stop, OSError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    o, e = io.StringIO(), io.StringIO()
+    try:
+        (t / "~改.py").write_text(code, encoding="utf-8")
+        skip = {"--try", q.dxf, q.code, q.pic, "--pic"}
+        more = [x for x in argv if x not in skip]
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
+            r = main_edit([str(to), str(t / "~改.py"), *more, "--pic", str(pic)])
+    finally:
+
+        def again(fn, f, _):  # git 的檔是唯讀的，Windows 要先改掉才刪得了
+            with contextlib.suppress(OSError):
+                os.chmod(f, stat.S_IWRITE)
+                fn(f)
+
+        shutil.rmtree(t, onexc=again)
+    back = lambda s: (
+        s.replace(json.dumps(str(t))[1:-1], json.dumps(str(top))[1:-1])
+        .replace(str(t), str(top))
+        .replace("~改.py", q.code)
+    )
+    if e.getvalue():
+        print(back(e.getvalue()).rstrip(), file=sys.stderr)
+    if q.json:
+        print(back(o.getvalue()).rstrip())
+    elif r != 2:
+        print(f"**試改，{p.name} 沒有動。真的改會這樣：**\n" + back(o.getvalue()).rstrip())
+        print("把對照圖和上面這幾件給他看，他點頭以後，拿掉 --try 再跑一次就是真的改。")
+    return r
+
+
 def main_edit(argv=None):
     """改圖：給一段 Python，做完才存，出錯或動到範圍外就整個不算。裡面可以用：
     swap("#8E3,#285", "22.72", "22.70")   這幾個物件上的字換掉，引線、屬性、多行文字都可以；有一個上面沒有舊的字就不算
@@ -1419,9 +1549,15 @@ def main_edit(argv=None):
     a.add_argument("--by", default="agent", metavar="誰", help="誰做的，不寫是 agent")
     a.add_argument("--loose", action="store_true", help="動到範圍外也存，但會列出來")
     a.add_argument("--fast", action="store_true", help="不查有沒有改出新的毛病")
+    a.add_argument(
+        "--try", dest="trial", action="store_true", help="先試改：原來的圖不動，看會動到什麼，出一張前後對照圖給他點頭"
+    )
+    a.add_argument("--pic", metavar="圖.png", help="出一張前後對照圖。--try 不寫就放在圖旁邊，叫 圖名_試改.png")
     a.add_argument("--all", action="store_true", help="全部列出來")
     a.add_argument("--json", action="store_true", help="給程式讀的")
     q = a.parse_args(argv)
+    if q.trial:
+        return trial(q, argv)
     import traceback, ezdxf, stretch
     from records import Bad
 
@@ -1431,7 +1567,7 @@ def main_edit(argv=None):
     name = "<標準輸入>" if q.code == "-" else q.code
     note = ""
     try:
-        text = sys.stdin.read() if q.code == "-" else Path(q.code).read_text(encoding="utf-8")
+        text = piped() if q.code == "-" else wording(q.code)
         code = compile(text, name, "exec")
         q.dxf, note = workcopy(q.dxf)
 
@@ -1476,6 +1612,11 @@ def main_edit(argv=None):
         )
         return 2
     r = doc.result
+    if q.pic:
+        try:
+            notes.append(before_after(doc, q.dxf, q.pic))
+        except Exception as e:
+            notes.append(f"**前後對照圖沒有畫成**：{type(e).__name__} {str(e)[:80]}")
     old, hit = [], []
     if b := doc.before:  # 上一版之後有人動過，可能是他在 AutoCAD 改的
         notes.insert(

@@ -147,7 +147,5 @@ for b in good:
 say(True, "檔尾多空行、開頭有註解的好檔不會誤擋")
 p = Dxf.open(R / "cases/04_site_drainage/opus56/output.dxf").xref_paths()
 say(p == {"ARCH": "base_arch.dwg", "B1F": "base_b1.dwg", "SURVEY": "base_survey.dwg"}, "外部參照的檔名", p)
-import shutil
 
-shutil.rmtree(T)
 print(f"{sum(r)}/{len(r)}")

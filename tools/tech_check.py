@@ -9,12 +9,15 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import outfit  # noqa: E402
+
 TODAY = date.today()
 
 
 def get(url):
     q = subprocess.run(
-        ["curl", "-sSfL", "--compressed", "-m", "40", url], capture_output=True, text=True
+        ["curl", "-sSfL", "--compressed", "-m", "40", url], capture_output=True, encoding="utf-8", errors="replace"
     )  # macOS 版 Python 沒有憑證，用系統的 curl
     if q.returncode:
         raise OSError(q.stderr.strip()[-60:])
@@ -22,9 +25,11 @@ def get(url):
 
 
 def run(*cmd):
-    if not shutil.which(cmd[0]):
+    if not (at := shutil.which(cmd[0])):
         return ""
-    q = subprocess.run(cmd, capture_output=True, text=True)
+    q = subprocess.run(
+        [at, *cmd[1:]], capture_output=True, encoding="utf-8", errors="replace"
+    )  # Windows 上是 claude.cmd，只寫 claude 開不起來
     m = re.search(r"\d+(\.\d+)+", q.stdout + q.stderr)
     return m[0] if m else ""
 
@@ -40,7 +45,9 @@ def pypi(name):
 
 
 def nuget(name):
-    have = re.search(rf'Include="{name}" Version="([^"]+)"', (ROOT / "tools/dwg_src/dwg.csproj").read_text())[1]
+    have = re.search(
+        rf'Include="{name}" Version="([^"]+)"', (ROOT / "tools/dwg_src/dwg.csproj").read_text(encoding="utf-8")
+    )[1]
     new = [
         v for v in get(f"https://api.nuget.org/v3-flatcontainer/{name.lower()}/index.json")["versions"] if "-" not in v
     ][-1]
@@ -58,10 +65,10 @@ def github(name, repo, *cmd):
 
 
 def pinned(name, repo, file):
-    """程式裡寫死版本的：看有沒有新版。"""
-    have = re.search(rf"{repo}/releases/download/v([\d.]+)/", (ROOT / file).read_text(encoding="utf-8"))[1]
+    """程式裡寫死版本的：看有沒有新版。有新版就改網址和指紋，兩個要一起改。"""
+    have = re.search(rf"{repo}/releases/download/([^/]+)/", (ROOT / file).read_text(encoding="utf-8"))[1]
     d = get(f"https://api.github.com/repos/{repo}/releases/latest")
-    return name, have, re.search(r"\d+(\.\d+)+", d["tag_name"])[0], d["published_at"][:10]
+    return name, have.removeprefix("v"), d["tag_name"].removeprefix("v"), d["published_at"][:10]
 
 
 def npm(name, pkg, *cmd):
@@ -88,12 +95,16 @@ def judge(have, new, day, end=""):
 
 
 def main():
-    net = run("dotnet", "--version")
+    net = outfit.runtime()[1]  # 真的拿來開別人的 DWG 的那一版，不是編程式的那一版
     jobs = [
         *[(pypi, n) for n in ("ezdxf", "matplotlib", "numpy", "scipy", "shapely", "pillow")],
         (nuget, "ACadSharp"),
         (github, "LibreDWG", "LibreDWG/libredwg", "dwg2dxf", "--version"),
         (pinned, "OpenCAD Studio", "HakanSeven12/OpenCADStudio", "tools/realcad.py"),
+        (pinned, "git（Windows 安裝檔下載的）", "git-for-windows/git", "tools/outfit.py"),
+        (pinned, "poppler（Windows 安裝檔下載的）", "oschwartz10612/poppler-windows", "tools/outfit.py"),
+        (pinned, "LibreDWG（Windows 安裝檔下載的）", "LibreDWG/libredwg", "tools/outfit.py"),
+        (pinned, "uv（安裝檔下載的）", "astral-sh/uv", "tools/setup/windows.cmd"),
         (github, "uv", "astral-sh/uv", "uv", "--version"),
         (github, "ruff", "astral-sh/ruff", "uvx", "ruff@latest", "--version"),
         (npm, "Claude Code", "@anthropic-ai/claude-code", "claude", "--version"),

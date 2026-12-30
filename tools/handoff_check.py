@@ -7,13 +7,15 @@ from collections import Counter
 from pathlib import Path
 import ezdxf
 import numpy as np, shapely
-from ezdxf import recover
+from ezdxf import const, recover
 from ezdxf.entities import DXFTagStorage
+from ezdxf.math import Vec3
 from ezdxf.path import make_path
 from ezdxf.tools.text import MTextContext, MTextParser, TokenType, plain_mtext
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
+from records import said
 import domain, pages
 
 
@@ -75,7 +77,7 @@ def hidden(e):
 
 
 def annotative(e):
-    """「可註解」的字和標註：同一個物件存了好幾種大小，CAD 照視窗的比例自己換。這裡只讀得到其中一種。"""
+    """「可註解」的字和標註：同一個物件存了好幾種大小，CAD 照視埠的比例自己換。這裡只讀得到其中一種。"""
     try:
         return e.has_extension_dict and "AcDbContextDataManager" in e.get_extension_dict().dictionary
     except Exception:
@@ -117,8 +119,29 @@ def pitch(s, style=1, factor=1.0):
     return (factor or 1) * (5 / 3 if style == 2 or not any(ord(c) > 0x2E7F for c in s) else 1.842)
 
 
+def drawn_at(doc):
+    """「可註解」的東西現在照哪個比例畫：模型裡的大小是紙上的幾倍（CANNOSCALE）。1:50、單位公尺的圖是 0.05。沒有設就是 1。"""
+    try:
+        name = doc.rootdict["AcDbVariableDictionary"]["CANNOSCALE"].dxf.value
+        for k, v in doc.rootdict["ACAD_SCALELIST"].items():
+            t = {c: x for tags in v.xtags.subclasses for c, x in tags}
+            if name in (k, t.get(300)):
+                return t[141] / t[140]
+    except (KeyError, AttributeError, ZeroDivisionError, const.DXFError):
+        pass
+    return 1
+
+
 def substitute(doc, font):
-    """換成這台電腦有的字型，行距「至少」的中文照真 CAD 撐開。轉圖和審圖頁都用這一個，看到的才會一樣。"""
+    """換成這台電腦有的字型，行距「至少」的中文照真 CAD 撐開，可註解的引線箭頭照現在的比例。轉圖和審圖頁都用這一個，看到的才會一樣。"""
+    k = drawn_at(doc)
+    for e in doc.query("LEADER"):
+        if (o := e.override()).get("dimscale") == 0 and k != 1:  # 0 是「照註解比例」，ezdxf 當成 1 倍，箭頭會大幾十倍
+            o["dimscale"] = k
+            o.commit()
+        P = [Vec3(p) for p in e.vertices[:2]]
+        if len(P) == 2 and P[0].distance(P[1]) < 2 * o.get("dimasz", 2.5) * (o.get("dimscale", 1) or 1):
+            e.dxf.has_arrowhead = 0  # 第一段比兩個箭頭短，AutoCAD 就不畫箭頭
     plain = lambda s: re.sub(r"\\[fF][^;]*;", "", s)
     for st in doc.styles:
         if not getattr(st, "is_shape_file", False):
@@ -135,18 +158,23 @@ def substitute(doc, font):
         m.default_content = plain(m.default_content)
 
 
+def times(e):
+    """量到的長度乘幾倍才是印的數字（DIMLFAC）。負的只管畫在圖紙上的標註，畫在模型裡的當作沒有乘。"""
+    k = e.override().get("dimlfac", 1) or 1
+    return k if k > 0 else -k if e.dxf.get("paperspace", 0) else 1
+
+
 def measured(e):
     """標註量到的數字；角度、算不出來的是 None。"""
     try:
         v = e.get_measurement()
-        return round(v * e.override().get("dimlfac", 1), 4) if isinstance(v, (int, float)) else None
+        return round(v * times(e), 4) if isinstance(v, (int, float)) else None
     except Exception:
         return None
 
 
-def stale(e):
-    """標註印出來的數字跟量到的對不上：回傳 (印的字, 量到的)，沒問題是 None。
-    CAD 打開時照存好的畫面印，不會重算，所以別的程式畫錯、或點被改過沒更新，印出來就是錯的。"""
+def printed(e):
+    """自己量長度的標註：(印的字, 裡面的數字, 量到的, 量到的可以差多少)。手打的、角度、上下限、呎吋的是 None。"""
     o = e.override().get
     if e.dimtype not in (0, 1, 3, 4) or e.dxf.get("text", "") not in ("", "<>") or o("dimlunit", 2) not in (2, 6):
         return None
@@ -157,7 +185,35 @@ def stale(e):
     s = " ".join(x.plain_text() for x in L)
     N = [abs(float(n.replace(",", "."))) for n in re.findall(r"\d+(?:[.,]\d+)?|(?<!\d)[.,]\d+", s)]
     tol = max(0.5 * 10 ** -o("dimdec", 2), (o("dimrnd", 0) or 0) / 2) * 1.02 + 1e-4
-    return None if not N or any(abs(n - abs(v)) <= tol for n in N) else (flat_line(s), v)
+    return (flat_line(s), N, v, tol) if N else None
+
+
+def stale(e):
+    """標註印出來的數字跟量到的對不上：回傳 (印的字, 量到的)，沒問題是 None。
+    CAD 打開時照存好的畫面印，不會重算，所以別的程式畫錯、或點被改過沒更新，印出來就是錯的。"""
+    q = printed(e)
+    return None if not q or any(abs(n - abs(q[2])) <= q[3] for n in q[1]) else (q[0], q[2])
+
+
+def coarse(e):
+    """小數位數不夠，四捨五入掉太多：0.3 印成 0、0.7 印成 1。差兩成以上才算。回傳 (印的字, 量到的, 標註樣式)，沒問題是 None。"""
+    q = printed(e)
+    if not q or stale(e) or not (v := abs(q[2])) or min(abs(n - v) for n in q[1]) <= 0.2 * v:
+        return None
+    return q[0], q[2], e.dxf.get("dimstyle", "")
+
+
+SCALE = re.compile(r"(N\s?\.?\s?T\s?\.?\s?S\b|[不未]按比例|無比例)|1\s*[:：/]\s*\d{1,4}(?!\d)", re.I)
+
+
+def unscaled(notes, p):
+    """這一點所在的小圖是不是寫了「N.T.S.」（不按比例）。notes 是 [(字, x, y)]；圖名和比例多半寫在圖的下面，所以往下找最近的。"""
+    L = [
+        (abs(x - p[0]) + (p[1] - y if y <= p[1] else 10 * (y - p[1])), not m[1])
+        for t, x, y in notes
+        if (m := SCALE.search(t))
+    ]
+    return bool(L) and not min(L)[1]
 
 
 MM = {1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000}  # 圖的一個單位是幾公釐
@@ -241,7 +297,7 @@ def words(e):
         r = math.radians(e.get_rotation())
         p = e.dxf.insert
     else:
-        s = e.dxf.text
+        s = said(e)
         h = H = e.dxf.height
         w = wide(s) * h * e.dxf.get("width", 1)
         r = math.radians(e.dxf.get("rotation", 0))
@@ -357,7 +413,7 @@ def on_line(S, g, tol):
 
 
 def facing(v):
-    """視窗轉過角度時（把斜的基地轉正），模型的點在視窗裡的位置。回傳（換算, 弧度, 視窗範圍）；範圍是換算以後的。"""
+    """視埠轉過角度時（把斜的基地轉正），模型的點在視埠裡的位置。回傳（換算, 弧度, 視埠範圍）；範圍是換算以後的。"""
     r = math.radians(v.dxf.get("view_twist_angle", 0))
     c, s = math.cos(r), math.sin(r)
     t = v.dxf.get("view_target_point", (0, 0, 0))
@@ -378,7 +434,7 @@ def seen_by(v, x, y):
 
 
 def vports(lay):
-    """（視窗, 比例, 看到模型的範圍）。轉過角度的視窗，範圍是正著框起來的，會大一點；要準就用 seen_by。"""
+    """（視埠, 比例, 看到模型的範圍）。轉過角度的視埠，範圍是正著框起來的，會大一點；要準就用 seen_by。"""
     for v in lay.query("VIEWPORT"):
         if v.dxf.id == 1 or not v.dxf.view_height:
             continue
@@ -390,7 +446,7 @@ def vports(lay):
 
 
 def turned(m, v):
-    """把模型的字和線換成視窗看到的方向，後面就能當作沒轉過來比。"""
+    """把模型的字和線換成視埠看到的方向，後面就能當作沒轉過來比。"""
     f, r, w = facing(v)
     T, G = m
     g = lambda b: (*f(*b[:2]), *b[2:4], b[4] + r)
@@ -402,7 +458,7 @@ def turned(m, v):
 
 
 class Ready:
-    """一個視窗要看的字和線，先算好各在哪裡。凍結的圖層一樣的視窗共用一份，大圖才不會每個視窗都重算整張。"""
+    """一個視埠要看的字和線，先算好各在哪裡。凍結的圖層一樣的視埠共用一份，大圖才不會每個視埠都重算整張。"""
 
     def __init__(s, T, G):
         s.T, s.G = T, [g for g in G if g[0] != "G-REVC"]  # 修訂雲形本來就會跨過別的東西，不算
@@ -417,7 +473,7 @@ class Ready:
                 s.sign.setdefault(id(g[1]), []).append(i)  # 剖面記號、標高這類有字的符號
 
     def within(s, w):
-        """只留這個視窗碰得到的：字、線、線的查詢。w 是 None 就全部。"""
+        """只留這個視埠碰得到的：字、線、線的查詢。w 是 None 就全部。"""
         t, i = range(len(s.T)), range(len(s.G))
         if w:
             t = np.flatnonzero((s.B[:, :2] < w[2:]).all(1) & (s.B[:, 2:] > w[:2]).all(1))
@@ -429,7 +485,7 @@ class Ready:
 
 
 def near_miss(name, P, w, e, drawn, miss):
-    """整個物件都在視窗外，但離邊不到 e，左右（或上下）又對得上的，多半是視窗開太小。剛好壓在視窗邊上的線也算，印不印得出來看運氣。看得到的記進 drawn。"""
+    """整個物件都在視埠外，但離邊不到 e，左右（或上下）又對得上的，多半是視埠開太小。剛好壓在視埠邊上的線也算，印不印得出來看運氣。看得到的記進 drawn。"""
     k, own, A = P.k, P.own, P.A
     B = np.full((4, len(own)), np.inf)
     [
@@ -463,10 +519,15 @@ def hit(p, q, h):
 
 
 def overlaps(items):
-    """兩個字疊在一起的配對；同一行的兩個數字黏在一起（讀起來像一個數字）也算。先照左邊排好，只跟左右靠近的比，字多的圖才不會等很久。"""
-    out, live = [], []
+    """兩個字疊在一起的配對；同一行的兩個數字黏在一起（讀起來像一個數字）也算。先照左邊排好，只跟左右靠近的比，字多的圖才不會等很久。
+    同一個字在同一個位置畫了好幾份的，多的那幾份各報一次就好，不再跟別的字配對。"""
+    out, live, once = [], [], {}
     flat = lambda q, h: q[3] - q[1] < 1.6 * h and q[2] - q[0] > 1.3 * (q[3] - q[1])
     for i in sorted(range(len(items)), key=lambda i: items[i][2][0]):
+        t, h, q = items[i][:3]
+        if (j := once.setdefault((t, *(round(v / max(h, 1e-9), 1) for v in q)), i)) != i:
+            out.append((min(i, j), max(i, j)))
+            continue
         a = items[i][2]
         live = [j for j in live if items[j][2][2] - a[0] > -0.45 * items[j][1]]
         for j in live:
@@ -585,17 +646,22 @@ def check(path, mates=()):
             if unknown(e)
         ).most_common()
     )  # 這些物件這支程式看不到內容，要在原本的軟體裡看
-    dims = [
-        e for l in doc.layouts for e in l.query("DIMENSION") if not (layer_of(e).startswith("*") or hidden(e))
+    on_sheet = [
+        (l, e) for l in doc.layouts for e in l.query("DIMENSION") if not (layer_of(e).startswith("*") or hidden(e))
     ]  # 圖層是 * 開頭的是動態圖塊的約束，不是人標的
+    dims = [e for _, e in on_sheet]
     r["dims"] = len(dims)
     typed = [
-        e for e in dims if "<>" not in (t := e.dxf.get("text", "")) and any(c.isdigit() for c in t)
+        (l, e) for l, e in on_sheet if "<>" not in (t := e.dxf.get("text", "")) and any(c.isdigit() for c in t)
     ]  # 標準斷面用 H、B 這種代號的不算
+    notes = {l.name: [(said(e), *e.dxf.insert.vec2) for e in l.query("TEXT MTEXT")] for l in {l for l, _ in typed}}
+    typed = [e for l, e in typed if not unscaled(notes[l.name], e.dxf.defpoint)]  # 不按比例的小圖，數字本來就要手打
     r["dims_typed_over"] = len(typed)
     r["dims_typed_over_examples"] = [(plain_mtext(e.dxf.text), measured(e), e.dxf.handle) for e in typed]
     r["dims_stale_examples"] = [(*x, e.dxf.handle) for e in dims if (x := stale(e))]
     r["dims_stale"] = len(r["dims_stale_examples"])
+    r["dims_coarse_examples"] = [(*x, e.dxf.handle) for e in dims if (x := coarse(e))]
+    r["dims_coarse"] = len(r["dims_coarse_examples"])
     r["dims_unassociated_note"] = "ezdxf 產生的標註量得到數字，但沒有綁在物件上；拉動牆線時標註不會自己跟著動"
     ins = [e for l in doc.layouts for e in l.query("INSERT")]
     import xrefs
@@ -611,12 +677,7 @@ def check(path, mates=()):
     ]
     D = domain.of(path, doc)
     r["domain"] = D.ids
-    words_ = [
-        e.dxf.text if e.dxftype() == "TEXT" else e.plain_text()
-        for l in doc.layouts
-        for _, _, e in pieces(l)
-        if e.dxftype() in ("TEXT", "MTEXT")
-    ]
+    words_ = [said(e) for l in doc.layouts for _, _, e in pieces(l) if e.dxftype() in ("TEXT", "MTEXT")]
     lines = [t for w in words_ for t in w.splitlines() if t.strip()]
     whole = [t for w in words_ if "\n" in w for t in sentences(w)]
     names, more = beside(mates)
@@ -654,7 +715,7 @@ def check(path, mates=()):
     miss = {}
     laid = {}
     TEXT = ("TEXT", "MTEXT", "ATTRIB")
-    model, ready = None, {}
+    model, ready, aimed = None, {}, 0  # aimed：有幾個視埠真的照到東西
     dark = {l.dxf.name for l in doc.layers if l.is_off() or l.is_frozen()}
     order = {}  # 誰先畫。遮罩只蓋得住比它先畫的線
     flex = {e.dxf.handle for l in doc.layouts for e in l if annotative(e)}
@@ -686,7 +747,7 @@ def check(path, mates=()):
         views = [(None, 1, None, Ready(T, G))]
         for v, s, w in vs:
             if model is None:
-                model = sort_out(msp.entities_in_redraw_order(), 0.1 / max(s, 1e-9))  # 只展開一次，每個視窗都用同一份
+                model = sort_out(msp.entities_in_redraw_order(), 0.1 / max(s, 1e-9))  # 只展開一次，每個視埠都用同一份
                 used = {x[0] for m in model for x in m}
             fz = used & set(v.frozen_layers or ())
             m = lambda: [[x for x in m if x[0] not in fz] for m in model]
@@ -702,6 +763,7 @@ def check(path, mates=()):
             if w and len(A) and name not in P:
                 near_miss(name, one, w, 2.5 / s, drawn, miss)
             T, G, N = one.within(w)
+            aimed += bool(w and (T or G))
             for l, o, g in G:  # 引線的斜線（短的是箭頭和轉折）
                 if (
                     o.dxftype() in ("MULTILEADER", "LEADER")
@@ -732,7 +794,7 @@ def check(path, mates=()):
                         ],
                         o.dxf.handle,
                     )
-            for l, o, t, h, mask, b, key, R in T:  # key 是字在模型裡的位置，不管視窗怎麼轉都一樣
+            for l, o, t, h, mask, b, key, R in T:  # key 是字在模型裡的位置，不管視埠怎麼轉都一樣
                 if not t:
                     continue
                 q = around(b)
@@ -744,14 +806,14 @@ def check(path, mates=()):
                         / max((q[2] - q[0]) * (q[3] - q[1]), 1e-9)
                     )
                     if 0.1 < part < 0.95 and name not in P:
-                        cut.append((name, key))  # 只有一部分在視窗裡，印出來會被切掉
+                        cut.append((name, key))  # 只有一部分在視埠裡，印出來會被切掉
                     if part < 0.95:
                         continue
                     whole.add(key)
                     c = v.dxf.center
                     f = lambda x, y: (c.x + (x - (w[0] + w[2]) / 2) * s, c.y + (y - (w[1] + w[3]) / 2) * s)
                     q, *R = ((*f(u[0], u[1]), *f(u[2], u[3])) for u in (q, *R))
-                    if S := own.pop(id(o), None):  # 剖面記號、標高這類有字的符號，外框也要整個在視窗裡
+                    if S := own.pop(id(o), None):  # 剖面記號、標高這類有字的符號，外框也要整個在視埠裡
                         a = A[S]
                         e = 0.3 / s
                         ok = (
@@ -778,7 +840,12 @@ def check(path, mates=()):
                 ):
                     struck.append((name, t[:24], "、".join(n[:3]), key[3]))
         if name not in P or P[name]["sure"]:  # 比例是猜的，就不說字太小
-            small += [(name, t[:24], round(h, 2), k) for t, h, _, _, k in items if h < 1.95]
+            small += [
+                (name, t[:24], round(h, 2), k)
+                for t, h, _, _, k in items
+                if h < 1.95
+                and not re.search(r"\b(?:TEL|FAX|MAIL|HTTP)|電話|傳真|@|www", t, re.I)  # 圖框上公司的電話不算
+            ]
         over += [(name, items[i][0][:24], items[j][0][:24], items[i][4], items[j][4]) for i, j in overlaps(items)]
         r["layouts"].append(
             {
@@ -795,12 +862,20 @@ def check(path, mates=()):
     r["text_overlap_examples"] = over
     seen = whole | {t for _, t in cut}
     lost = [(t[2][:24], t[6][3]) for t in model[0] if t[2] and t[6] not in seen] if model and not P else []
+    import about, read as reading
+
+    r["blank"] = pages.idle(path)  # 圖全部畫在模型空間，圖紙上是空的
+    r["model_unread"] = False
+    if model and not P and not aimed and (model[0] or model[1]) and all(l.name == "Model" for l, _ in on_sheet):
+        r["blank"], r["model_unread"] = [x["name"] for x in r["layouts"]], True  # 沒有標註，不敢說那張圖紙沒有人用
+        lost = []  # 講一次就好，不要每個字講一次
+    r["jobs"] = about.two_jobs(reading.Reader(path, quiet=True))
     r["text_hidden"] = len(lost)
-    r["text_hidden_examples"] = lost  # 寫在模型裡，但哪一張圖都印不出來的字：多半是落在視窗外面，或圖層被凍結
+    r["text_hidden_examples"] = lost  # 寫在模型裡，但哪一張圖都印不出來的字：多半是落在視埠外面，或圖層被凍結
     gone = [v for i, v in miss.items() if i not in drawn]
     r["lines_cut"] = len(gone)
     r["lines_cut_examples"] = (
-        gone  # 整條線剛好落在視窗邊外面一點點，像表格最下面那條線。離得遠的（等高線、別張圖的東西）不算
+        gone  # 整條線剛好落在視埠邊外面一點點，像表格最下面那條線。離得遠的（等高線、別張圖的東西）不算
     )
     r["lines_leader_hidden"] = len(laid)
     r["lines_leader_hidden_examples"] = list(laid.values())  # 引線疊在別的線上，看不出指哪裡
@@ -808,7 +883,7 @@ def check(path, mates=()):
         v for i, v in part_of.items() if i not in full
     ]
     r["text_cut"] = len(cut)
-    r["text_cut_examples"] = cut  # 在別的視窗看得到完整的不算
+    r["text_cut_examples"] = cut  # 在別的視埠看得到完整的不算
     r["text_upside_down"] = len(down)
     r["text_upside_down_examples"] = list(down.values())  # 上下顛倒，或要從左邊看的字。直的字要從右邊看得順
     base = over_base(path) if xrefs.blocks(doc) else []
@@ -828,16 +903,21 @@ ITEMS = {  # 一種毛病：(叫什麼, 一個還是一組, 每一個怎麼寫)
     "text_below_2mm": ("印出來小於 2 mm 的字", "個", lambda n, t, h, k: f"{sh(n)}「{t}」{h} mm{hd(k)}"),
     "text_overlaps": ("互相壓到的字", "組", lambda n, a, b, i, j: f"{sh(n)}「{a}」跟「{b}」{hd(i, j)}"),
     "text_struck": ("被線穿過的字", "個", lambda n, t, l, k: f"{sh(n)}「{t}」被 {l} 穿過{hd(k)}"),
-    "text_cut": ("被視窗的邊切掉一部分的字", "個", lambda n, t, k: f"{sh(n)}「{t}」{hd(k)}"),
+    "text_cut": ("被視埠的邊切掉一部分的字", "個", lambda n, t, k: f"{sh(n)}「{t}」{hd(k)}"),
     "text_hidden": ("哪一張都印不出來的字", "個", lambda t, k: f"「{t}」{hd(k)}"),
     "text_upside_down": ("上下顛倒的字", "個", lambda n, t, k: f"{sh(n)}「{t}」{hd(k)}"),
-    "lines_cut": ("剛好落在視窗外的線", "個", lambda n, t: f"{sh(n)} {t}"),
+    "lines_cut": ("剛好落在視埠外的線", "個", lambda n, t: f"{sh(n)} {t}"),
     "lines_leader_hidden": ("疊在別的線上、看不出指哪裡的引線", "個", lambda n, t, k: f"{sh(n)}「{t}」{hd(k)}"),
     "text_over_base": ("壓到底圖文字的字", "個", lambda n, a, b, k: f"{sh(n)}「{a}」壓到底圖「{b}」{hd(k)}"),
     "dims_stale": (
         "印的數字跟量到的不一樣的標註",
         "個",
         lambda t, v, k: f"印「{t}」，量出來是 {v:g}{hd(k)}",
+    ),
+    "dims_coarse": (
+        "四捨五入掉太多、等於印錯的標註",
+        "個",
+        lambda t, v, s, k: f"印「{t}」，其實是 {v:g}（標註樣式「{s}」的小數位數不夠）{hd(k)}",
     ),
     "dims_typed_over": (
         "手打數字、不是量出來的尺寸",
@@ -881,6 +961,24 @@ def told(r):
         ),
         *(item(k) for k in ITEMS if k not in ("text_over_base", "dims_typed_over")),
     ]
+    if r["blank"]:
+        n = "、".join(f"「{x}」" for x in r["blank"][:4])
+        L.append(
+            (
+                False,
+                f"圖紙是空的：{n}有圖框，視埠沒有照到東西，印出來只有圖框。圖都畫在模型空間，"
+                + ("**那裡的字有沒有壓到、被線穿過沒有查**" if r["model_unread"] else "其他項目查的是模型空間的"),
+            )
+        )
+    if r["jobs"]:
+        L.append(
+            (
+                False,
+                "圖框上的工程名稱不一樣："
+                + "、".join(f"「{t}」（{'、'.join(N[:3])}{'…' if len(N) > 3 else ''}）" for t, N in r["jobs"][:4])
+                + "。是不是套舊圖忘了改",
+            )
+        )
     if r["xrefs"]:
         bad = [x for x in r["xrefs"] if "**" in x]
         L += [
@@ -909,11 +1007,16 @@ def told(r):
         L.append(
             (
                 None,
-                f"有 {r['annotative']} 個「可註解」的字和標註，CAD 會照視窗的比例換大小和位置，**它們的字多大、有沒有疊到沒有查**，要用 check --real 或在 CAD 裡看",
+                f"有 {r['annotative']} 個「可註解」的字和標註，CAD 會照視埠的比例換大小和位置，**它們的字多大、有沒有疊到沒有查**，要在 CAD 裡看，或跑 check --real",
             )
         )
-    if r["dims_typed_over"]:
-        L.append(item("dims_typed_over"))
+    from number_check import as_drawn
+
+    q = [
+        x for x in found(r, "dims_typed_over") if x[1] is None or as_drawn(x[0], x[1])
+    ]  # 打的跟量的不一樣的，數字那邊會說
+    if q:
+        L.append((None, f"有 {len(q)} 個尺寸的數字是手打的，現在跟量的一樣；圖改了，它們不會自己變"))
     if r["unknown_entities"]:
         L.append(
             (
@@ -956,5 +1059,5 @@ if __name__ == "__main__":
     a = a.parse_args()
     r = check(a.dxf)
     s = json.dumps(r, ensure_ascii=False, indent=1)
-    Path(a.json).write_text(s) if a.json else None
+    Path(a.json).write_text(s, encoding="utf-8") if a.json else None
     print(s)

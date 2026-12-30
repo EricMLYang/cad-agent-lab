@@ -1,4 +1,4 @@
-"""交接檢查和審圖頁：碰到不認得的物件不能當掉；字被視窗切到要報；現在最好的兩套圖每一項都要是 0；審圖頁不能漏掉物件。"""
+"""交接檢查和審圖頁：碰到不認得的物件不能當掉；字被視埠切到要報；現在最好的兩套圖每一項都要是 0；審圖頁不能漏掉物件。"""
 
 import json, sys, tempfile, ezdxf
 import tidy  # noqa: F401  暫存的東西跑完自己收
@@ -54,7 +54,7 @@ v.dxf.view_center_point = (c[0] + 8, c[1])
 d.saveas(T / "b.dxf")
 r = check(T / "b.dxf")
 want(
-    "視窗往右移 8 m：有字被切到，也有字整個看不到",
+    "視埠往右移 8 m：有字被切到，也有字整個看不到",
     r["text_cut"] > 0 and r["text_hidden"] > 0,
     (r["text_cut"], r["text_hidden"]),
 )
@@ -138,7 +138,7 @@ want(
 data, warn = review_page.build(
     D, json.loads((D.parent / "review.json").read_text(encoding="utf-8")), need=D.parents[1] / "input"
 )
-lost = [c for c in data["checks"] if not c[0] and "視窗外" not in c[1]]
+lost = [c for c in data["checks"] if not c[0] and "視埠外" not in c[1]]
 want("審圖頁沒有漏掉物件，題目引用的字都在圖上", not lost and all(w.startswith("要看一下") for w in warn), (lost, warn))
 import math
 from ezdxf.math import Vec2
@@ -146,7 +146,7 @@ from ezdxf.render import mleader
 
 
 def leaders(rot):
-    """一條牆線和六條引線，整張圖斜 rot 度、視窗轉回來。"""
+    """一條牆線和六條引線，整張圖斜 rot 度、視埠轉回來。"""
     d = ezdxf.new("R2018")
     d.header["$INSUNITS"] = 6
     d.styles.new("TC", dxfattribs={"font": "msjh.ttc"})

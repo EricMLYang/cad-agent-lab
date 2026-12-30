@@ -109,7 +109,8 @@ class OpenCad:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             env=env,
             cwd=work,
         )
@@ -241,12 +242,22 @@ def heard(text, name):
 
 def autocad(exe, f, work):
     """Windows 的 accoreconsole：跑一個指令檔，檢查、另存、全部圖紙印成一個 PDF。整串輸出留在 accoreconsole.txt。"""
-    s = work / "go.scr"
-    s.write_text(script(work), encoding="mbcs" if os.name == "nt" else "utf-8")
+    code, here = "mbcs" if os.name == "nt" else "utf-8", work
+    try:
+        script(work).encode(code)
+    except UnicodeEncodeError:  # 指令檔只能用這台電腦的字碼；路徑有寫不進去的字，就到全英文的地方跑，做完再搬回來
+        here = Path(tempfile.mkdtemp(prefix="cad_", dir=os.environ.get("PUBLIC")))
+    s = here / "go.scr"
+    s.write_bytes(script(here).encode(code))
     t = time.time()
-    q = subprocess.run(
-        [str(exe), "/i", str(f), "/s", str(s), "/l", "en-US"], capture_output=True, timeout=600, cwd=work
-    )
+    try:
+        q = subprocess.run(
+            [str(exe), "/i", str(f), "/s", str(s), "/l", "en-US"], capture_output=True, timeout=600, cwd=here
+        )
+    finally:
+        if here != work:
+            [shutil.move(x, work / x.name) for x in here.iterdir()]
+            here.rmdir()
     b = q.stdout
     text = b.decode("utf-16-le", "ignore") if b.count(0) > len(b) // 4 else b.decode(errors="ignore")
     (work / "accoreconsole.txt").write_text(text, encoding="utf-8")
@@ -279,7 +290,8 @@ def words(pdf, page):
     h = subprocess.run(
         ["pdftotext", "-f", str(page), "-l", str(page), "-bbox-layout", str(pdf), "-"],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout
     m = re.search(r'<page width="([\d.]+)" height="([\d.]+)"', h)
@@ -460,7 +472,7 @@ def run(path, out=None, engine=None):
             )
         if g.suffix == ".dxf" and (P := pages.find(g)):  # 圖框在模型空間的，另外做一份排好圖紙的來印
             doc = handoff_check.read(g)
-            for n in pages.lay_out(doc, got=P):  # 比例猜的那幾張，放一個不會印的點，才不會被當成沒人用的圖紙，再排一次
+            for n in pages.lay_out(doc, g, P):  # 比例猜的那幾張，放一個不會印的點，才不會被當成沒人用的圖紙，再排一次
                 doc.paperspace(n).add_point((0, 0), dxfattribs={"layer": "Defpoints"})
             r["in_model"] = len(P)
             to = W / "印"  # CAD 只准讀寫這個資料夾，檔案和底圖都要放進去

@@ -347,7 +347,4 @@ say(
 x = facts.say([("文字", A, A.replace("30 cm", "35 cm").replace("φ12", "φ10"))])
 say(x.count("→") == 2 and "差 30" in x and "差 35" in x and "φ10" in x, "改了兩處，兩處都講", x)
 say(facts.say([("文字", "溝底 22.72", "溝底 22.70")]) == "文字 「溝底 22.72」 → 「溝底 22.70」", "短的照樣整段寫")
-import shutil
-
-shutil.rmtree(T)
 print(f"{sum(r)}/{len(r)}")

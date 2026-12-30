@@ -54,8 +54,9 @@ def again(d, keys):
 
 
 def crlf(b, like):
-    """換行跟原檔一樣。"""
-    return b.replace(b"\n", b"\r\n") if b"\r\n" in like.data[:400] and b"\r\n" not in b[:400] else b
+    """換行跟原檔一樣，兩個方向都要換：原檔是 AutoCAD 存的（CRLF），或是 Mac、別的程式寫的（LF）。"""
+    want, have = (b"\r\n" in x[:400] for x in (like.data, b))
+    return b if want == have else b.replace(b"\n", b"\r\n") if want else b.replace(b"\r\n", b"\n")
 
 
 def points(raw):

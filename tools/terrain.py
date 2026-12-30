@@ -7,11 +7,12 @@ G.draw(D, v, .5, 2.5, inside=基地邊界)            # 等高線（帶高程）
 edge = G.platform(D, 四角, 106.0, 1.0, 1.5)       # 平台、坡頂坡趾線、示坡線；1.0、1.5 是每升降 1 m 的水平距離。回傳坡腳圍起來的範圍
 G.volume(四角, 106.0, 1.0, 1.5)                   # （挖方, 填方）m³，沒算鬆方和壓實"""
 
-import csv, math, re
+import csv, io, math, re
 from pathlib import Path
 import numpy as np, shapely
 from scipy.spatial import Delaunay
 from shapely.geometry import LineString, Polygon
+from records import wording
 
 HEAD = {
     "x": r"x|e|東.*|橫坐標|e.?坐標|東坐標",
@@ -40,7 +41,7 @@ class Ground:
     def load(c, f, **k):
         if Path(f).suffix.lower() in (".dxf", ".dwg"):
             return c(from_dxf(f), **k)
-        R = list(csv.reader(Path(f).open(encoding="utf-8-sig")))
+        R = list(csv.reader(io.StringIO(wording(f))))
         H = [h.strip().lower() for h in R[0]]
         col = [next((i for i, h in enumerate(H) if re.fullmatch(HEAD[a], h)), None) for a in "xyz"]
         if None in col:

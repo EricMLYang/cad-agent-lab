@@ -121,7 +121,7 @@ gone = sorted(
 say(not gone, "文件提到的程式檔都在", gone)
 # 實用度：最新那份紀錄每一項的分數加起來，要等於它自己、README 和 HANDOFF 寫的總分；有哪幾項、叫什麼，照能力等級那一份
 # 智能需求是五件事各 0～2 分，其他的只有 0、2、4、7、10
-last = sorted((R / "docs/測試紀錄").glob("*_實用度.md"))[-1]
+last = sorted((R / "docs/測試紀錄").glob("*_實用度*.md"))[-1]  # 同一天評第二次的叫「實用度第四次」
 rule = (R / "docs/能力等級.md").read_text(encoding="utf-8")
 items = re.findall(r"^\| \*\*(\d+) ([^*]+)\*\*", rule, re.M)
 full = 10 * len(items)

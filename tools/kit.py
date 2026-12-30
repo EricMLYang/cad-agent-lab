@@ -4,9 +4,9 @@
     s = D.sheet("D-01", "平面配置圖", "1:300")                       # 一張 A3，圖框圖簽自動加
     v = D.view(s, (10, 60, 258, 220), (142, 235), 300)               # 紙上的位置大小、看模型的哪裡、比例
     D.pl(點, "C-DRAN", close=True); v.dim(a, b, base); v.note("引線說明", 箭頭); D.save("output.dxf")
-要用事務所的圖框和圖層：先跑 python cad.py template，再給 template="資料夾"。視窗要排在 D.free（紙上 mm：左、下、右、上）裡面。
-基地是斜的（例如用 TWD97 坐標畫）：D.view(..., along=模型裡要變成水平的方向)，視窗轉正，字、尺寸、引線、記號自動正過來；v.chain 給轉正以後的坐標 v.to(點)；指北針用 v.north(紙上的點)。
-字和尺寸掛在視窗（v）上：大小照比例算，放在自己的圖層，別的視窗自動看不到。
+要用事務所的圖框和圖層：先跑 python cad.py template，再給 template="資料夾"。視埠要排在 D.free（紙上 mm：左、下、右、上）裡面。
+基地是斜的（例如用 TWD97 坐標畫）：D.view(..., along=模型裡要變成水平的方向)，視埠轉正，字、尺寸、引線、記號自動正過來；v.chain 給轉正以後的坐標 v.to(點)；指北針用 v.north(紙上的點)。
+字和尺寸掛在視埠（v）上：大小照比例算，放在自己的圖層，別的視埠自動看不到。
 note() 不用給位置，save() 時會自己找空位，躲開字和線；要固定位置就給 at=。"""
 
 import math
@@ -313,7 +313,7 @@ class Drawing:
         return v
 
     def title(s, sheet, t, scale, x, y, below=False):
-        """視窗標題。below=True 把比例寫在下面一行。"""
+        """視埠標題。below=True 把比例寫在下面一行。"""
         s.text(t, (x, y), 1, 4.5, "BL", sp=sheet)
         w = wid(t) * 4.5
         s.ln((x, y - 1.4), (x + w, y - 1.4), "G-FRAM", sheet)
@@ -502,7 +502,7 @@ class Drawing:
         return y - ((len(items) + 1) // 2) * rh
 
     def save(s, path):
-        """先畫尺寸和固定的字，再替引線找空位，最後凍結別的視窗的字。"""
+        """先畫尺寸和固定的字，再替引線找空位，最後凍結別的視埠的字。"""
         for f in s.late:
             f()
         off = {l for v in s.views for l in v.own}
@@ -522,7 +522,7 @@ class Drawing:
 
 
 class View:
-    """圖紙上的一個視窗。k 是紙上 1 mm 等於模型多少公尺。along 是模型裡的一個方向（度），視窗會轉到它在紙上是水平的；to() 把模型的點換成轉正以後的坐標，back() 換回來。"""
+    """圖紙上的一個視埠。k 是紙上 1 mm 等於模型多少公尺。along 是模型裡的一個方向（度），視埠會轉到它在紙上是水平的；to() 把模型的點換成轉正以後的坐標，back() 換回來。"""
 
     def __init__(s, D, sheet, box, center, sc, tag=None, freeze=(), along=0):
         s.D, s.sc, s.k, s.mid, s.sheet, s.along = D, sc, sc / 1000, center, sheet, along
@@ -626,7 +626,7 @@ class View:
         )
 
     def chain(s, vals, fixed, base, vert=False):
-        """一排連續尺寸。fixed 是被量的線的位置，base 是尺寸線。放不下數字的窄段，數字會移到旁邊。視窗轉過的，坐標用 v.to(點) 換算。"""
+        """一排連續尺寸。fixed 是被量的線的位置，base 是尺寸線。放不下數字的窄段，數字會移到旁邊。視埠轉過的，坐標用 v.to(點) 換算。"""
         k = s.k
         free = 1 if base > fixed else -1
         up = -1 if vert else 1
@@ -708,7 +708,7 @@ class View:
     def settle(s):
         if not s.want:
             return
-        # 視窗轉過的，字、線、引線全部先換成轉正以後的坐標再找空位
+        # 視埠轉過的，字、線、引線全部先換成轉正以後的坐標再找空位
         D, k = s.D, s.k
         fz = set(s.vp.frozen_layers)
         x0, y0, x1, y1 = s.win
@@ -787,7 +787,7 @@ class View:
                         if best is None or score < best[0]:
                             best = (score, p, right)
                 if best is None:
-                    print(f"引線「{rows[0][:16]}」放不進視窗，箭頭在 ({s.back(tip).x:.1f}, {s.back(tip).y:.1f})")
+                    print(f"引線「{rows[0][:16]}」放不進視埠，箭頭在 ({s.back(tip).x:.1f}, {s.back(tip).y:.1f})")
                     continue
                 if best[0] > 250:
                     print(f"引線「{rows[0][:16]}」找不到夠大的空位，會壓到別的字")

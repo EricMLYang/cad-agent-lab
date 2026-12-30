@@ -133,7 +133,7 @@ def pack(case, v=None, draft=False):
         F = [(a, (out / a).stat().st_size, sha((out / a).read_bytes()), s) for a, s in files]
         (out / "清單.txt").write_text(sheet(V, x, draft, F, notes, looked), encoding="utf-8")
         F.append(("清單.txt", (out / "清單.txt").stat().st_size, sha((out / "清單.txt").read_bytes()), "這份清單"))
-        (out / MARK).write_text("".join(f"{h}  {a}\n" for a, _, h, _ in F), encoding="utf-8")
+        (out / MARK).write_text("".join(f"{h}  {a}\n" for a, _, h, _ in F), encoding="utf-8", newline="\n")
         V.ignore("交付/")
         to.parent.mkdir(exist_ok=True)
         shutil.copytree(out, to)
@@ -163,7 +163,11 @@ def sheet(V, x, draft, F, notes, looked):
             *(["要知道的："] + [f"  {q}" for q in notes] + [""] if notes else []),
             *looked,
             "",
-            f"驗這一包有沒有被改過：在這個資料夾跑 shasum -a 256 -c {MARK}",
+            "驗這一包有沒有被改過：在這個資料夾裡，照你的電腦選一種。沒有列出不一樣的檔，就是沒有被改過。",
+            "Windows 開 PowerShell 貼上：",
+            f"  Get-Content {MARK} -Encoding UTF8 | % {{ $h, $f = $_ -split '  ', 2; if ((Get-FileHash $f).Hash -ne $h) {{ \"$f 不一樣\" }} }}",
+            "Mac 開終端機貼上：",
+            f"  shasum -a 256 -c {MARK}",
             "這份清單不是簽證文件。",
             "",
         ]
