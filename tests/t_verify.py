@@ -145,7 +145,18 @@ ask = lambda a, b: (
     V.versus(T / "連動/output.dxf", T / "連動/改.dxf")["slip"],
 )[1]
 q = ask("溝底 EL.22.72", "溝底 EL.22.62")
-say(q and all("22.62" in x and "標高" in x for x in q), "標高改了、畫的位置沒動：說現在對不上", q)
+say(
+    q and all("22.62" in x and "標高" in x for x in q) and sum("箭頭指的地方量起來是 22.72" in x for x in q) > 1,
+    "標高改了、畫的位置沒動：說現在對不上，量得出來的說是多少",
+    q,
+)
+r_ = {"file": "a", "since": 1, "worse": [], "better": [], "still": [], "slip": q, "had": 3, "sec": 1}
+say(
+    f"改之前對得起來、現在對不上的 {len(q)} 個" in V.say_since(r_).splitlines()[0]
+    and "對不上" not in V.say_since(r_ | {"slip": []}),
+    "第一行就要說有幾個對不上，不能只說「多了 0 個毛病」",
+    V.say_since(r_),
+)
 q = ask("喬木 ⌀3 m", "喬木 ⌀4 m") + ask("覆土", "填土")
 say(not q, "改不相干的字：不說有數字對不上", q)
 U = Path(tempfile.mkdtemp()) / "甲" / "乙"

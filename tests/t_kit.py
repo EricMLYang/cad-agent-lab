@@ -166,4 +166,19 @@ say(
     "體積曲線：字不壓線；體積不夠會寫「不夠」",
     [q for q in m if "需要" in q],
 )
+# 引線自己找空位：不可以蓋掉地界線；後放的字也不可以壓在先放好的引線上（引線會從字後面穿過去）
+D = Drawing("測試工程", unit="公尺", date="2026-12-30")
+v = D.view(D.sheet("T-05", "路邊的井", "1:100"), (12, 60, 300, 200), (15, 10), 100, "平面")
+D.pl([(1, 12.2), (29, 12.6)], "C-BNDY")
+D.pl([(1, 8), (29, 8)], "C-EXST")
+v.note("很長的一條說明，會先放，它的引線不能被後面的蓋住\n第二行也很長很長", (14, 9))
+for i, x in enumerate((9.5, 11.5, 13, 15, 16.5, 18.5)):
+    v.note(f"陰井 A{i}\n設計地面 24.{i}0\n溝底 23.{i}0", (x, 11.4))
+D.save(T / "路邊.dxf")
+c = hc.check(T / "路邊.dxf")
+say(
+    not (c["lines_behind"] or c["lines_masked"] or c["text_overlaps"] or c["text_struck"]),
+    "引線擠在地界線旁邊：不蓋地界線，也不從別人的字後面穿過去",
+    (c["lines_behind_examples"], c["lines_masked_examples"], c["text_overlap_examples"][:2]),
+)
 print(f"{sum(r)}/{len(r)}")

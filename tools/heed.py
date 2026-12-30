@@ -8,7 +8,7 @@ import re
 
 import literal
 from han import trad
-from names import BARE, CODE, FEET, NUM, SAME, UNIT, val
+from names import BARE, CODE, FEET, NUM, SAME, START, UNIT, val
 
 IDLE = """煩請 麻煩 請問 請 謝謝 感謝 拜託 幫我 幫忙 您好 你好
 我們 我 你們 你 您 這個 那個 這裡 那裡 這邊 那邊 那行 那句 那一行 那一句 此處 該處 這 那 此 該 其
@@ -196,7 +196,7 @@ def rest(
     for s in sorted({plain(x) for x in done if x}, key=len, reverse=True):  # 照字面用掉的
         for m in re.finditer(re.escape(s), t, re.I):
             strike(*m.span())
-    for m in re.finditer(rf"([φΦ⌀]?)(?<![\d.])({FEET}|{NUM})\s*(公尺|公分|公釐|cm|mm|m(?![a-z]))?", t, re.I):
+    for m in re.finditer(rf"([φΦ⌀]?){START}({FEET}|{NUM})\s*(公尺|公分|公釐|cm|mm|m(?![a-z]))?", t, re.I):
         if re.fullmatch(FEET, m[2]) or not any(left[m.start(2) : m.end(2)]):
             if m[1] and any(re.search("[φΦØø⌀∅]", x or "") for x in own):  # 數字用到了，圖上那裡也是寫 φ
                 strike(*m.span(1))

@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 import ezdxf
 from ezdxf import recover
+from ezdxf.entities import Dimension
 import domain, outfit
 from records import Bad, gone, sniff, wording
 
@@ -425,6 +426,28 @@ def counts(f):
     return +n
 
 
+class _NoAngle:
+    """寫檔時跳過角度那一行。"""
+
+    def __init__(s, w):
+        s.w = w
+
+    def __getattr__(s, k):
+        return getattr(s.w, k)
+
+    def write_tag(s, tag):
+        if tag.code != 50:
+            s.w.write_tag(tag)
+
+
+def _aligned(e, w, whole=Dimension.export_entity):
+    """ezdxf 存「對齊標註」時多寫一行角度 0，ACadSharp 看到角度就當成水平標註，斜的 3.16 變成 3.00。"""
+    whole(e, _NoAngle(w) if e.dxftype() == "DIMENSION" and e.dimtype == 1 else w)
+
+
+Dimension.export_entity = _aligned
+
+
 def to_dwg(src, out):
     """DXF 轉成 DWG，再用另一套程式讀回來比。回傳（改了什麼, 哪裡不同, 比了幾個物件, 用誰讀的）。"""
     other = shutil.which("dwg2dxf")
@@ -449,12 +472,15 @@ def to_dwg(src, out):
 def to_dxf(src, out):
     """DWG 轉成 DXF，再用另一套程式讀一次原檔，比每一種物件的數量。回傳（轉檔程式的提醒, 幾個物件, 哪一種數量不同；沒裝另一套是 None）。"""
     other = shutil.which("dwg2dxf")
-    log = convert(src, out)
-    x = counts(out)
-    if not other:
-        return log, sum(x.values()), None
     with tempfile.TemporaryDirectory() as t:
-        subprocess.run([other, "-y", "-o", f"{t}/b.dxf", str(src)], capture_output=True)
+        # 先讀進來，放到暫存區再轉：他在 AutoCAD 開著的檔，Windows 上 .NET 直接去開會被擋
+        a = Path(t, "a.dwg")
+        a.write_bytes(Path(src).read_bytes())
+        log = convert(a, out)
+        x = counts(out)
+        if not other:
+            return log, sum(x.values()), None
+        subprocess.run([other, "-y", "-o", f"{t}/b.dxf", str(a)], capture_output=True)
         y = counts(f"{t}/b.dxf") if Path(t, "b.dxf").exists() else Counter()
     return log, sum(x.values()), {k[1]: (x[k], y[k]) for k in {*x, *y} if x[k] != y[k]}
 

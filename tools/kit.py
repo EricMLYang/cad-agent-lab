@@ -730,7 +730,7 @@ class View:
         words_ = [fr(e) for l, o, e in pieces(D.msp) if l not in fz and e.dxftype() in ("TEXT", "MTEXT", "ATTRIB")]
         T = [b for b in words_ if near(b)]
         B = flat(D.doc, D.msp)
-        S = [(B.lines(l), 1.0) for l in B.seg if l not in fz] + D.under
+        S = [(B.lines(l), 15.0 if l == "C-BNDY" else 1.0) for l in B.seg if l not in fz] + D.under  # 地界線不能被字蓋掉
         W = np.concatenate([np.full(len(a), w) for a, w in S])
         S = turn(np.concatenate([a for a, _ in S]))
         q = (
@@ -741,6 +741,7 @@ class View:
         )
         S, W = S[q], W[q]
         L = []
+        aims = [s.to(n[1]) for n in s.want]  # 每一條要指的點：先放的字蓋住了，後面的引線怎麼繞都會穿過它
         for t, tip, at, far, layer in sorted(s.want, key=lambda n: (n[2] is None, -len(n[0]))):
             tip = s.to(tip)
             at = at and s.to(at)
@@ -779,7 +780,10 @@ class View:
                             + 2.2 * W[inside(S, c)].sum()
                             + sum(len(inside(lead, (u[0] + pad, u[1] + pad, u[2] - pad, u[3] - pad))) for u in T) * 120
                             + sum(cross(lead[0], g) for g in L) * 60
-                            + 0.5 * min(6, W[crossed(S, lead[0])].sum())
+                            + sum(c[0] < g.x < c[2] and c[1] < g.y < c[3] for g in aims) * 120
+                            + len(inside(np.array(L, float).reshape(-1, 4), c))
+                            * 120  # 別人的引線不能從這個字後面穿過去
+                            + 0.5 * min(6, len(crossed(S, lead[0])) and np.minimum(W[crossed(S, lead[0])], 1).sum())
                         )
                         score = round(
                             score + 40 * (on_line(S, lead[0], 0.5 * k) > 0.4), 6

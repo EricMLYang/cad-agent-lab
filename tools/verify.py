@@ -118,9 +118,9 @@ def items(job):
 
 
 def both(job):
-    """(每一個毛病, {物件編號: (這幾個數字對過哪幾種, 上面寫什麼)})。"""
+    """(每一個毛病, {物件編號: (這幾個數字對過哪幾種, 上面寫什麼, 標高量起來是多少)}, 要看一下的)。"""
     path, need, table = job
-    out, seen = [], {}
+    out, seen, odd = [], {}, []
     for kind in KINDS:
         try:
             if kind == "handoff":
@@ -132,7 +132,11 @@ def both(job):
 
                 bad, n = number_check.check(path, need)
                 out += bad
-                seen = {h: (sorted(n.got.get(h, ())), " ".join(s.split())) for _, _, h, s, _, _ in n.sheet.txt}
+                odd = n.odd
+                seen = {
+                    h: (sorted(n.got.get(h, ())), " ".join(s.split()), n.real.get(h, ""))
+                    for _, _, h, s, _, _ in n.sheet.txt
+                }
             elif kind == "form":
                 import form
 
@@ -143,17 +147,17 @@ def both(job):
                 ]
         except (Exception, SystemExit) as e:
             out.append(f"{NAMES[kind]}檢查跑不完，這一種等於沒查：{type(e).__name__} {str(e)[:80]}")
-    return out, seen
+    return out, seen, odd
 
 
 def versus(old, new, need=None, table=None):
     """old 改成 new，多了哪些毛病（worse）、修好哪些（better）、哪些原本就有但寫的東西變了（still）、原本就有的共幾個（had），
-    還有哪些數字原本對得起來、現在對不起來（slip）：多半是字改了線沒有動，或漏了一起改。
+    還有哪些數字原本對得起來、現在對不起來（slip）：多半是有一樣沒跟著改：字、圖上的線、引線的箭頭。
     物件編號不拿來比，換了編號不算新的。"""
     from collections import Counter
     from records import spread
 
-    (a, was), (b, now) = spread(both, [(str(old), need, table), (str(new), need, table)])
+    (a, was, odd), (b, now, hints) = spread(both, [(str(old), need, table), (str(new), need, table)])
     bare = lambda x: re.sub(
         r"(?<=讀不到。)[^；]*|(?:，?物件 ?)?#[0-9A-F.|]+(?:、#[0-9A-F.|]+)*", "", x
     )  # 底圖讀不到時，後面那句是去哪裡找的提示，放的地方不同就會不一樣
@@ -178,13 +182,17 @@ def versus(old, new, need=None, table=None):
             worse.remove(x)
             better.remove(y)
             still.append(x)
-    lost = {h: [x for x in k if x not in now[h][0]] for h, (k, _) in was.items() if h in now}
+    lost = {h: [x for x in k if x not in now[h][0]] for h, (k, *_) in was.items() if h in now}
     own = {x for h, L in lost.items() if was[h][1] != now[h][1] for x in L}
-    slip = [  # 一個數字會跟好幾種東西對，少對到一種就要說：坡度還對，長度不對了。別人的字改了才少掉的，講那個人就好
-        f"#{h}「{now[h][1][:40]}」（{'、'.join(L)}）"
-        for h, L in lost.items()
-        if L and (not now[h][0] or was[h][1] != now[h][1] or set(L) - own)
-    ]
+    why = {h: x for x in extra(hints, odd) for h in ids(x)}  # 算得出來應該是多少的，連數字一起講
+    slip = list(
+        dict.fromkeys(  # 一個數字會跟好幾種東西對，少對到一種就要說：坡度還對，長度不對了。別人的字改了才少掉的，講那個人就好
+            why.get(h)
+            or f"#{h}「{now[h][1][:40]}」（{'、'.join(L)}{'：' + now[h][2] if now[h][2] and '標高的位置' in L else ''}）"
+            for h, L in lost.items()
+            if L and (not now[h][0] or was[h][1] != now[h][1] or set(L) - own)
+        )
+    )
     blind = [x for x in b if "檢查跑不完" in x and x not in worse]  # 改之前就跑不完的：不是新的毛病，但這次等於沒查
     return {"worse": worse, "better": better, "still": still, "slip": slip, "blind": blind, "had": len(b) - len(worse)}
 
@@ -219,7 +227,9 @@ def say_since(r, all_=False):
     most = 10**6 if all_ else MOST
     return "\n".join(
         [
-            f"{r['file']}　跟 v{r['since']} 比：多了 {n('worse')} 個毛病、修好 {n('better')} 個、原本就有的 {r['had']} 個（{r['sec']} 秒）"
+            f"{r['file']}　跟 v{r['since']} 比：多了 {n('worse')} 個毛病"
+            + (f"、**改之前對得起來、現在對不上的 {n('slip')} 個**" if r["slip"] else "")
+            + f"、修好 {n('better')} 個、原本就有的 {r['had']} 個（{r['sec']} 秒）"
         ]
         + [f"  **{x}**" for x in r.get("blind", [])]
         + [f"  多了　{x}" for x in r["worse"][:most]]

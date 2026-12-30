@@ -1,6 +1,6 @@
 // DWG 和 DXF 互轉，由 tools/dwg.py 呼叫。參數：來源 目的 [補值檔]
 // 補值檔：ACadSharp 3.8.67 讀 DXF 會漏掉的值（屬性字的對齊、填充的島嶼方式、舊式引線的箭頭、多重引線的文字顏色和線的顏色），由 ezdxf 讀出來補回去。
-using ACadSharp; using ACadSharp.Entities; using ACadSharp.IO;
+using ACadSharp; using ACadSharp.Entities; using ACadSharp.IO; using ACadSharp.Objects;
 var log = new Dictionary<string, int>();
 void Note(object s, NotificationEventArgs e) { if (e.NotificationType == NotificationType.None) return; var m = System.Text.RegularExpressions.Regex.Replace(e.Message, @"\b[0-9A-F]+\b", "#"); log[m] = log.GetValueOrDefault(m) + 1; }
 static Color Raw(string s) { var v = (uint)int.Parse(s); return (v >> 24) switch { 0xC0 => Color.ByLayer, 0xC1 => Color.ByBlock, 0xC3 => new Color((short)(v & 0xFFFF)), _ => new Color((byte)(v >> 16), (byte)(v >> 8), (byte)v) }; }
@@ -24,6 +24,14 @@ if (args.Length > 2)
         else if (f[0] == "引" && d.TryGetCadObject(h, out MultiLeader l)) { l.ContextData.TextColor = Raw(f[2]); l.ContextData.BackgroundFillColor = Raw(f[3]); }
         else if (f[0] == "線" && d.TryGetCadObject(h, out MultiLeader q)) q.LineColor = Raw(f[2]);
     }
+// 出圖樣式字典的「Normal」：ACadSharp 3.8.67 讀 DXF 只記得它是預設值，沒有放進字典，寫 DWG 時就漏掉，預設值指到不存在的東西
+void Real(CadDictionary q, int deep = 0) {
+    foreach (var e in q.ToList()) {
+        if (e is CadDictionaryWithDefault f && (f.DefaultEntry is null or AcdbPlaceHolder) && !f.EntryNames.Any(n => f[n] == f.DefaultEntry)) { var p = new AcdbPlaceHolder(); f.DefaultEntry = p; f.Remove("Normal", out _); f.Add("Normal", p); }
+        else if (e is CadDictionary c && deep < 8) Real(c, deep + 1);
+    }
+}
+if (Dwg(args[1])) Real(d.RootDictionary);
 if (Dwg(args[1])) { d.Header.Version = ACadVersion.AC1032; using var w = new DwgWriter(args[1], d); w.OnNotification += Note; w.Write(); }
 else {
     if (d.Header.Version < ACadVersion.AC1015) d.Header.Version = ACadVersion.AC1015;   // R13、R14 的 DXF，讀寫程式存的時候一律升成 2000；一開始就升，後面改圖才留得住原文

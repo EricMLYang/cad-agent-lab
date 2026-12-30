@@ -173,6 +173,17 @@ say(
 )
 say(F["排水平面圖"]["scale"] == "100", "圖名旁邊的比例")
 say(R.place("A-A 剖面圖").get("fig") and R.figure("沒有這張圖") is None, "說圖名就指到那個小圖")
+E = Reader(R0 / "cases/04_site_drainage/opus56/output.dxf", quiet=True)
+name = lambda q: (E.figure(q) or {"fig": {"name": ""}})["fig"]["name"]
+say(
+    name("A-A 剖面") == "A-A 剖面圖"
+    and name("乙線縱斷面圖") == "乙線縱斷面"
+    and name("乙線入流工縱剖面") == "乙線入流工縱剖面(B1a→B2→池內)"
+    and not name("縱斷面")
+    and not name("平面圖"),
+    "圖名最後的「圖」、括號裡的可以不寫；說的不只一張就不猜",
+    [name(q) for q in ("A-A 剖面", "乙線縱斷面圖", "乙線入流工縱剖面", "縱斷面", "平面圖")],
+)
 d2 = ezdxf.new("R2018")
 d2.units = 6
 m = d2.modelspace()

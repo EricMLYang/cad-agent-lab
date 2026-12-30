@@ -202,6 +202,38 @@ def ours(path, stems):
     return out
 
 
+def around(text, w, n=22):
+    """長的說明只給講到它的那一段，不然只看得到第一條。"""
+    t = " ".join(text.split())
+    i = max(t.find(w), 0)
+    a = max(0, i - 8) if len(t) > n else 0
+    return ("…" if a else "") + t[a : a + n] + ("…" if a + n < len(t) else "")
+
+
+def cited(path, T):
+    """底圖上改掉、搬走的字，我們的圖也在講的：一樓高程改了，剖面上的 1FL 要跟著看。{第幾個字: [「字」]}"""
+    from after import tokens, worth
+    from read import UNIT as SIZE, Reader
+
+    R, out = Reader(path, quiet=True), {}
+    known = [w for g in R.D.groups for w in g if re.search(r"[\u4e00-\u9fff]{2,}", w)]
+    for i, (a, b, *_) in enumerate(T):
+        still = b.startswith("（字一樣")
+        same = a if still or not b else " ".join(w for w in re.findall(r"[^\s=:：]+", a) if w in b)
+        x, y = tokens(a), {} if still else tokens(b)
+        now = {worth(t) for t in y.values()}
+        L = {}
+        names = [w for w in known if w in a] or re.findall(r"(?<![A-Za-z0-9])\d?[A-Z]{2,}\d*(?![A-Za-z0-9])", same)
+        for w in dict.fromkeys(names):
+            L |= {r["id"]: (r, w) for r in R.find(w, limit=400)["hits"] if r["ref"] is None and r["text"]}
+        for t in x.values() if not still else ():
+            if isinstance(t, tuple) and worth(t) not in now and t[1] in SIZE:
+                L |= {r["id"]: (r, f"{t[0]:g}") for r in R.equal(*t[:2]) if r["ref"] is None and r["text"]}
+        if L:
+            out[i] = [f"{R.tag(r)}「{around(r['text'], w)}」" for r, w in L.values()]
+    return out
+
+
 def compare(old, new, mine=None, table=None):
     switch(domain.load(near=new))
     a, b = load(old), load(new)
@@ -378,12 +410,13 @@ def report(r, old, new, table):
     ]
     bad = [s for s in r["spots"] if s["mind"]]
     other = [s for s in r["spots"] if not s["mind"]]
-    num = [t for t in r["text"] if re.search(r"\d", t[0] + t[1])]
+    num = [t for t in r["text"] if re.search(r"\d", t[0] + ("" if t[1].startswith("（字一樣") else t[1]))]
     if not r["spots"] and not r["text"]:
         return "\n".join(M + ["- **線和字都一樣，沒有改**"]) + "\n"
     M += [
         f"- 線：{r['same']} 條一樣；改了 {len(r['spots'])} 處，會影響排水的 {len(bad)} 處",
-        f"- 字：改了 {len(r['text'])} 個，有數字的 {len(num)} 個",
+        f"- 字：改了 {len(r['text'])} 個，有數字的 {len(num)} 個"
+        + (f"；**我們的圖也在講的 {len(r['cited'])} 個，要跟著看**" if r.get("cited") else ""),
         "- 都是程式比的，圖層是什麼" + ("照對照表" if table else "用猜的，沒有人確認過"),
     ]
     row = lambda i, s: (
@@ -401,15 +434,23 @@ def report(r, old, new, table):
                 *(["", f"還有 {len(L) - 40} 處沒列，看圖"] if len(L) > 40 else []),
             ]
     if r["text"]:
+        ours_ = {r["text"][i]: L for i, L in r.get("cited", {}).items()}
+        rows = num + [t for t in r["text"] if t not in num]
+        rows.sort(key=lambda t: (t not in ours_, t not in num))
         M += [
             "",
             "## 字",
             "",
-            "| 原本 | 現在 | 位置 | 圖層 |",
-            "|---|---|---|---|",
+            "| 原本 | 現在 | 位置 | 圖層 |" + (" 我們的圖也在講 |" if "cited" in r else ""),
+            "|---|---|---|---|" + ("---|" if "cited" in r else ""),
             *[
-                f"| {a.replace(chr(10), ' ')[:40] or '（沒有）'} | {b.replace(chr(10), ' ')[:40] or '（刪掉了）'} | ({x:.6g}, {y:.6g}) | {l} |"
-                for a, b, x, y, l in (num + [t for t in r["text"] if t not in num])[:60]
+                f"| {t[0].replace(chr(10), ' ')[:40] or '（沒有）'} | {t[1].replace(chr(10), ' ')[:40] or '（刪掉了）'} | ({t[2]:.6g}, {t[3]:.6g}) | {t[4]} |"
+                + (
+                    f" {'、'.join(L[:6]) + (f'…共 {len(L)} 處' if len(L) > 6 else '') if (L := ours_.get(t)) else '—'} |"
+                    if "cited" in r
+                    else ""
+                )
+                for t in rows[:60]
             ],
         ]
     return (
@@ -420,7 +461,7 @@ def report(r, old, new, table):
                 "## 接下來",
                 "",
                 "1. 看 `改版比較.png`，有疑問的先問建築師是不是故意改的。",
-                "2. 用新版重跑 `base_clean.py`，換掉掛著的 DWG，再跑 `clash_check.py`；多出來的「撞到」就是這次改版造成的。",
+                "2. 用新版重跑 `python cad.py clean`，換掉掛著的 DWG，再跑 `python cad.py check`；多出來的「撞到」就是這次改版造成的。",
                 "3. 我們的圖照口說微調的規則改：尺寸、坐標表、高程、水理和說明一起改，改完列出改了什麼。",
             ]
         )
@@ -442,6 +483,8 @@ def cli(argv=None):
     if a.map:
         T = {r["原圖層"]: r["人確認"].strip() or r["看起來是"] for r in csv.DictReader(io.StringIO(wording(a.map)))}
     r = compare(a.old, a.new, ours(a.ours, {Path(a.old).stem, Path(a.new).stem}) if a.ours else None, T)
+    if a.ours and r.get("text"):
+        r["cited"] = cited(a.ours, r["text"])
     out = Path(a.out or domain.home(a.ours or a.new) / "改版")
     out.mkdir(parents=True, exist_ok=True)
     text = report(r, a.old, a.new, T)

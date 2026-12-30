@@ -9,3 +9,5 @@
 *.docx binary
 # cmd 讀 LF 的批次檔會跳錯行
 *.cmd text eol=crlf
+# 給 Windows 的 AutoCAD 載入的
+cad-agent.lsp text eol=crlf

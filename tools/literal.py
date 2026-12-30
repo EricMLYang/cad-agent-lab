@@ -431,6 +431,9 @@ def here(rows, say, whole=True):
     X = [(i, " ".join(clean(trad(t)).split())) for i, t in rows if t and t.strip()]
     if P and (Q := re.findall(r"「([^」]+)」", P[0])) and any(within(q, x) for q in Q for _, x in X):
         return [(i, *s[:2]) for q in Q for i, x in X if within(q, x) and (s := swap(x, q, b, quoted))]
+    a = re.sub(r"^\s*(?:請|麻煩)?\s*[把將]\s*", "", P[0]).strip(" 。.,，") if P else ""
+    if len(a) > 1 and (L := [(i, *q[:2]) for i, x in X if within(a, x) and (q := swap(x, a, b, quoted))]):
+        return L  # 他寫了舊的是哪一段，就只換那一段
     G = [(g[0], i, x[g[1] : g[2]]) for i, x in X if (g := next(iter(runs(x, b)), None))]
     if G:
         G.sort()

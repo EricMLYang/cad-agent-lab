@@ -14,7 +14,7 @@
 位置的寫法：#2D7（物件的編號，就是 CAD 自己的編號，改過圖也不會變；圖塊裡面的第 3 個是 #2D7.3）、12.5,30（坐標）、0,0,50,30（框）、D-01 或 第3塊（哪一張）、軸:3/B（軸線交點，指定哪一張就寫 軸:3/B@第6塊）、300,10,410,60@D-01（那張圖紙上的一塊，單位是公釐，原點在左下角）、小圖.png@512,300（切出來的小圖上的一點），其他的當成字去找。
 坐標一律是圖的單位，長度和面積換成公尺。"""
 
-import argparse, fnmatch, json, math, re, sqlite3, sys, time
+import argparse, difflib, fnmatch, json, math, re, sqlite3, sys, time
 from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np
@@ -58,8 +58,25 @@ KINDS = {
     "標註": ("DIMENSION",),
     "填充": ("HATCH", "SOLID"),
     "引線": ("MULTILEADER", "LEADER"),
+    "單行字": ("TEXT",),
 }
 TEXTS = ("TEXT", "MTEXT", "ATTRIB")
+
+
+def kinds(k):
+    """「多行字」「線」「LWPOLYLINE」→ CAD 的種類。我們自己印出來的名字都要收；看不懂的要說，不能當作圖上沒有。"""
+    if K := KINDS.get(k) or tuple(x for x, z in ZH.items() if z == k):
+        return K
+    from ezdxf.entities import factory
+
+    if k.upper() in ZH or k.upper() in factory.ENTITY_CLASSES:
+        return (k.upper(),)
+    raise Lost(
+        f"沒有「{k}」這一種。可以寫：{'、'.join(dict.fromkeys([*KINDS, *ZH.values()]))}，或 CAD 的名稱 LWPOLYLINE"
+    )
+
+
+CODED = re.compile(r"^\d+[_-]")  # 測量圖的圖層前面有分類碼：96230_瓦斯管
 TAG = r"(?:[^#,、|]+\|)*[0-9A-Fa-f]+(?:\.\d+)?"  # 2D7、2D7.3、ARCH|46、ARCH|5F.3
 PATHS = ("LINE", "LWPOLYLINE", "POLYLINE", "ARC", "SPLINE", "ELLIPSE")
 f = lambda v: f"{v:.3f}".rstrip("0").rstrip(".") if abs(v) < 1e5 else f"{v:.2f}".rstrip("0").rstrip(".")
@@ -163,6 +180,7 @@ def nearest(A, B):
 
 class Reader:
     def __init__(s, path, D=None, quiet=False):
+        s.path = Path(path)
         s.I = Index.open(path, log=None if quiet else lambda t: print(t, file=sys.stderr))
         s.m = {**s.I.meta, "file": Path(path).name}  # 內容一樣的檔共用一份索引，檔名要用現在這個
         s.k = s.m["k"]
@@ -183,6 +201,7 @@ class Reader:
         s.views = [(sh["name"], v) for sh in s.sheets for v in sh["views"]]
         s._bub = s.m.get("grid_rows", [])
         s._mark = s._warp = s._at = s._leads = s._tables = None
+        s._on = {}
         s.untabled = False
         s._ruled = {}
 
@@ -415,9 +434,12 @@ class Reader:
         if not re.search(r"圖|剖面|斷面|立面|平面|大樣|放大|^(\w)-\1$|(?i:plan|section|detail|elev)", trad(q)):
             return None
         sh = s.sheet(on) if on else None
-        H = [
-            g for g in s.things()["figs"] if tight(trad(q)) == tight(g["name"]) and (not sh or g["space"] == sh["name"])
-        ]
+        full = lambda t: tight(trad(t))
+        bare = lambda t: re.sub(
+            r"圖$", "", full(re.sub(r"[（(][^（()）]*[）)]", "", t))
+        )  # 「(B1a→B2)」和最後的「圖」可以不寫
+        F = [g for g in s.things()["figs"] if not sh or g["space"] == sh["name"]]
+        H = next((L for f in (full, bare) if f(q) and (L := [g for g in F if f(q) == f(g["name"])])), [])
         if len(H) != 1:
             return None
         g = H[0]
@@ -435,8 +457,12 @@ class Reader:
     def place(s, q, geo=False):
         """{"rows": 物件, "pt" 或 "box" 或 "sheet", "say": 是什麼}。geo：要的是實際的線不是字，說「地界」就給地界線。"""
         q = q.strip()
-        if re.fullmatch(rf"#{TAG}(\s*[,、]\s*#?{TAG})*", q):
-            R = [r for h in re.split(r"[,、]", q) for r in s.tagged(h.strip().lstrip("#"))]
+        if q in ("選的", "畫面"):  # 他在 AutoCAD 選起來的、畫面上看到的（tools/acad.py）
+            import acad
+
+            return acad.place(s, q)
+        if re.fullmatch(rf"#{TAG}([\s,、]+#?{TAG})*", q):
+            R = [r for h in re.split(r"[\s,、]+", q) for r in s.tagged(h.lstrip("#"))]
             return {"rows": R, "say": "、".join(map(s.name, R[:3]))}
         if m := re.fullmatch(r"(.+\.png)@(\d+),(\d+)", q):
             x, y = pixel(m[1], int(m[2]), int(m[3]))
@@ -517,10 +543,12 @@ class Reader:
         if (sh := s.sheet(q)) and not (geo and tight(q) != tight(sh["name"]) and s.loose(sh, q)):
             return {"rows": [], "sheet": sh, "say": sh["name"]}
         if geo:
+            W = s.alike(q)
             L = [
                 l
                 for l, i in s.layers().items()
-                if tight(q) in [tight(c) for c in re.split("[、，]", i["is"])] or tight(q) == tight(l.split("|")[-1])
+                if W
+                & {tight(c) for c in (*re.split("[、，]", i["is"]), l.split("|")[-1], CODED.sub("", l.split("|")[-1]))}
             ]
             R = (
                 s.rows(
@@ -567,6 +595,7 @@ class Reader:
         return {
             "rows": [*aim.values(), *(r for r in words if r["id"] not in aim)],
             "aim": [*aim.values()],
+            "lay": lay,
             "lead": lead,
             "say": f"「{q}」{len(same)} 處",
             "text": True,
@@ -939,6 +968,18 @@ class Reader:
         mine = {n for n, *_ in s.printed(r)} if s.views and r["space"] == "Model" else set()
         marks = ("立面、剖面、詳圖", "軸線", "尺寸", "文字", "圖框、圖簽", "表格")
 
+        runs = lambda t: re.findall(r"[\u4e00-\u9fff]+|[a-z]{3,}", norm(t or ""))
+        name = next(iter(runs(r["text"])), "")
+
+        def kin(c):
+            """引線寫「放流管」，箭頭旁邊有管也有溝：是管的那一層先。名字對得上 0，同一種東西 1（自己畫的先），看不出來 2。"""
+            L = runs(c["layer"].split("|")[-1]) + runs(s.layers().get(c["layer"], {}).get("note")) + runs(c["name"])
+            if not name or not L:
+                return 2, 0
+            if any(name in w or w in name and len(w) > 1 for w in L):
+                return 0, 0
+            return (1, bool(c["ref"])) if name[-1] >= "\u4e00" and any(w[-1] == name[-1] for w in L) else (2, 0)
+
         def far(p, c, g):
             """離箭頭多遠。箭頭落在一個小東西（陰井、人孔）裡面，就是指它。"""
             if c["closed"] and c["x0"] is not None and max(c["x1"] - c["x0"], c["y1"] - c["y0"]) * s.k <= 3:
@@ -959,18 +1000,19 @@ class Reader:
             if not C:
                 continue
             D = [
-                (s.layers().get(c["layer"], {}).get("is") in marks, d, c["kind"] == "HATCH", c["len"] or 1e9, c)
+                (s.layers().get(c["layer"], {}).get("is") in marks, kin(c), d, c["kind"] == "HATCH", c["len"] or 1e9, c)
                 for c in C
                 if len(g := s.bare(c))
                 and (d := far(p, c, g)) <= t
                 and (not mine or mine & {n for n, *_ in s.printed(c)})
             ]
             if D:
-                out.append(min(D, key=lambda q: (q[0], round(q[1] / t, 1), q[2], q[3]))[4])
+                out.append(min(D, key=lambda q: (q[0], q[1], round(q[2] / t, 1), q[3], q[4]))[5])
         return out
 
     def find(s, q="", layer=None, kind=None, inside=None, near=None, within=None, side=None, limit=30, all_=False):
         """字、圖塊名、屬性、標註的數字、圖層都找。同義詞由領域包給。"""
+        on = layer and s.onlayer(layer)
         W = s.D.words(q) if q else []
         P = [re.compile(domain.edge(w)) for w in W]
         hits = {}
@@ -1009,26 +1051,21 @@ class Reader:
         elif not layer and not kind:
             raise Lost("要找什麼？給字、--layer 或 --kind")
         else:
-            K = KINDS.get(kind, (kind.upper(),)) if kind else ()
+            K = kinds(kind) if kind else ()
             R = [
                 {**r, "rank": 0}
                 for r in s.rows(
-                    "(? is null or lower(layer) glob ? or lower(layer) glob '*|' || ?)"
-                    + (f" and kind in ({', '.join('?' * len(K))})" if K else ""),
-                    *[layer and layer.lower()] * 3,
+                    " and ".join(
+                        [f"{c} in ({', '.join('?' * len(V))})" for c, V in (("layer", on or ()), ("kind", K)) if V]
+                    ),
+                    *(on or ()),
                     *K,
                 )
             ]
-        if layer:
-            R = [
-                r
-                for r in R
-                if fnmatch.fnmatch(r["layer"].lower(), layer.lower())
-                or r["ref"]
-                and fnmatch.fnmatch(r["layer"].lower(), f"*|{layer.lower()}")
-            ]
+        if on:
+            R = [r for r in R if r["layer"] in on]
         if kind:
-            K = KINDS.get(kind, (kind.upper(),))
+            K = kinds(kind)
             R = [r for r in R if r["kind"] in K]
         lays = []
         if q:
@@ -1119,8 +1156,43 @@ class Reader:
                 }
         return s._lay
 
+    def alike(s, q):
+        """這個說法和它的別種說法：「樹」也是「喬木」。像 B1 這種編號只照字面，它是地下室，也可能是陰井。"""
+        return {tight(w) for w in ([q] if re.search(r"[a-z]-?\d", norm(q)) else s.D.words(q) or [q])}
+
+    def onlayer(s, q):
+        """--layer 寫的是哪幾層：圖層名稱（可以用 *，底圖的不用寫前面的「ARCH|」），或圖層是什麼（喬木、地界）；好幾個用逗號或 | 分開。
+        一層都對不上就說沒有，不能回 0 個，看起來像查過了。"""
+        if q not in s._on:
+            every = {r[0] for r in s.I.db.execute("select distinct layer from obj where layer is not null")}
+            bare = lambda l: CODED.sub("", l.split("|")[-1])
+
+            def one(p):
+                p = p.strip().lower()
+                fit = lambda t: fnmatch.fnmatchcase(t.lower(), p)
+                kind = lambda l: {tight(c) for c in re.split("[、，（）]", s.layers().get(l, {}).get("is") or "") if c}
+                return {l for l in every if fit(l) or fit(l.split("|")[-1]) or fit(bare(l))} or {
+                    l for l in every if s.alike(p) & kind(l)
+                }
+
+            hit = one(q)
+            if not hit:
+                parts = [w for w in re.split(r"[|,，、]", q) if w.strip()]
+                got = {w: one(w) for w in parts} if len(parts) > 1 else {q: set()}
+                if miss := [w for w, L in got.items() if not L]:
+                    has = Counter(l.split("|")[-1] for l in every)
+                    like = difflib.get_close_matches(miss[0], has, 3, 0.4) or [l for l, _ in has.most_common(6)]
+                    raise Lost(
+                        f"沒有哪個圖層叫「{'」「'.join(miss)}」，也沒有哪一層是這種東西。最像的是 {'、'.join(like)}；map 會列出全部的圖層"
+                    )
+                hit = set().union(*got.values())
+            s._on[q] = hit
+        return s._on[q]
+
     # ---- 這是什麼 ----
     def what(s, q):
+        if re.fullmatch(rf"#{TAG}([\s,、]+#?{TAG})+", q := q.strip()):  # 一次問好幾個：每一個都要答
+            return {"many": [s.what(f"#{h.lstrip('#')}") for h in re.split(r"[\s,、]+", q)]}
         p = s.place(q)
         if "sheet" in p and "sheet" not in (w := s.place(q, True)):  # 圖名裡也有這個字：問的是東西，不是那張圖
             p = {**w, "rows": w.get("lead") or w["rows"]}
@@ -1164,7 +1236,7 @@ class Reader:
                 else [G[:, [0, 2]].min(), G[:, [1, 3]].min(), G[:, [0, 2]].max(), G[:, [1, 3]].max()]
             )
             t = 0.05 / s.k
-            if r["kind"] in ("LINE", "LWPOLYLINE", "POLYLINE") and len(G) <= 12:
+            if r["kind"] in ("LINE", "LWPOLYLINE", "POLYLINE"):
                 P = [G[0, :2], *G[:, 2:]]
                 out["corners"] = [[round(float(a), 4) for a in c] for c in (P[:-1] if r["closed"] else P)]
             if r["kind"] not in (*TEXTS, "DIMENSION", "MULTILEADER", "LEADER"):
@@ -1299,7 +1371,7 @@ class Reader:
 
     # ---- 附近、裡面、沿線、量 ----
     def near(s, q, within=3.0, limit=30, kind=None, layer=None):
-        p = s.place(q, True)
+        p, on = s.place(q, True), layer and s.onlayer(layer)
         if p.get("text") and len(p["rows"]) > 1:  # 同一個名字寫在好幾張圖上：每一處的旁邊都看
             H = {}
             for r in p["rows"][:40]:
@@ -1326,8 +1398,8 @@ class Reader:
             )
             if r["id"] not in me
             and r["parent"] not in me
-            and (not kind or r["kind"] in KINDS.get(kind, (kind.upper(),)))
-            and (not layer or fnmatch.fnmatch(r["layer"].lower(), layer.lower()))
+            and (not kind or r["kind"] in kinds(kind))
+            and (not on or r["layer"] in on)
         ]
         if not R:
             return {"of": p["say"], "within": within, "total": 0, "hits": []}
@@ -1338,7 +1410,7 @@ class Reader:
         return {"of": p["say"], "within": within, "total": len(H), "parts": parts, "hits": H[:limit]}
 
     def inside(s, q, limit=60, kind=None, layer=None):
-        p = s.place(q)
+        p, on = s.place(q), layer and s.onlayer(layer)
         inn = s.member(p)
         w = p.get("box") or (p["sheet"]["box"] if "sheet" in p and p["sheet"]["space"] == "Model" else None)
         Q = getattr(inn, "rooms", None)
@@ -1354,9 +1426,7 @@ class Reader:
                 "x is not null and kind != 'VIEWPORT'" + (" and x between ? and ? and y between ? and ?" if w else ""),
                 *map(float, (w[0], w[2], w[1], w[3]) if w else ()),
             )
-            if (not kind or r["kind"] in KINDS.get(kind, (kind.upper(),)))
-            and (not layer or fnmatch.fnmatch(r["layer"].lower(), layer.lower()))
-            and inn(r)
+            if (not kind or r["kind"] in kinds(kind)) and (not on or r["layer"] in on) and inn(r)
         ]
         me = {r["id"] for r in p["rows"]}
         R = [r for r in R if r["parent"] not in me or p["rows"] and p["rows"][0]["kind"] == "INSERT"]
@@ -1573,9 +1643,13 @@ class Reader:
         )
 
     def ways(s, p):
-        """量的時候要用哪些東西：引線指著的優先，再來才是寫著字的地方。"""
-        aim = p.get("aim")
-        return ([{**p, "rows": aim}] if aim and len(aim) < len(p["rows"]) else []) + [p]
+        """量的時候要用哪些東西：引線指著的優先，再來是同名圖層上的線，最後才是寫著字的地方。"""
+        aim, lay = p.get("aim"), p.get("lay")
+        return (
+            ([{**p, "rows": aim}] if aim and len(aim) < len(p["rows"]) else [])
+            + ([{**p, "rows": lay}] if lay else [])
+            + [p]
+        )
 
     def owner(s, p, e):
         """量到的那一點是哪個物件的。東西太多就不找。"""
@@ -1740,6 +1814,8 @@ class Reader:
             "dy_m": fine(float(v[1] - u[1]) * s.k, 4),
             "used": [s.line(o) if (o := s.owner(z, e)) else None for z, e in ((p, u), (q, v))],
         }
+        if hit and not apart:
+            out["levels"] = s.over(p, q, A, B)
         if apart:
             out["apart"] = True
         elif k := s.warp(*u) or s.warp(*v):
@@ -1750,6 +1826,19 @@ class Reader:
         if None not in z and d:
             out |= {"dz": z[1] - z[0], "slope": (z[1] - z[0]) / (d * s.k)}
         return out
+
+    def over(s, p, q, A, B):
+        """兩條線在平面上交叉：上下隔多少。印在剖面、縱斷面裡的，直的就是高低，不用再算。"""
+        import depth
+
+        X = depth.crossing(A, B)
+        if not X or depth.upright(s, X[0]):
+            return None
+        on = lambda R: sorted((r for r in R if r["n"]), key=lambda r: p2s(np.array([X[0]], float), s.bare(r)).min())
+        a, b = on(p["rows"]), on(q["rows"])
+        return (
+            depth.between(s, a[:3], b[0], X[0]) if a and b and all(depth.linear(s, r) for r in (a[0], b[0])) else None
+        )
 
     # ---- 表格 ----
     def table(s, q):
@@ -2640,6 +2729,8 @@ def say(R, verb, r):
             )
         if r.get("like"):
             out.append("最像的字：" + "、".join(f"「{x}」" for x in r["like"]))
+    elif verb == "what" and "many" in r:
+        return "\n\n".join(say(R, verb, x | {"all": r.get("all")}) for x in r["many"])
     elif verb == "what" and "row" not in r:
         out += (
             [f"{pt(*r['at'])}｜{r['where']}"]
@@ -2690,11 +2781,12 @@ def say(R, verb, r):
             f"量到 {f(x['val'])}（圖的單位）" if x["val"] is not None else "",
         ]
         out.append("  " + "、".join(g for g in G if g)) if any(G) else 0
-        out += (
-            [f"  {'兩端' if x['kind'] == 'LINE' else '角點'}：{'、'.join(pt(*c) for c in r['corners'])}"]
-            if r.get("corners")
-            else []
-        )
+        if C := r.get("corners"):
+            few = C if len(C) <= 12 or r.get("all") else C[:6]
+            out.append(
+                f"  {'兩端' if x['kind'] == 'LINE' else '角點'}：{'、'.join(pt(*c) for c in few)}"
+                + (f"…共 {len(C)} 個點，加 --all 看全部；有弧的地方是切成小段的點" if len(few) < len(C) else "")
+            )
         e = r["extra"]
         out += [f"  屬性：{'、'.join(f'{a}={b}' for a, b in e['屬性'].items())}"] if e.get("屬性") else []
         out += [f"  **數字是手打的**：「{e['手打的字']}」"] if e.get("手打的字") else []
@@ -2788,6 +2880,11 @@ def say(R, verb, r):
                 )
                 + (f"，高差 {f(r['dz'])}，坡度 {100 * r['slope']:.3g}%" if "dz" in r else "")
             )
+            if r.get("levels"):
+                out.append(
+                    f"  這是平面上的交叉。{r['levels']['say']}"
+                    + (f"（{'、'.join(r['levels']['src'])}）" if r["levels"]["src"] else "")
+                )
             if r.get("apart"):
                 out.append("  **這兩個不在同一張圖上，這個距離沒有意義。** 用 what 看它還寫在哪，再用編號指定")
             out += [f"  {k}：{t}" for k, t in zip(("從", "到"), r["used"]) if t]
@@ -3069,7 +3166,11 @@ OPTIONS = {  # 選項：哪些指令能用、說明、其他設定
     "--layer": ("find near in", "只看這個圖層，可以用 *，也可以寫它是什麼：地界", {}),
     "--kind": ("find near in", "只看這一種：" + "、".join(KINDS) + "，或 CAD 的名稱 LWPOLYLINE", {}),
     "--limit": ("find near in", "最多列幾個", {"type": int}),
-    "--all": ("find look", "find：全部列出來；look：全部的圖拼成一張", {"action": "store_true"}),
+    "--all": (
+        "find what look",
+        "find：全部列出來；what：每一個角點都列；look：全部的圖拼成一張",
+        {"action": "store_true"},
+    ),
     "--any-layer": ("trace", "換圖層也繼續走", {"action": "store_true"}),
     "--mark": ("look", "把找到的標上紅色號碼，可以給好幾次", {"action": "append", "default": []}),
     "--pad": ("look", "四周多留幾公尺", {"type": float}),
@@ -3132,7 +3233,7 @@ def main(argv):
         r = {
             "map": lambda: R.map(q or None),
             "find": lambda: R.find(q, a.layer, a.kind, v["in"], a.near, a.within, a.side, all_=a.all, **lim),
-            "what": lambda: R.what(q),
+            "what": lambda: R.what(q) | ({"all": True} if a.all else {}),
             "near": lambda: R.near(q, a.within or 3, kind=a.kind, layer=a.layer, **lim),
             "in": lambda: R.inside(q, kind=a.kind, layer=a.layer, **lim),
             "trace": lambda: R.trace(q, a.any_layer),

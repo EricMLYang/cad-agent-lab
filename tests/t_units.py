@@ -117,8 +117,20 @@ say("圖上寫「圖上尺寸單位" in got["單位說明"][1], "圖上自己寫
 say("圖上寫" not in got["高程單位"][1], "「高程單位公尺」講的不是圖的單位", got["高程單位"])
 want["高程單位"] = got["高程單位"][0]
 
+for k, fac, u in (("呎吋標註", 1, "英吋"), ("一單位一呎", 12, "英呎")):  # 檔頭都寫英呎，看印的和量到的才知道
+    d, m = new(2)
+    d.header["$LUNITS"] = 4
+    [
+        text(m, t, 0, 900 + 20 * i, 10)
+        for i, t in enumerate(("LIVING 16'0\"X22'6\"", "TOILET 8'0\"X6'0\"", "D1", "W2", "PLAN"))
+    ]
+    for i, (w, t) in enumerate(((240, "20'"), (24, "2'"), (46.4, "3'-10 3/8\""), (9, '9"'))):
+        m.add_linear_dim(base=(0, 40 * i - 9), p1=(0, 40 * i), p2=(w / fac, 40 * i), text=t).render()
+    got[k], want[k] = read(d, k), u
+say("標註印 20'，量到 240，一個單位就是一英吋" in got["呎吋標註"][1], "呎吋標註說得出憑哪一個標註", got["呎吋標註"])
+
 bad = {k: got[k] for k in want if got[k][0] != (want[k] or "不知道")}
-say(not bad, "十張不同毛病的圖，單位都認對；沒有線索的說不知道", bad)
+say(not bad, f"{len(want)} 張不同毛病的圖，單位都認對；沒有線索的說不知道", bad)
 say(
     "1:20" in got["比例和字高"][1]
     and "A3" in got["紙的大小"][1]

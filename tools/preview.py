@@ -117,12 +117,17 @@ def cli(argv=None):
     )
     a.add_argument("dxf", metavar="圖", help="DXF 或 DWG")
     a.add_argument("out", nargs="?", metavar="輸出資料夾", help="不寫就放圖旁邊的 preview")
+    a.add_argument("--out", dest="to", metavar="資料夾", help="同上，寫成選項也可以")
     a.add_argument("--dpi", type=int, default=150, help="一吋幾點，不寫是 150")
     a.add_argument("--pdf", action="store_true", help="整套合成一個 PDF，實際大小")
     a.add_argument("--pdf-each", action="store_true", help="一張一個 PDF")
     a.add_argument("--only", metavar="D-01", help="只轉這一張")
     a = a.parse_args(argv)
-    print("\n".join(render(a.dxf, a.out or Path(a.dxf).resolve().parent / "preview", a.dpi, a.pdf, a.only, a.pdf_each)))
+    print(
+        "\n".join(
+            render(a.dxf, a.to or a.out or Path(a.dxf).resolve().parent / "preview", a.dpi, a.pdf, a.only, a.pdf_each)
+        )
+    )
     return 0
 
 

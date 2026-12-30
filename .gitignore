@@ -9,3 +9,5 @@ tools/dwg_src/obj/
 .cache/
 .cad/
 .審圖/
+*.agent
+*.picked

@@ -136,6 +136,15 @@ class Things:
             s.small[sp] = L, np.array([(r["x0"], r["y0"], r["x1"], r["y1"]) for r in L], float).reshape(-1, 4)
         return s.small[sp]
 
+    def below(s, r):
+        """「陰井 B2」一行、「溝底 22.72」下一行，分成好幾個單行文字寫的：代號下面那幾行。"""
+        if "_below" not in s.__dict__:
+            s._below = defaultdict(list)
+            for i, j in names.piles(s.R).items():
+                if i in s.by and i not in s.at:
+                    s._below[j["id"]].append(s.by[i])
+        return s._below.get(r["id"], [])
+
     def anchor(s, r):
         """這行字講的東西在哪：引線指著的、屬性掛著的圖塊、旁邊的小符號；都沒有才用字自己的位置。
         回傳 (x, y, 那個物件或 None, 多確定 0～3)。"""
@@ -159,9 +168,12 @@ class Things:
         L, B = s.symbols(r["space"])
         h = r["h"] or 1
         if len(L):
+            x0, y0, x1, y1 = (
+                f(q[k] for q in [r, *s.below(r)]) for f, k in ((min, "x0"), (min, "y0"), (max, "x1"), (max, "y1"))
+            )
             d = np.hypot(
-                np.maximum(0, np.maximum(B[:, 0] - r["x1"], r["x0"] - B[:, 2])),
-                np.maximum(0, np.maximum(B[:, 1] - r["y1"], r["y0"] - B[:, 3])),
+                np.maximum(0, np.maximum(B[:, 0] - x1, x0 - B[:, 2])),
+                np.maximum(0, np.maximum(B[:, 1] - y1, y0 - B[:, 3])),
             )
             near = (d < 2 * h) & (np.maximum(B[:, 2] - B[:, 0], B[:, 3] - B[:, 1]) < 9 * h)
             if near.any():
@@ -301,7 +313,9 @@ class Things:
         for q in F:
             k = label[q["name"]].most_common(1)
             [fields.add(k[0][0] if k else q["name"], raw, h, "") for h, raw in q["src"]]
-        for r, w, _ in L:
+        more = [q for r, *_ in L if r["id"] not in s.at for q in s.below(r)]
+        mine |= {r["id"] for r in more}
+        for r in [r for r, *_ in L] + more:
             if r["id"] in s.at or len(owns(r["text"])) > 1:
                 continue
             for q in spoken(
@@ -772,47 +786,66 @@ def kinds_of(R):
     [G[R.real(r["name"])].append(r) for r in rows if not skip(r["name"])]
     N = Counter()
     [N.update({R.real(n): k}) for n, k in total.items()]
-    out = []
-    for n, k in N.most_common():
-        L = G.get(n, [])
-        lay = Counter(r["layer"] for r in L)
-        A = {}
-        for r in L[:2000]:
-            for a, v in ((json.loads(r["extra"]) if r["extra"] else {}).get("屬性") or {}).items():
-                A.setdefault(a, Counter())[v] += 1
-        told = R.D.blocks.get(n)
-        guess = domain.guess(R.D, n, [], Counter()) if not told else None
-        by = R.layers().get(lay.most_common(1)[0][0], {}) if lay else {}
-        what = told or (guess[0] if guess and guess[0] != "不知道" and guess[2] != "低" else by.get("is"))
-        own = [r for r in L if r["parent"] is None and r["x0"] is not None] or [r for r in L if r["x0"] is not None]
-        own.sort(key=lambda r: max(r["x1"] - r["x0"], r["y1"] - r["y0"]))
-        eg = own[len(own) // 2] if own else None  # 大小在中間的那一個，不要拿縮錯的當代表
-        P = Counter(
-            short(q) for r in L[:300] for q, *_ in (R.printed(r)[:3] if R.views or r["space"] != "Model" else [])
-        )
-        if not P and L:
-            P = Counter(b["name"] for r in L[:300] if (b := R.block(r["x"], r["y"])))
-        out.append(
-            {
-                "name": n,
-                "as": sorted({r["name"] for r in L} - {n}),
-                "n": k,
-                "inside": k - sum(r["parent"] is None for r in L),
-                "layers": lay.most_common(4),
-                "sheets": P.most_common(6),
-                "attrs": {a: [v for v, _ in c.most_common(12)] + (["…"] if len(c) > 12 else []) for a, c in A.items()},
-                "size": [(eg["x1"] - eg["x0"]) * R.k, (eg["y1"] - eg["y0"]) * R.k] if eg else None,
-                "is": None if what == "不知道" else what,
-                "told": bool(told),
-                "eg": R.tag(eg) if eg else None,
-            }
-        )
-    return out
+    return [about(R, n, k, G.get(n, [])) for n, k in N.most_common()]
 
 
-def instances(R, name):
-    """這一種圖塊的每一個。"""
+def under(R):
+    """掛著的底圖裡有哪些圖塊。樹、燈、廁所多半畫在建築師的圖裡，問「有幾棵樹」不能只數自己這張。"""
+    G = defaultdict(list)
+    for r in R.rows("kind = 'INSERT' and ref is not null and parent is null and name is not null"):
+        if not re.match(r"\*[DTXdtx]\d|_", r["name"]):
+            G[r["ref"], r["name"].split("|")[-1]].append(r)
+    G = sorted(G.items(), key=lambda q: -len(q[1]))
+    return [{**about(R, n, len(L), L), "ref": x} for (x, n), L in G]
+
+
+def about(R, n, k, L):
+    """一種圖塊：叫 n，一共 k 個，L 是看得到的那幾個。"""
+    lay = Counter(r["layer"] for r in L)
+    A = {}
+    for r in L[:2000]:
+        for a, v in ((json.loads(r["extra"]) if r["extra"] else {}).get("屬性") or {}).items():
+            A.setdefault(a, Counter())[v] += 1
+    told = R.D.blocks.get(n)
+    guess = domain.guess(R.D, n, [], Counter()) if not told else None
+    by = R.layers().get(lay.most_common(1)[0][0], {}) if lay else {}
+    what = told or (guess[0] if guess and guess[0] != "不知道" and guess[2] != "低" else by.get("is"))
+    own = [r for r in L if r["parent"] is None and r["x0"] is not None] or [r for r in L if r["x0"] is not None]
+    own.sort(key=lambda r: max(r["x1"] - r["x0"], r["y1"] - r["y0"]))
+    eg = own[len(own) // 2] if own else None  # 大小在中間的那一個，不要拿縮錯的當代表
+    P = Counter(short(q) for r in L[:300] for q, *_ in (R.printed(r)[:3] if R.views or r["space"] != "Model" else []))
+    if not P and L:
+        P = Counter(b["name"] for r in L[:300] if (b := R.block(r["x"], r["y"])))
+    return {
+        "name": n,
+        "as": sorted({r["name"] for r in L} - {n}),
+        "n": k,
+        "inside": k - sum(r["parent"] is None for r in L),
+        "layers": lay.most_common(4),
+        "sheets": P.most_common(6),
+        "attrs": {a: [v for v, _ in c.most_common(12)] + (["…"] if len(c) > 12 else []) for a, c in A.items()},
+        "size": [(eg["x1"] - eg["x0"]) * R.k, (eg["y1"] - eg["y0"]) * R.k] if eg else None,
+        "is": None if what == "不知道" else what,
+        "told": bool(told),
+        "eg": R.tag(eg) if eg else None,
+    }
+
+
+def instances(R, name, ref=None):
+    """這一種圖塊的每一個。給 ref 就是那份底圖裡的。"""
+    if ref:
+        L = R.rows("kind = 'INSERT' and ref = ? and parent is null order by id", ref)
+        return [r for r in L if (r["name"] or "").split("|")[-1] == name]
     return [r for r in R.rows("kind = 'INSERT' and ref is null order by id") if R.real(r["name"]) == name]
+
+
+def symbols_of(R, q):
+    """「喬木」「樹」：沒有編號、沒有名字，只畫成圖塊的東西。圖塊名、這是什麼、圖層都比，底圖裡的也算。"""
+    W = [re.compile(domain.edge(w)) for w in (R.D.words(q) or [norm(q)])]
+    hit = lambda k: any(
+        w.search(norm(t or "")) for w in W for t in (k["name"], k["is"], *(l.split("|")[-1] for l, _ in k["layers"]))
+    )
+    return [k for k in (*kinds_of(R), *under(R)) if hit(k)]
 
 
 def sheet_of(R, K, out=None, px=1092):
@@ -1326,7 +1359,28 @@ def main(argv):
             n = save(R, D, a.out)
             print(f"{a.out}：{n:,} 行，一行一個。坐標照圖上的（{R.m['unit']}）")
             return 0
-        how, L = pick(R, D, q, a.sheet)
+        try:
+            how, L = pick(R, D, q, a.sheet)
+        except Lost as e:
+            if a.sheet or not (K := symbols_of(R, q)):
+                F = R.find(q, limit=4) if q else {"hits": [], "layers": []}
+                L = [R.line(r) for r in F["hits"]]
+                lay = "、".join(f"{l['layer']}（{l['n']} 個物件）" for l in F["layers"][:4])
+                raise Lost(
+                    str(e)
+                    + (f"\n圖上寫著的有 {F['total']} 處：\n  " + "\n  ".join(L) if L else "")
+                    + (
+                        f"\n圖層：{lay}。看上面有什麼：find 圖 --layer {F['layers'][0]['layer'].split('|')[-1]}"
+                        if lay
+                        else ""
+                    )
+                ) from None
+            if a.json:
+                print(json.dumps(K, ensure_ascii=False))
+                return 0
+            print(f"「{q}」沒有一個一個取名字或編號，畫成圖塊的有：")
+            print("\n".join(tell_blocks(R, K) + [f"每一個在哪：blocks 圖 {K[0]['name']}"]))
+            return 0
         if a.json:
             print(json.dumps(L if q or a.sheet else D, ensure_ascii=False))
             return 0
@@ -1367,8 +1421,9 @@ def main_blocks(argv):
                 or [k for k in K if k["is"] and tight(q) == tight(k["is"])]
                 or [k for k in K if tight(q) in tight(k["name"])]
             )
+            H = H or [k for k in under(R) if tight(q) in (tight(k["name"]), tight(k["is"] or ""))] or symbols_of(R, q)
             if not H:
-                raise Lost(f"沒有叫「{q}」的圖塊。有的是：{'、'.join(k['name'] for k in K[:30])}")
+                raise Lost(f"沒有叫「{q}」的圖塊。有的是：{'、'.join(k['name'] for k in (*K, *under(R))[:30])}")
         else:
             H = K
         if a.kind:
@@ -1391,7 +1446,9 @@ def main_blocks(argv):
         if a.json:
             print(
                 json.dumps(
-                    [{**H[0], "at": [R.pack(r) for r in instances(R, H[0]["name"])]}] if q and len(H) == 1 else H,
+                    [{**H[0], "at": [R.pack(r) for r in instances(R, H[0]["name"], H[0].get("ref"))]}]
+                    if q and len(H) == 1
+                    else H + ([] if q else under(R)),
                     ensure_ascii=False,
                 )
             )
@@ -1399,7 +1456,7 @@ def main_blocks(argv):
         if q and len(H) == 1:
             print("\n".join(tell_block(R, H[0], a.limit)))
         else:
-            print("\n".join(tell_blocks(R, H)))
+            print("\n".join(tell_blocks(R, H) + ([] if q else tell_under(R))))
         return 0
     except Lost as e:
         print(json.dumps({"error": str(e)}, ensure_ascii=False) if a.json else e)
@@ -1412,6 +1469,8 @@ def tell_blocks(R, K):
         f"{len(K)} 種圖塊，一共 {sum(k['n'] for k in K):,} 個。「？」是照名字和圖層猜的",
         "名稱｜幾個｜是什麼｜圖層｜在哪幾張｜大小｜屬性｜其中一個",
     ]
+    if any(k.get("ref") for k in K):
+        out[0] += "。編號有「|」的在底圖裡，要改得去底圖改"
     for k in K[:80]:
         A = "；".join(
             f"{a}={'、'.join(clip(v, 12) for v in V[:6])}{'…' if len(V) > 6 else ''}"
@@ -1438,8 +1497,21 @@ def tell_blocks(R, K):
     return out
 
 
+def tell_under(R):
+    """底圖裡的只列有哪些、幾個。要改的話得去底圖改。"""
+    G = defaultdict(list)
+    [G[k["ref"]].append(k) for k in under(R)]
+    out = [
+        f"底圖 {x} 裡還有 {len(K)} 種："
+        + "、".join(f"{k['name']} {k['n']}" + (f"（{k['is']}？）" if k["is"] else "") for k in K[:12])
+        + ("…" if len(K) > 12 else "")
+        for x, K in G.items()
+    ]
+    return out + (["底圖裡的也可以列出每一個，例如：blocks 圖 " + next(iter(G.values()))[0]["name"]] if G else [])
+
+
 def tell_block(R, k, limit=60):
-    L = instances(R, k["name"])
+    L = instances(R, k["name"], k.get("ref"))
     out = tell_blocks(R, [k])[1:3] + [
         f"每一個（{len(L)} 個"
         + (f"，列前 {limit} 個" if len(L) > limit else "")

@@ -24,6 +24,10 @@
   known 圖 3 --why  第 3 項看過了、不改，寫下理由
   preview 圖        整張轉成圖片或 PDF
 
+繪圖員開著 AutoCAD
+  acad 圖           查到的寫成清單，他在圖上打 AIN 一處一處跳過去看。--edits：改好的，他打 AIY 一處一處套進自己的檔；
+                    --picked：他選起來、打的那句話；--back：他存檔以後收回來。不加圖就說怎麼載入
+
 給負責的人審
   next              每個案子走到哪、輪到誰、接下來跑哪個指令；next 案子 看每一張圖
   review 圖         產生審圖網頁：要決定什麼、改了什麼、根據在哪、什麼還沒有人查過。--first 先初審，人只看關鍵的
@@ -87,10 +91,36 @@ RUN = {  # 指令：(tools/ 裡的哪一支, 哪個函式)
     "preview": ("preview", "cli"),
     "audit": ("run_review", "cli"),
     "next": ("turn", "main"),
+    "acad": ("acad", "main"),
 }
 
 
 ONE = "what near in trace measure table look layers sql blocks edit known pour real record cloud dwg preview audit marks".split()  # 一次給一張圖的
+
+
+def loose():
+    """選項寫在哪裡都可以：find 圖 --layer 喬木 樹。argparse 本來只認要找的字寫在選項前面的。
+    「存到哪裡」每個指令都收 -o 和 --out。"""
+    import argparse
+
+    P = argparse.ArgumentParser
+    strict = P.parse_known_args
+    if strict.__name__ == "anywhere":
+        return
+
+    def anywhere(s, args=None, namespace=None):
+        if getattr(s, "_busy", False) or any(a.nargs in (argparse.PARSER, argparse.REMAINDER) for a in s._actions):
+            return strict(s, args, namespace)  # 有子指令的，輪到子指令自己再放寬
+        s._busy = True
+        q = s._option_string_actions
+        if "--out" in q:
+            q.setdefault("-o", q["--out"])
+        try:
+            return s.parse_known_intermixed_args(args, namespace)
+        finally:
+            s._busy = False
+
+    P.parse_known_args = anywhere
 
 
 def single(v, rest):
@@ -208,6 +238,7 @@ def go(argv):
 def run(argv):
     v, rest = argv[0], argv[1:]
     ready()
+    loose()
     sys.path.insert(0, str(TOOLS))
     if (HERE / ".cad").is_dir() or os.environ.get("CAD_BOX"):  # doctor --get 補過的，放進 PATH
         import outfit  # noqa: F401

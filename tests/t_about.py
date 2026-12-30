@@ -1,7 +1,7 @@
 """口語交代：相對的（再低 5 公分）、不能動的（坡度不變）、搬東西、換一種、沒有代號的（二樓主臥的窗），還有先試改給人看。
 每一種都要：聽得懂的做對，不是這個意思的不亂動，守不住的會講。"""
 
-import contextlib, hashlib, io, os, shutil, sys, tempfile
+import contextlib, hashlib, io, json, os, shutil, sys, tempfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
@@ -9,7 +9,7 @@ T = Path(tempfile.mkdtemp(prefix="about_"))
 os.environ["CAD_CACHE"] = str(T / "cache")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-import heed, marks, vault
+import heed, ledger, marks, vault
 from read import Reader
 
 good = n = 0
@@ -194,6 +194,44 @@ try:
     t("試改：接上來的管線一起拉", "#C7" in o and "整個搬 2 個" in o, o[:600])
     t("試改：標的長度、坐標表對不上了，要講", "L=49.86" in o and "坐標表" in o, o[-700:])
     t("試改：路徑說的是原來的地方", str(tempfile.gettempdir()) not in o.replace(str(T), ""), o[:300])
+    try:  # 他的 DWG：印出來的路徑要照貼就能用，中文資料夾也一樣
+        import dwg
+
+        f5 = T / "繪圖員的桌面" / "社區排水.dwg"
+        f5.parent.mkdir()
+        dwg.convert(f3, f5)
+    except Exception as e:
+        print("略過 DWG（這台電腦沒有轉檔程式）", e)
+    else:
+        code.write_text('swap("#28F", "22.72", "22.70")', encoding="utf-8")
+        for more in ((), ("--json",)):
+            c, o = run(vault.main_edit, f5, code, "-m", "試", "--try", "--fast", *more)
+            here = str(f5.resolve())
+            t(
+                "試改他的 DWG：路徑是他那個資料夾，照貼就能用",
+                (ledger.typable(here) in o and "\\u" not in o and o.count("private") <= 3 * here.count("private"))
+                if not more
+                else str(f5.resolve().with_suffix(".dxf"))
+                in json.dumps(json.loads(o[o.index("{") :]), ensure_ascii=False).replace("\\\\", "\\"),  # noqa: E501
+                o[:900],
+            )
+        # 交辦是照他的 DWG 收的，改的是轉出來的 DXF：改完一樣要說改了沒
+        code.write_text('swap("#28F,#1A9", "22.72", "22.70")', encoding="utf-8")
+        run(marks.main, f5, "陰井 B2 的溝底改 22.70")
+        run(vault.main_edit, f5, code, "-m", "B2", "--fast")
+        c, o = run(marks.main, f5.with_suffix(".dxf"))
+        t("交辦從 DWG 收、改的是 DXF：說得出改了哪幾個", "圖上動了 2 個物件" in o and "#28F" in o, o[-700:])
+        also = lambda o: next((x for x in o.splitlines() if "也寫著 22.72、沒說是誰的" in x), "")
+        code.write_text('swap("#AAF,#ACD", "22.72", "22.70")', encoding="utf-8")
+        was = also(o)
+        run(vault.main_edit, f5.with_suffix(".dxf"), code, "-m", "跟著改", "--fast")
+        now = also(run(marks.main, f5.with_suffix(".dxf"))[1])
+        t(
+            "跟著改好的，不再說它還寫著舊的",
+            all(x in was for x in ("#AAF", "#ACD", "#AD9")) and now.count("#") == 1 and "#AD9" in now,
+            (was, now),
+        )  # noqa: E501
+        code.write_text(how, encoding="utf-8")
     c, o = run(vault.main_edit, f3, code, "-m", "B1 往右移 2 公尺", "--pic", T / "對照.png")
     t("真的改：圖改了，也出得了對照圖", sha(f3) != was and (T / "對照.png").stat().st_size > 5000, o[:300])
     c, o = run(marks.main, f3)

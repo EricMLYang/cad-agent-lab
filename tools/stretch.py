@@ -38,6 +38,10 @@ def remeasure(e):
     slant = dxf.get("angle") if dxf.hasattr("angle") else None
     if kind == 1:  # 對齊標註的角度就是兩點的方向
         dxf.angle = (Vec2(dxf.defpoint3) - Vec2(dxf.defpoint2)).angle_deg
+    turned = dxf.get("text_rotation") if dxf.hasattr("text_rotation") else None
+    if turned == 0:  # 「轉 0 度」是照預設的方向，DWG 轉來的每個標註都寫；ezdxf 會當成「一定要水平」，直的標註字就躺下來
+        dxf.discard("text_rotation")
+        o = e.override()
     b = e.get_geometry_block()
     if b is None:
         o.render()
@@ -55,6 +59,8 @@ def remeasure(e):
             x.text = x.text.replace(now[0], t)
         else:
             x.dxf.text = t
+    if turned == 0:
+        dxf.text_rotation = 0
     if kind == 1:
         dxf.discard("angle") if slant is None else dxf.set("angle", slant)
     n = e.get_measurement()

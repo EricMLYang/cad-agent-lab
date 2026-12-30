@@ -93,6 +93,8 @@ T = [
     ("算式算錯", H, HN, lambda d: swap(d, "= 178.9", "= 187.9"), "算式"),
     ("比較不成立", D, DN, lambda d: settext(d, "857", "60 m³ ≥ 55", "50 m³ ≥ 55"), "不成立|算式"),
     ("提到沒有的圖號", D, DN, lambda d: settext(d, "884", "D-02", "D-05"), "D-05"),
+    ("提到沒有的圖號，寫的是「看」", B, BN, lambda d: swap(d, "看 D-01", "看 D-06"), "看 D-06"),
+    ("縱斷面的縱比例寫錯", B, BN, lambda d: swap(d, "縱 1:50", "縱 1:30"), "照高程軸量是縱 1:50"),
     (
         "視埠比例跟圖名不同",
         D,
@@ -194,10 +196,8 @@ T = [
             d,
             next(
                 h
-                for h in n.check(R + R2, R + CN)[1].got
-                if n.check(R + R2, R + CN)[1].got[h] == {"刻度"}
-                and d.entitydb[h].dxftype() == "TEXT"
-                and d.entitydb[h].dxf.text == "0K+080"
+                for h, by in n.check(R + R2, R + CN)[1].got.items()
+                if "刻度" in by and d.entitydb[h].dxftype() == "TEXT" and d.entitydb[h].dxf.text == "0K+080"
             ),
             "0K+080",
             "0K+090",
@@ -259,10 +259,11 @@ if __name__ == "__main__":  # 上面的題目分給好幾個程序做，它們�
         "02_channel",
         "03_detention",
         "04_site_drainage",
-    ):  # 沒改過的圖不能亂報。第一輪的滯洪池真的有一個錯，留著當回歸題
+    ):  # 沒改過的圖不能亂報。第一輪有兩張真的有錯，留著當回歸題：測點數、縱斷面的縱比例
         for f in sorted(Path(R, "cases", c).glob("*/output.dxf")):
             bad, got = n.check(str(f), R + f"cases/{c}/input", DR)  # 水保的格式在 t_handoff 查
-            want = ["154 個測點"] if f.parent.name == "opus56" and c == "03_detention" else []
+            real = {("03_detention", "opus56"): ["154 個測點"], ("02_channel", "gpt63"): ["照高程軸量是縱 1:50"]}
+            want = real.get((c, f.parent.name), [])
             has = ezdxf.readfile(f).entitydb
             lost = [h for h in got.got if h not in has]  # 記帳的編號對不到物件，審圖頁就會把對過的說成沒對過
             ok = len(bad) == len(want) and all(w in b for w, b in zip(want, bad)) and not lost
@@ -273,13 +274,50 @@ if __name__ == "__main__":  # 上面的題目分給好幾個程序做，它們�
     swap(d, "0.42", "0.24")
     d.saveas(TMP)
     bad, c = n.check(TMP, R + DN, DR)
-    ok = any("0.24" in x for x in c.odd) and len(c.odd) == 4
+    ok = any("0.24" in x for x in c.odd) and len(c.odd) == 5  # 第 5 條是放流溝：只有三格，出口的溝牆高過地面
     r.append(ok)
     print(
         "OK " if ok else "錯 ",
         "溝深那一格沒跟著改，列成「要看一下」（溝頂本來就高過地面的也在裡面，不敢說錯）",
         len(c.odd),
     )
+    # 沒有代號的地方（北入池口的溝底）只改了一處：說得出是哪一處，另外幾處寫多少
+    d = ezdxf.readfile(R + P)
+    c = d.entitydb["D57"].context.mtext
+    c.default_content = c.default_content.replace("102.06", "102.00")
+    d.saveas(TMP)
+    a5, b5 = ([x for x in n.check(f, R + DN, DR)[1].odd if "同一個地方" in x] for f in (R + P, TMP))
+    ok = (
+        not a5
+        and len(b5) == 1
+        and "北入池口 溝底" in b5[0]
+        and "102.00，另外 3 處都是 102.06" in b5[0]
+        and "#D57" in b5[0]
+    )
+    r.append(ok)
+    print("OK " if ok else "錯 ", "沒有代號的地方只改一處，說得出來，沒改的不吭聲", a5, b5)
+    # 一套圖只有一張的日期不一樣：要說；版次也不一樣的是只重出那一張，不吭聲
+    d = ezdxf.readfile(R + P)
+    A = {x.dxf.tag: x for x in d.entitydb["421"].attribs}
+    got3 = []
+    for day, rev in (("2026-12-29", "0"), ("2026-12-20", "0"), ("2026-12-20", "A")):
+        A["DATE"].dxf.text, A["REV"].dxf.text = day, rev
+        d.saveas(TMP)
+        got3.append([x for x in n.check(TMP, R + DN, DR)[1].odd if "圖簽日期" in x])
+    ok = [len(x) for x in got3] == [0, 1, 0] and "D-03 寫 2026-12-20，其他 5 張都是 2026-12-29" in got3[1][0]
+    r.append(ok)
+    print("OK " if ok else "錯 ", "一張的日期跟別張不一樣要說，版次也換了的不說", got3)
+    # 只有四格的縱斷面：溝底改了、溝深沒跟著改，要說是哪一格、應該多少
+    d = ezdxf.readfile(R + "cases/04_site_drainage/opus56/output.dxf")
+    say4 = lambda: [x for x in n.check(TMP, R + "cases/04_site_drainage/input", DR)[1].odd if "其他格都等於" in x]
+    d.saveas(TMP)
+    a4 = say4()
+    d.entitydb["28F"].dxf.text = "22.70"
+    d.saveas(TMP)
+    b4 = say4()
+    ok = not a4 and len(b4) == 1 and "0.60，寫的是 0.58" in b4[0] and "#295" in b4[0]
+    r.append(ok)
+    print("OK " if ok else "錯 ", "縱斷面只有四格，溝深沒跟著改也說得出來，沒改的不吭聲", a4, b4)
     d = ezdxf.readfile(R + B)
     c = n.check(R + B, R + BN)[1]
     C = n.covered(n.Sheet(R + B), c)

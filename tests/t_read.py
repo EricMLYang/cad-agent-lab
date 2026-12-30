@@ -269,7 +269,13 @@ F = R.find("陰井B9")
 say(not F["total"] and any("陰井" in q for q in F["like"]), "找不到就說最像的", F.get("like"))
 say(any("A-DOOR" == q["layer"] for q in R.find("門")["layers"]), "找「門」會說在哪個圖層")
 say(
-    R.find("", kind="圓", layer="G-GRID")["total"] == 7 and R.find("陰井", near="0+020", within=4)["total"] == 1,
+    R.find("", kind="圓", layer="G-GRID")["total"] == 7
+    and all(
+        R.find("", kind=z)["total"] == len(R.rows("kind = ?", k)) for k, z in (("MTEXT", "多行字"), ("TEXT", "單行字"))
+    )
+    and R.find("", kind="聚合線")["total"] >= R.find("", kind="lwpolyline")["total"] > 0
+    and "可以寫：字、線" in lost(lambda: R.find("", kind="文字框"))
+    and R.find("陰井", near="0+020", within=4)["total"] == 1,
     "只看某個圖層、某種物件，或在什麼附近",
 )
 hit = R.find("放流口")["hits"][0]
@@ -599,6 +605,17 @@ say(
     "角點：(1, 2)、(5, 2)、(5, 6)\n" in o[0] and "兩端：(0, 0)、(3, 4)" in o[1],
     "一條線的兩端、一個框的角，直接說出坐標",
     [x[:300] for x in o],
+)
+g = d.modelspace().add_lwpolyline([(i, i % 3) for i in range(60)])
+d.saveas(T / "角.dxf")
+ask = lambda *more: cli("what", str(T / "角.dxf"), f"#{g.dxf.handle}", *more)[1]
+say(
+    "共 60 個點" in ask()
+    and "(59, 2)" not in ask()
+    and "(59, 2)" in ask("--all")
+    and len(json.loads(ask("--json")[ask("--json").index("{") :])["corners"]) == 60,
+    "點很多的線：先列幾個、說共幾個，加 --all 或 --json 全部列出來",
+    ask()[:400],
 )
 
 print(f"{sum(r)}/{len(r)}")

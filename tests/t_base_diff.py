@@ -105,6 +105,29 @@ say(
     "比較圖上紅、藍、綠都有",
 )
 
+# 我們的圖也在講改掉的那個數字、搬走的那樣東西
+q["cited"] = c = bd.cited(OURS, q["text"])
+t = bd.report(q, old, new, {})
+i, j = (next(i for i, x in enumerate(q["text"]) if w in x[0]) for w in ("24.05", "變壓器"))
+say(
+    any("24.05" in x for x in c[i]) and any("台電變壓器" in x for x in c[j]),
+    "底圖改了地面高、搬了變壓器：說我們的圖哪幾處在講它",
+    c,
+)
+say("我們的圖也在講的 2 個" in t and "有數字的 1 個" in t, "寫進說明；只是搬位置的字，不算數字改了", t[:600])
+d = mk.arch()
+d.modelspace().add_text("跟我們沒關係 77.77", dxfattribs={"insert": (100, 100)})
+k = bd.compare(old, save(d, "other.dxf"))["text"]
+say(len(k) == 1 and bd.cited(OURS, k) == {}, "跟我們沒關係的，不亂說", k)
+C = bd.paint.__globals__["cut"](
+    np.array([[-10, 5, 20, 5], [1, 1, 2, 2], [30, 30, 40, 40], [5, -5, 5, 50]], float), 0, 0, 10, 10
+)
+say(
+    C.round(6).tolist() == [[0, 5, 10, 5], [1, 1, 2, 2], [5, 0, 5, 10]],
+    "比較圖：兩頭都在框外的長線也畫得出來",
+    C.tolist(),
+)
+
 # 整張圖被搬動：先說搬了多少，再比搬回來的
 d = mk.arch()
 m = d.modelspace()

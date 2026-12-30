@@ -1177,7 +1177,9 @@ def scan(I, rows, S, head):
             @staticmethod
             def query(_):
                 return [
-                    type("D", (), {"dimtype": 0, "get_measurement": (lambda s, v=r["val"]: v)})()
+                    type(
+                        "D", (), {"dimtype": 0, "said": r["text"] or "", "get_measurement": (lambda s, v=r["val"]: v)}
+                    )()
                     for r in M
                     if r["kind"] == "DIMENSION" and r.get("val")
                 ]

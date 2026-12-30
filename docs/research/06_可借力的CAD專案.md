@@ -153,6 +153,21 @@ ARES Commander 和 Autodesk 官方給 AI 用的介面，寫在[技術選型](../
 | [cad-agent-foundation](https://github.com/capskov/cad-agent-foundation)，3 星 | 從道路和土木工作長出來的。規定每一步先綁定圖檔、記下要求，做完查證，存檔後再驗一次 | **學做法**：這套規定可以搬來管我們的改圖。它還不能改引線、配置和外部參照 | Apache-2.0，要 AutoCAD 2026 |
 | [BC-autocad](https://github.com/bucho0110/BC-autocad)，3 星 | 韓國的，有 94 個土木指令：高程、縱橫斷面、河川斷面、測點、邊坡、數量、一次出多張圖 | **當清單參考**：我們的零件庫還缺哪些土木圖面 | 自訂授權：公司可以免費用，不能轉賣。會執行 LISP |
 
+**2026-12-30 又看了一次**，這次看的是「它們有、我們沒有」的。只讀了說明和原始碼，一樣沒有安裝。
+
+| 好幾個專案都有的 | 誰有 | 我們 |
+|---|---|---|
+| 從報告跳到圖上那個物件；讀得到人選了什麼 | [bimwright](https://github.com/bimwright/dwg-mcp)、[2ez4gcx](https://github.com/2ez4gcx/autocad-mcp)、[best-cad-mcp](https://github.com/LokmenoWer/best-cad-mcp) | **原本沒有，補了**：`AIN`、`AIG`、`AIS` |
+| 一次改動可以一次復原 | bimwright、2ez4gcx | **補了**：一處一個 `U` |
+| 改完重新讀一次，核對真的改成了 | bimwright、[puran-water](https://github.com/puran-water/autocad-mcp) | 檔案那邊本來就有，AutoCAD 這邊**補了** |
+| 開著的不是那張圖就不動手 | bimwright、puran-water | **補了**：每一處先核對舊的樣子 |
+| 不裝外掛，AutoCAD LT 也能用 | puran-water：常駐的 LISP 加檔案傳話，LT 2024 以後 | **學這個做法**，但不讓檔案裡的東西被當成程式執行 |
+| 即時看到沒存檔的改動、直接畫新的線 | 全部 | 沒有。要用再接，條件寫在[技術選型](../技術選型.md#為什麼不讓-ai-直接操作-cad) |
+
+- [Autodesk 官方的](https://help.autodesk.com/cloudhelp/ENU/ADSKMCP-AutoCADCivil3DMcp/files/autocadcivil3dmcp_relnotes.html)到 11 月版能改物件的性質，還是不能畫線，也只有它自己的助理能用。
+- 有人把 [Claude 接上 AutoCAD 用了一陣子](https://blog.draftsperson.net/claude-autocad-mcp-autolisp/)：適合一次改很多、很無聊的事；抱怨的是出錯沒有處理、不能一次復原、被物件鎖點帶偏、什麼都畫在目前的圖層。這四件在寫小工具時都避開了。
+- **這些專案都沒有做、我們有的**：對得出圖上自己矛盾的地方、照圖放水、對檢查表、證明沒動到別的、給負責的人審的那一頁。
+
 ### 三、不開 CAD 也能讀寫和改圖
 
 | 專案 | 能做什麼 | 對我們的幫助 | 資安和授權 |
@@ -286,4 +301,4 @@ ARES Commander 和 Autodesk 官方給 AI 用的介面，寫在[技術選型](../
 - MeltFlex 和 TechDraw AI 的測試是同一個人寫的，兩邊都賣 AI 製圖服務，不能當成互相證明。
 - Autodesk 雲端：台灣能不能用免費方案、DXF 能不能直接開、上傳的圖留多久，都沒查到。
 - Civil_Design_WorkBench 的 1,011 條公式，我們沒有核對過任何一條。
-- 沒細看的還有 [best-cad-mcp](https://github.com/LokmenoWer/best-cad-mcp)、[ed-fos/autocad-mcp](https://github.com/ed-fos/autocad-mcp)、[2ez4gcx/autocad-mcp](https://github.com/2ez4gcx/autocad-mcp)。要追新專案，看 [mlightcad](https://github.com/mlightcad/awesome-cad-agent) 和 [pando-ai-labs](https://github.com/pando-ai-labs/awesome-cad-agent) 整理的清單。
+- 沒細看的還有 [ed-fos/autocad-mcp](https://github.com/ed-fos/autocad-mcp)（只支援 AutoCAD 2027，還在試作）。要追新專案，看 [mlightcad](https://github.com/mlightcad/awesome-cad-agent) 和 [pando-ai-labs](https://github.com/pando-ai-labs/awesome-cad-agent) 整理的清單。

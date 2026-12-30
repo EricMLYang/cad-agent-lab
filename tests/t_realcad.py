@@ -249,6 +249,13 @@ if mine and outfit.works("poppler"):  # 真的開：一張好的，一張故意�
         "真的 CAD：四套 DWG 開存 5 次不變樣；在裡面改四處再存，剛好列出那四處",
         [y for x, y in q if not x],
     )
+    # 直接給 DWG：底圖要一起帶去；字典裡每個編號都要指得到東西，不然開得起來、卻不能另存成 DXF
+    g = C.run(T / "寄回來_04/output.dwg")
+    say(
+        g["ok"] and len(g["xrefs"]) == 3 and not g.get("save_error"),
+        "真的 CAD：直接給 DWG，三份底圖都找得到，也能另存成 DXF",
+        C.say(g),
+    )
 else:
     print("略過 真的開一次（這台電腦沒有 CAD，或沒有設 CAD_ENGINE）")
 print(f"{sum(r)}/{len(r)}")

@@ -214,7 +214,7 @@ t(
     o[:1500],
 )
 t("跟需求不一樣的排第一題，不收在要點開的地方", {"集水坑", "牆厚 35 cm"} == {w for w in ("集水坑", "牆厚 35 cm") if w in str(d["items"][0]["facts"])}, d["items"][0])  # fmt: skip
-t("溝穿過變壓器，抓得到", "撞到：C-DRAN 跨過 base_arch:E-EQUIP" in o, o[:900])
+t("溝穿過變壓器，抓得到", "撞到：C-DRAN、C-DRAN-WALL 跨過 base_arch:E-EQUIP" in o, o[:900])
 o = first.brief(g, d["items"], d["sheets"], d["_loose"])
 t("給初審的清單：沒有程式對過的數字，一張圖一行都列出來", "D-03：#" in o and "先改　　畫錯了" in o, o[:900])
 A1 = next(i for i in d["items"] if "變壓器要移" in i["q"])

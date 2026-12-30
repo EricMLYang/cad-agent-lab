@@ -1,0 +1,1083 @@
+"""跟他開著的 AutoCAD 接起來：查到的、改好的，他在自己開著的圖裡一處一處看、一處一處套用；他選了什麼，這裡讀得到。
+
+    python cad.py acad 圖.dwg                    查一次，寫成清單。他在 AutoCAD 打 AIN，一處一處跳過去看
+    python cad.py acad 圖.dwg --edits            改好的那一份跟它差在哪，寫成清單。他打 AIY 這一處照改、AIA 全部照改、不要就打 U
+    python cad.py acad 圖.dwg --edits 改好.dxf    改好的放在別的地方，就說是哪一份；同一個檔改了好幾版的，寫他開著的是哪一版：--edits v3
+    python cad.py acad 圖.dwg --back             他套用完、自己也改了，存檔了：收回來當新的一版，之後接著改這一份
+    python cad.py acad 圖.dwg --picked           他在 AutoCAD 選起來交代的（AIS）、對清單說的話（AIR）。做完加 --done 清掉
+                                                別的指令也可以把位置寫成「選的」「畫面」，就是他最後選的、看到的
+    python cad.py acad                          小工具在哪、怎麼載入
+    python cad.py acad --install                Windows：裝進他的 AutoCAD，以後每張圖打開就有。--uninstall 拿掉
+
+圖就是他在 AutoCAD 開著的那個檔。只靠圖旁邊的兩個小檔，不連線、不開別的程式。
+**改圖的是他的 AutoCAD，不是我們**：他的 DWG 不用轉檔，沒改到的一個都不會變。每改一處，都先核對圖上還是清單寫的舊樣子，改完再讀一次。
+"""
+
+import argparse, json, math, re, sys, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC, LSP = ROOT / "tools/acad.lsp", ROOT / "cad-agent.lsp"
+LIST, PICK = ".agent", ".picked"  # 跟圖同名。不用 .txt，免得被當成需求文件讀進去
+MOST = 20  # 一項最多帶幾個地方，再多他也不會一個一個看
+WORD, ROW = 600, 2000  # 一段字、一行最多幾個字元。AutoCAD 的 read 遇到太長的字會整行讀不進來（有人試出 2305）
+TAGS = re.compile(r"#((?:[\w.$-]+\|)*[0-9A-F]+(?:\.\d+)?)(?![0-9A-Za-z])")
+XY = re.compile(r"\((-?\d[\d.]*), (-?\d[\d.]*)\)")
+
+beside = lambda p, tail: Path(p).with_name(Path(p).stem + tail)
+
+
+# ── 只有英數的寫法 ──
+def code(c):
+    return f"%{ord(c):04X}" if ord(c) < 0x10000 else "?"
+
+
+def enc(s):
+    """中文、引號、反斜線、換行都換成 %4E2D 這種字碼：系統是哪一國的 Windows、哪一版的 AutoCAD，讀到的都一樣。"""
+    return "".join(c if " " <= c <= "~" and c not in '%"\\' else code(c) for c in s)
+
+
+def dec(s):
+    t = re.sub(r"%([0-9A-F]{4})", lambda m: chr(int(m[1], 16)), s)
+    if any(c > "~" for c in t) and max(t) < "\u0100":  # 2021 以前的 AutoCAD 一次給一個位元組，是 Big5
+        return t.encode("latin-1").decode("cp950", "replace")
+    return t
+
+
+class Dot(tuple):
+    """(代碼 . 內容)"""
+
+
+class Far(tuple):
+    """另外放的長字：(第幾個, 幾段)"""
+
+
+def lit(v):
+    """寫成 AutoLISP 讀得回來的樣子。數字留 10 位小數，跟 DXF 的一樣準。"""
+    if v is None:
+        return "nil"
+    if isinstance(v, str):
+        return f'"{enc(v)}"'
+    if isinstance(v, int):
+        return str(int(v))
+    if isinstance(v, float):
+        s = f"{v:.10f}".rstrip("0")
+        return s + "0" if s.endswith(".") else s
+    if isinstance(v, Far):
+        return f'("%" {v[0]} {v[1]})'
+    if isinstance(v, Dot):
+        c, x = v
+        return f"({c} {' '.join(map(lit, x))})" if isinstance(x, (tuple, list)) else f"({c} . {lit(x)})"
+    return "(" + " ".join(map(lit, v)) + ")"
+
+
+def lines(items):
+    """清單的每一行。一處一行；放不下的分成好幾行，號碼一樣、說明寫 nil。太長的字切段放在最前面，用 ("%" 第幾個 幾段) 指過去。"""
+    far, out = {}, []
+
+    def short(v):
+        if isinstance(v, str):
+            if len(enc(v)) <= WORD:
+                return v
+            if v not in far:
+                L = [""]
+                for c in v:
+                    L[-1] += c
+                    if len(enc(L[-1])) > WORD - 5:
+                        L.append("")
+                far[v] = (len(far) + 1, [x for x in L if x])
+            return Far((far[v][0], len(far[v][1])))
+        if isinstance(v, Dot):
+            return Dot((v[0], short(v[1])))
+        return [short(x) for x in v] if isinstance(v, (tuple, list)) else v
+
+    for n, say, P, D in items:
+        say, room = lit(short(say)), ([], [])
+        row = lambda: f"({n} {say} ({' '.join(room[0])}) ({' '.join(room[1])}))"
+        for k, x in [(0, lit(short(p))) for p in P] + [(1, lit(short(o))) for o in D]:
+            if any(room) and len(row()) + len(x) > ROW:
+                out.append(row())
+                say, room = "nil", ([], [])
+            room[k].append(x)
+        out.append(row())
+    return [f'("%" {k} {lit(x)})' for k, L in far.values() for x in L] + out
+
+
+def big5(chars):
+    """2021 以前的 AutoCAD 不收中文字碼，附一張對照：字碼 → Big5。"""
+    out = []
+    for c in sorted(chars):
+        try:
+            b = c.encode("cp950")
+        except UnicodeEncodeError:
+            continue
+        out.append(f'("{ord(c):04X}" . "{"".join(f"\\{x:03o}" for x in b)}")')
+    return "(" + " ".join(out) + ")"
+
+
+def build():
+    """原稿（tools/acad.lsp）→ 繪圖員載入的那一份：註解拿掉，中文換成字碼，整個檔只剩英數。"""
+    out, used = [], set()
+    for m in re.finditer(r'"(?:\\.|[^"\\])*"|;[^\n]*|[^";]+', SRC.read_text(encoding="utf-8")):
+        t = m[0]
+        if t[0] == ";":
+            continue
+        if not t.isascii():
+            if t[0] != '"':
+                raise ValueError(f"tools/acad.lsp 的字串外面有中文：{t.strip()[:40]}")
+            used |= {c for c in t if not c.isascii()}
+            t = '(cga:s "' + re.sub(r"[^\x20-\x7e]|%", lambda c: code(c[0]), t[1:-1]) + '")'
+        out.append(t)
+    body = "\n".join(l.rstrip() for l in "".join(out).splitlines() if l.strip())
+    head = (
+        '; cad-agent.lsp - made from tools/acad.lsp by "python cad.py acad --build". Do not edit this file.\n'
+        "; Reads <drawing>.agent and writes <drawing>.picked next to the drawing. No network, no other programs.\n"
+        "; Commands: AIN next, AIB back, AIL list, AIY apply this, AIA apply all, AIS tell the agent, AIR remark, AIG go to a handle.\n"
+    )
+    return f"{head}(setq cga:tab nil cga:head nil cga:big5 '{big5(used)})\n{body}\n"
+
+
+# ── 位置 ──
+def top(R, r):
+    """在 AutoCAD 選得到的是哪一個：屬性和圖塊裡面的，算在外面那個圖塊身上；底圖裡的選不到。"""
+    if r["ref"]:
+        return None
+    while r["parent"] and (q := R.get(r["parent"])):
+        r = q
+    return r["handle"]
+
+
+def box(r):
+    return (r["x0"], r["y0"], r["x1"], r["y1"]) if r["x0"] is not None else (r["x"], r["y"], r["x"], r["y"])
+
+
+def margin(R, sp, w=0):
+    """四周留多少，才看得出是圖上的哪裡。"""
+    h = R.text_h(sp) or 0
+    return max(0.35 * w, 25 * h, 2 / R.k) if sp == "Model" else max(0.35 * w, 12 * h, 15)
+
+
+def spot(R, rows):
+    """一個地方：(配置, 視窗左下, 視窗右上, 圈左下, 圈右上, (編號…))"""
+    B = [box(r) for r in rows]
+    a, b, c, d = (float(f(q[i] for q in B)) for i, f in enumerate((min, min, max, max)))
+    sp, w = rows[0]["space"], max(c - a, d - b)
+    m, e = margin(R, sp, w), max(0.03 * w, 0.02 * margin(R, sp))
+    H = tuple(dict.fromkeys(h for r in rows if (h := top(R, r))))
+    at = lambda x, y: (round(x, 4), round(y, 4), 0.0)
+    return (sp, at(a - m, b - m), at(c + m, d + m), at(a - e, b - e), at(c + e, d + e), H)
+
+
+def spots(R, rows):
+    """講到的幾個物件分成幾個地方：靠在一起的一次看，離得遠的一個一個跳。"""
+    G = []
+    for r in rows:
+        if r["x"] is None and r["x0"] is None:
+            continue
+        p = box(r)
+        for g in G:
+            q = box(g[0])
+            if g[0]["space"] == r["space"] and max(
+                abs(p[0] + p[2] - q[0] - q[2]) / 2, abs(p[1] + p[3] - q[1] - q[3]) / 2
+            ) < margin(R, r["space"]):
+                g.append(r)
+                break
+        else:
+            G.append([r])
+    return tuple(spot(R, g) for g in G)
+
+
+def aimed(R, text):
+    """一段說明裡提到的編號 → 那幾個物件。"""
+    from read import Lost
+
+    out = {}
+    for t in dict.fromkeys(TAGS.findall(text)):
+        try:
+            for r in R.tagged(t)[:3]:
+                out.setdefault(r["id"], r)
+        except Lost:  # 別張圖的，或不是編號
+            continue
+    return list(out.values())
+
+
+def points(R, text):
+    """「撞到…3 處：(113.5, 230.4)、…」：跳到那幾個點，不是整條溝。"""
+    rows, out = aimed(R, text), []
+    m = margin(R, "Model")
+    at = lambda x, y: (round(x, 4), round(y, 4), 0.0)
+    for x, y in ((float(a), float(b)) for a, b in XY.findall(text)):
+        hit = [r for r in rows if (b := box(r))[0] - 1 <= x <= b[2] + 1 and b[1] - 1 <= y <= b[3] + 1]
+        H = tuple(dict.fromkeys(h for r in hit or rows if (h := top(R, r))))
+        e = 0.06 * m
+        out.append(("Model", at(x - m, y - m), at(x + m, y + m), at(x - e, y - e), at(x + e, y + e), H))
+    return tuple(out)
+
+
+def quoted(R, text):
+    """說明裡「…」的字，圖上一模一樣的在哪。沒有就看它說的是哪一張圖。"""
+    from read import norm
+
+    out = [
+        R.rows("norm = ? and vis = 1 and ref is null and x0 is not null limit 6", norm(t))
+        for t in dict.fromkeys(re.findall(r"「([^「」]{4,60})」", text))
+    ]
+    if any(out):  # 只出現一次的先看，多半就是寫錯的那個
+        return tuple(spot(R, [r]) for L in sorted(out, key=len) for r in L)
+    P = []
+    for s in R.sheets:
+        if s["name"] in text and len(P) < 6:
+            a, b, c, d = s["box"]
+            P.append((s["space"], (a, b, 0.0), (c, d, 0.0), (a, b, 0.0), (c, d, 0.0), ()))
+    return tuple(P)
+
+
+# ── 清單 ──
+def write(path, kind, title, items):
+    """清單放在圖旁邊。第一行每次都不一樣，他那邊看到就知道換過了。"""
+    from records import swap_in
+
+    rows = lines(items)
+    used = {chr(int(h, 16)) for l in (*rows, enc(title)) for h in re.findall(r"%([0-9A-F]{4})", l)}
+    stamp = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {time.time_ns() % 10**9}"
+    f = beside(path, LIST)
+    t = f.with_name(f.name + ".tmp")
+    t.write_text(
+        "\n".join([lit(["CADAGENT", 1, kind, title, stamp]), big5(c for c in used if not c.isascii()), *rows]) + "\n",
+        encoding="ascii",
+        newline="\r\n",
+    )
+    swap_in(t, f)
+    quiet(path)
+    return f
+
+
+def quiet(path):
+    """這兩個小檔不用存進案子的版本。"""
+    from vault import Stop, Vault
+
+    try:
+        v = Vault(Path(path).resolve().parent)
+    except (Stop, OSError):
+        return
+    [v.ignore(x) for x in (f"*{LIST}", f"*{PICK}")]
+
+
+def waiting(path):
+    """圖旁邊那一份是要改的清單，他還沒套用、存檔（清單比圖新）：不要拿查到的蓋掉它。"""
+    f = beside(path, LIST)
+    return (
+        f.is_file()
+        and '"EDITS"' in f.read_text(encoding="ascii")[:60]
+        and f.stat().st_mtime > Path(path).stat().st_mtime
+    )
+
+
+def after_review(path, r):
+    """審圖頁做好，順便把同一份結果寫給他的 AutoCAD，不用再查一次。回傳跳得過去的有幾個地方；沒寫就是 None。"""
+    from read import Reader
+
+    if waiting(path):
+        return None
+    L, _ = checked(path, Reader(path, quiet=True), r=r)
+    write(path, "CHECK", f"{Path(path).name} 查到的", L)
+    return sum(len(x[2]) for x in L)
+
+
+def ready():
+    """已經裝進這台電腦的 AutoCAD 了沒。"""
+    d = plugins()
+    return bool(d and (d / BUNDLE).is_dir())
+
+
+def checked(path, R, need=None, r=None):
+    """check 查到的，變成一處一處看的清單。r：已經查過的結果，不用再查一次。"""
+    import verify
+
+    r = r or verify.run(path, need)
+    out = []
+    for name, L in (("要改", r["fix"]), ("看一下", r["look"])):
+        for x in L:
+            P = points(R, x["say"]) if "處：(" in x["say"] else spots(R, aimed(R, x["say"]))
+            P = P or quoted(R, x["say"])
+            more = f"（一共 {len(P)} 個地方，只帶前 {MOST} 個）" if len(P) > MOST else ""
+            out.append((x["n"], f"{name} {x['n']}　{x['say'].replace('**', '')}{more}", P[:MOST], ()))
+    return out, r
+
+
+# ── 改了哪裡 → 他的 AutoCAD 照著改的動作 ──
+POINT = {*range(10, 19), 110, 111, 112, 210}
+WHOLE = lambda c: (  # 整數的代碼
+    60 <= c <= 99 or 160 <= c <= 179 or 270 <= c <= 289 or 370 <= c <= 389 or 400 <= c <= 409 or 420 <= c <= 459
+)
+REAL = lambda c: 10 <= c <= 59 or 110 <= c <= 149 or 210 <= c <= 239 or 460 <= c <= 469
+LOOSE = {0, 2, 5, 67, 92, 100, 102, 160, 310, 330, 350, 360, 410}  # 存檔的程式自己管的，不是誰改的。2 另外看
+SAME = {6: "ByLayer", 38: 0.0, 39: 0.0, 48: 1.0, 50: 0.0, 51: 0.0, 60: 0, 62: 256, 210: (0.0, 0.0, 1.0), 370: -1}
+SAME |= {41: 1.0, 42: 1.0, 43: 1.0, 44: 0.0, 45: 0.0, 70: 0, 71: 0, 72: 0, 73: 0, 74: 0}
+
+
+def plain(kind):
+    """沒寫出來的欄位就是這個值。每一種東西的預設值照 ezdxf 的定義，上面和下面這兩張表蓋過它。"""
+    from ezdxf.entities import factory
+
+    if kind not in _PLAIN:
+        out = {}
+        for x in getattr(factory.cls(kind).DXFATTRIBS, "_attribs", {}).values():
+            if x.code and x.code > 0 and x.default is not None:
+                v = tuple(x.default) if x.code in POINT else x.default
+                out.setdefault(x.code, math.radians(v) if 50 <= x.code <= 58 else v)
+        if kind == "DIMENSION":  # 哪一種標註用哪幾個點，沒用到的有的程式寫 0，有的不寫
+            out |= {c: (0.0, 0.0, 0.0) for c in range(12, 17)} | {c: 0.0 for c in (50, 51, 52, 53)}
+        _PLAIN[kind] = {**out, **SAME, **PLAIN.get(kind, {})}
+    return _PLAIN[kind]
+
+
+_PLAIN = {}
+PLAIN = {
+    "MTEXT": {**SAME, 11: (1.0, 0.0, 0.0), 41: 0.0, 44: 1.0, 71: 1, 72: 5, 73: 1},
+    "LWPOLYLINE": {**SAME, 43: 0.0},
+}
+BASE = {6, 8, 39, 48, 60, 62, 210, 370, 420, 440}
+FIELDS = {  # 每一種東西，哪些欄位可以一個一個換
+    "LINE": {10, 11},
+    "CIRCLE": {10, 40},
+    "ARC": {10, 40, 50, 51},
+    "ELLIPSE": {10, 11, 40, 41, 42},
+    "POINT": {10, 50},
+    "SOLID": {10, 11, 12, 13},
+    "TEXT": {1, 7, 10, 11, 40, 41, 50, 51, 71, 72, 73},
+    "ATTRIB": {1, 7, 10, 11, 40, 41, 50, 51, 70, 71, 72, 74},
+    "ATTDEF": {1, 2, 3, 7, 10, 11, 40, 41, 50, 51, 70, 71, 72, 74},
+    "MTEXT": {7, 10, 11, 40, 41, 44, 45, 50, 63, 71, 72, 73, 90, 421, 441},
+    "INSERT": {2, 10, 41, 42, 43, 44, 45, 50, 70, 71},
+    "DIMENSION": {1, 3, 10, 11, 12, 13, 14, 15, 16, 40, 50, 51, 52, 53, 71, 72},
+    "LWPOLYLINE": {38, 43},
+    "VERTEX": {10, 40, 41, 42},
+}
+IDLE = {"MTEXT": {42, 43, 46, 101}, "DIMENSION": {42, 70, 280}, "ATTRIB": {280}, "TEXT": {280}}  # CAD 自己量、自己填的
+MAKE = {"LINE", "CIRCLE", "ARC", "ELLIPSE", "POINT", "SOLID", "TEXT", "MTEXT", "LWPOLYLINE", "INSERT", "DIMENSION"}
+WHY = {
+    "LEADER": "引線的折點",
+    "MULTILEADER": "引線的箭頭或位置",
+    "HATCH": "填充的範圍",
+    "SPLINE": "雲形線的點",
+    "ACAD_TABLE": "表格",
+}
+
+
+def value(c, v):
+    if REAL(c):
+        x = float(v)
+        return math.radians(x) if 50 <= c <= 58 else x  # 檔案裡是度，AutoLISP 是弧度
+    return int(float(v)) if WHOLE(c) else v
+
+
+def caret(s):
+    """檔案裡的 ^J 是換行、^I 是定位點，AutoLISP 看到的是真的換行。"""
+    return re.sub(r"\^(.)", lambda m: "^" if m[1] == " " else chr(ord(m[1]) - 64) if "@" <= m[1] <= "_" else m[0], s)
+
+
+def entity(T):
+    """檔案裡的一筆 [(代碼, 字)] → AutoLISP 看到的 [(代碼, 值)]：x、y、z 併成一個點，附掛的資料不看。"""
+    out, i, skip = [], 0, False
+    while i < len(T):
+        c, v = T[i]
+        i += 1
+        if c == 101:  # 多行文字附的分欄資料，跟前面的代碼重複
+            break
+        if c == 102:
+            skip = v.strip().startswith("{")
+            continue
+        if skip or c >= 999:
+            continue
+        if c in POINT:
+            p = [float(v)]
+            while i < len(T) and T[i][0] == c + 10 * len(p) and len(p) < 3:
+                p.append(float(T[i][1]))
+                i += 1
+            out.append((c, tuple(p)))
+        else:
+            out.append((c, caret(v) if c in (1, 3, 304) else value(c, v if c == 2 else v.strip())))
+    return out
+
+
+def parts(T):
+    """插入的圖塊帶著屬性、舊式聚合線帶著頂點：一筆裡有好幾個物件，各有各的編號。回傳 {編號: (種類, 內容)}"""
+    cut = [i for i, (c, _) in enumerate(T) if c == 0] + [len(T)]
+    out = {}
+    for a, b in zip(cut, cut[1:]):
+        P = T[a:b]
+        h = next((v.strip().upper().lstrip("0") for c, v in P if c == 5), None)
+        if h:
+            out[h] = (P[0][1].strip(), entity(P))
+    return out
+
+
+def near(a, b):
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return all(near(x, y) for x, y in zip(a, b))
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(a - b) <= 1e-9 * max(1, abs(a), abs(b))
+    return a == b
+
+
+def words(kind, E):
+    """多行文字會切成好幾段，接起來才是全部；多重引線的字是第一個 304，後面的 304 是別的東西。"""
+    if kind == "MULTILEADER":
+        return next((v for c, v in E if c == 304), "")
+    return "".join(v for c, v in E if c in (1, 3))
+
+
+def corners(E):
+    """聚合線的頂點：((x, y), 頭寬, 尾寬, 凸度)。整條一樣寬的，寬度寫在 43。"""
+    out, w = [], next((v for c, v in E if c == 43), 0.0)
+    for c, v in E:
+        if c == 10:
+            out.append([v[:2], w, w, 0.0])
+        elif out and c in (40, 41, 42):
+            out[-1][c - 39] = v
+    return [tuple(x) for x in out]
+
+
+def fill(E):
+    """填充：跟哪幾條邊線相關聯（沒有就是空的）、範圍的那幾個點。"""
+    i = next((i for i, (c, _) in enumerate(E) if c == 91), len(E))
+    j = next((j for j, (c, _) in enumerate(E) if c == 75), len(E))
+    tied = any(c == 71 and int(v) for c, v in E[:i])
+    rim = {str(v).upper().lstrip("0") for c, v in E[i:j] if c == 330} if tied else set()
+    return rim, {(round(v[0], 3), round(v[1], 3)) for c, v in E[i:j] if c in (10, 11)}
+
+
+def moves(h, a, b):
+    """一個物件從 a 變成 b 要做的動作。回傳（[動作], 做不到的是什麼）。"""
+    (ka, A), (kb, B) = a, b
+    if ka != kb:
+        return [], f"{ka} 換成了 {kb}"
+    out, skip = [], set(LOOSE) | IDLE.get(ka, set())
+    sure = [(0, ka), (8, next((v for c, v in A if c == 8), "0"))]  # 編號對得上，種類和圖層也要對得上才動
+    if ka in ("MTEXT", "MULTILEADER"):
+        p, q = words(ka, A), words(ka, B)
+        if p != q:
+            out.append(("T", h, sure, p, q))
+        skip |= {1, 3, 304}
+    if ka == "LWPOLYLINE":
+        p, q = corners(A), corners(B)
+        flag = [next((int(v) for c, v in E if c == 70), 0) for E in (A, B)]
+        if not near(tuple(p), tuple(q)) or len(p) != len(q) or flag[0] != flag[1]:
+            out.append(("P", h, sure, [flag[0], *p], [flag[1], *q]))
+        skip |= {10, 40, 41, 42, 70, 90, 91}
+    if ka == "INSERT":
+        skip.discard(2)
+    F = plain(ka)
+    ok = BASE | FIELDS.get(ka, set())
+    get = lambda E, c: next((v for d, v in E if d == c), F.get(c, 0))
+    if ka in ("TEXT", "ATTRIB", "ATTDEF"):
+        by = [any(get(E, c) for c in (72, 73, 74)) for E in (A, B)]
+        skip |= {10} if all(by) else set() if any(by) else {11}  # 有對齊點的，左下角是 CAD 算的；靠左下的沒有對齊點
+    if ka == "DIMENSION" and not any(get(E, 70) & 128 for E in (A, B)):
+        skip.add(11)  # 標註的字沒有人搬過，位置也是 CAD 自己排的
+    L, bad = [], []
+    for c in dict.fromkeys(c for c, _ in (*A, *B) if c not in skip):
+        p, q = ([v for d, v in E if d == c] for E in (A, B))
+        if len(p) == len(q) and all(map(near, p, q)):
+            continue
+        if len(p) > 1 and all(near(p[0], v) for v in p) and q and all(near(q[0], v) for v in q):
+            p, q = p[:1], q[:1]  # 同一個值寫了兩次
+        x, y = p[0] if p else F.get(c), q[0] if q else F.get(c)
+        if c in (2, 3, 6, 7, 8) and isinstance(x, str) and isinstance(y, str) and x.lower() == y.lower():
+            continue  # 名稱不分大小寫
+        if ka == "DIMENSION" and c == 1 and {x, y} <= {"", "<>", None}:
+            continue
+        if len(p) < 2 and len(q) < 2 and x is not None and y is not None and near(x, y):
+            continue  # 有好幾個的不能只比第一個：填充的第一個點永遠是 (0,0)
+        if c not in ok or len(p) > 1 or len(q) > 1 or y is None:
+            bad.append(c)
+        else:
+            L.append((c, x, y))
+    if L:
+        out.append(("M", h, sure, L))
+    return out, (WHY.get(ka) or f"這種改法還套不上去（{ka} 的代碼 {'、'.join(map(str, bad[:4]))}）") if bad else ""
+
+
+def fresh(kind, E, has):
+    """新加的物件 → 讓他的 AutoCAD 做一個一樣的。has(表, 名稱)：他的圖裡有沒有這個圖塊、字型。"""
+    if kind not in MAKE:
+        return None, f"新加的{WHY.get(kind) or kind}"
+    if kind == "INSERT" and any(c == 66 and v for c, v in E):
+        return None, "新加的圖塊帶著屬性"
+    for c, table in ((7, "STYLE"), (2, "BLOCK_RECORD") if kind == "INSERT" else (3, "DIMSTYLE")):
+        n = next((v for d, v in E if d == c), None)
+        if n and not (c == 3 and kind != "DIMENSION") and not has(table, n):
+            return (
+                None,
+                f"用到他圖裡沒有的{ {'STYLE': '字型樣式', 'BLOCK_RECORD': '圖塊', 'DIMSTYLE': '標註樣式'}[table] }「{n}」",
+            )
+    drop = {5, 67, 102, 330, 360, 410} | ({2, 42} if kind == "DIMENSION" else set())
+    if kind == "TEXT" and not any(v for c, v in E if c in (72, 73)):
+        drop.add(11)
+    L = [Dot((0, kind))]
+    if kind == "MTEXT":
+        wide = [] if any(c == 41 for c, _ in E) else [(41, 0.0)]  # 沒寫寬度的，CAD 會自己填一個
+        E = [x for x in E if x[0] not in (1, 3)] + wide + [(1, words(kind, E))]
+    return L + [Dot((c, v)) for c, v in E if c not in drop and c != 0], ""
+
+
+def changed(path, to, R):
+    """他開著的 path，要改成我們改好的樣子，得動哪幾處。
+    只列我們改的，而且他那份上還沒有的；他自己改的不會被改回去。回傳（清單, [(第幾處, 為什麼要他自己改)], 要說的話）。"""
+    import dxf_diff as dd
+    from read import Lost, Reader
+    from vault import lines
+
+    A, B, N, tell = three(path, to)
+    c = dd.compare(A, B)
+    left = dd.compare(N, B) if N else c
+    if c["mixed"] or left["mixed"]:
+        raise ValueError("這兩份圖的編號對不起來（整份重新編過號），沒辦法一處一處套用。改用 merge，或直接給他改好的檔")
+    new = None  # 新加的東西在哪，要看改好的那一份
+    names = {(u.kind, (N or A).name_of(u).lower()) for u in (N or A).units if u.sec == "TABLES"}
+    has = lambda t, n: (t, n.lower()) in names
+    lay = {
+        B.name_of(u): dict(entity(B.tags(i))) for i, u in enumerate(B.units) if u.kind == "LAYER" and u.sec == "TABLES"
+    }
+    none = {**c, "changed": {}, "deleted": [], "added": [], "settings": []}
+    todo, tied = [], {}
+    for w in ("changed", "deleted", "added"):
+        for k in c[w]:
+            if N and not any(k in left[x] for x in (("deleted",) if w == "deleted" else ("changed", "added"))):
+                continue  # 他那份已經是新的樣子
+            op, bad = [], ""
+            inside = c["where"][k].startswith("圖塊「")
+            if w == "deleted":
+                (kind, E) = parts(A.tags(k)).get(k, ("", []))
+                # 置中、靠右的字，左下角是 CAD 自己算的，要核對對齊點
+                at = 11 if kind in ("TEXT", "ATTDEF") and any(v for c, v in E if c in (72, 73, 74)) else 10
+                op = [("D", k, [(0, kind), *((c, v) for c, v in E if c in (8, at))][:3])]
+            elif w == "added":
+                kind, E = parts(B.tags(k)).get(k, ("", []))
+                L, bad = fresh(kind, E, has) if not inside else (None, "加在圖塊裡面的")
+                op = [("N", c["where"][k], L)] if L else []
+            else:
+                P, Q = parts(A.tags(k)), parts(B.tags(k))
+                for h in Q:
+                    m, b = moves(h, P[h], Q[h]) if h in P else ([], "多了一個屬性或頂點")
+                    op, bad = op + m, bad or b
+                bad = bad or ("少了一個屬性或頂點" if set(P) - set(Q) else "")
+                now = parts(N.tags(k)) if N and k in left["changed"] else {}
+                if bad and Q.get(k, ("",))[0] == "HATCH":
+                    rim, area = fill(Q[k][1])
+                    if k in now and fill(now[k][1])[1] == area:
+                        bad = ""  # 他改好邊線，填充已經跟上了
+                        if settled(op, now):
+                            continue
+                    elif rim := [h for h in c["changed"] if h in rim and h in left["changed"]]:
+                        bad, tied[k] = "", rim
+                        op.append(("W",))
+                if not op and not bad:
+                    bad = "說不出來是哪個欄位"
+                if now and not bad and settled(op, now):
+                    continue  # 我們改的都在了，剩下不一樣的是他自己改的
+                if now:
+                    op = [o for o in op if o[0] not in "MTP" or not settled([o], now)]
+            for l in dict.fromkeys(v for o in op if o[0] in "MN" for v in used_layers(o)):
+                if not has("LAYER", l) and l in lay:
+                    q = lay[l]
+                    op.insert(0, ("L", l, abs(int(q.get(62, 7))), q.get(6, "Continuous"), int(q.get(370, -3))))
+            if inside and op:
+                op.append(("G",))
+            say = lines({**none, w: {k: c[w][k]} if w == "changed" else [k]})[0]
+            if w == "added" and new is None:
+                new = Reader(as_file(B, to, path), quiet=True)
+            S = new if w == "added" else R
+            try:
+                P = spots(S, S.tagged(k)[:3])[:MOST]
+            except Lost:  # 圖塊沒有被插入，或他那份已經沒有這個物件
+                P = ()
+            if w == "added":
+                P = tuple((*p[:5], ()) for p in P)  # 還沒加上去，選不到
+            todo.append((say, P, op, bad, k))
+    todo.sort(key=lambda x: order(R, x[1]))
+    out, hand, at = [], [], {x[-1]: n for n, x in enumerate(todo, 1)}
+    for n, (say, P, op, bad, k) in enumerate(todo, 1):
+        if bad:
+            hand.append((n, bad))
+        word = [o for o in op if o[0] in "TL"] if bad == WHY["MULTILEADER"] else []
+        if k in tied:
+            rim = "、".join(f"第 {at[h]} 處" for h in tied[k] if h in at)
+            say += f"　不用動手：邊線（{rim}）改好，填充會自己跟著變；沒有跟上再重做"
+        elif any(o[0] == "T" for o in word):  # 引線的字和箭頭是兩回事，字照套
+            op, say = [*word, ("X", bad)], say + "　字照改；箭頭要你自己拉"
+        elif bad:
+            op, say = [("X", bad)], say + f"　要你自己改：{bad}"
+        out.append((n, say, P, op))
+    more = [x for x in c["settings"] if "|" not in x and not x.endswith("被刪掉")]
+    for x in more[:5]:
+        hand.append((len(out) + 1, "設定"))
+        out.append((len(out) + 1, f"設定　{x}　要你自己改", (), [("X", "設定")]))
+    if len(more) > 5:
+        tell.append(f"設定不一樣的一共 {len(more)} 個，清單只放前 5 個")
+    if N and (own := [k for w in ("changed", "deleted", "added") for k in left[w] if k not in c[w]]):
+        tell.append(f"他自己另外改了 {len(own)} 處，不在清單裡，也不會動到。套用完、存檔以後，用 --back 收回來")
+    return out, hand, tell
+
+
+def settled(op, now):
+    """我們要改的，他那份是不是都已經是新的樣子了。"""
+    for o in op:
+        if o[0] not in "MTP" or o[1] not in now:
+            return False
+        kind, E = now[o[1]]
+        if o[0] == "T" and words(kind, E) != o[4]:
+            return False
+        if o[0] == "P" and not near(tuple(corners(E)), tuple(o[4][1:])):
+            return False
+        if o[0] == "M" and any(
+            not near(next((v for d, v in E if d == c), plain(kind).get(c, "")), y) for c, _, y in o[3]
+        ):
+            return False
+    return True
+
+
+def order(R, P):
+    """照圖上的順序看：同一張的排在一起，由上往下、由左往右。沒有位置的放最後。"""
+    if not P:
+        return (9999, 0, 0)
+    sp, a, b, *_ = P[0]
+    x, y = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    band = 8 * margin(R, sp)
+    return (
+        0 if sp == "Model" else 1 + next((i for i, s in enumerate(R.sheets) if s["space"] == sp), 998),
+        -int(y // band),
+        x,
+    )
+
+
+def used_layers(o):
+    return [v for c, _, v in o[3] if c == 8] if o[0] == "M" else [x[1] for x in o[2] if x[0] == 8]
+
+
+def as_file(B, to, path):
+    """改好的那一份的檔案：版本裡的不在外面，先放到暫存的地方。"""
+    import tempfile
+
+    for q in (to, B.name):
+        if q and Path(q).is_file() and Path(q).suffix.lower() == ".dxf" and Path(q).read_bytes() == B.data:
+            return Path(q)
+    f = Path(tempfile.mkdtemp()) / (Path(path).stem + ".dxf")
+    f.write_bytes(B.data)
+    return f
+
+
+def history(V):
+    """[(第幾版, 誰, 說明, [動到的檔])]，舊的在前面。一次問完，版本再多也不慢。"""
+    C = {h: i for i, h in enumerate(V.commits(), 1)}
+    out = []
+    for x in V.git("log", "--first-parent", "--reverse", "--name-only", "--format=%x01%H%x02%B%x02", ok=True).split(
+        "\x01"
+    )[1:]:
+        h, body, names = x.split("\x02", 2)
+        m = re.search(r"^cad: (\{.*\})$", body, re.M)
+        by = json.loads(m[1]).get("by") if m else None
+        out.append((C[h], by, body.strip().split("\n")[0], [n for n in names.split("\n") if n]))
+    return out
+
+
+def original(path):
+    """這一份是從哪個原檔（DWG，或需求/裡的）複製出來改的。不是就 None。"""
+    from records import rel
+    from vault import Stop, Vault
+
+    p = Path(path).resolve()
+    try:
+        V = Vault(p.parent)
+        f = rel(p, V.dir)
+        L = [say for _, _, say, F in history(V) if say.startswith("原圖 ") and f in F]
+    except (Stop, ValueError, OSError):
+        return None
+    q = V.dir / L[-1][3:].split("　")[0] if L else None
+    return q if q and q.is_file() and q != p else None
+
+
+def copy_of(p):
+    """他開著的是原檔（DWG，或放在需求/裡的）：我們拿來改的是哪一份、從哪一版開始改的。回傳（檔案, 版本庫, 第幾版）。"""
+    from records import rel
+    from vault import Stop, Vault
+    import domain
+
+    d = domain.origin(p)
+    home = d or p.parent
+    if not d and p.suffix.lower() != ".dwg":
+        return None
+    say = f"原圖 {rel(p, home)}"
+    try:
+        V = Vault(home)
+        L = [(v, f) for v, _, what, F in history(V) if what.split("　")[0] == say for f in F]
+        L = [(v, f) for v, f in L if f.lower().endswith(".dxf") and (V.dir / f).is_file() and V.dir / f != p]
+    except Stop:
+        V, L = None, []
+    if L:
+        return V.dir / L[-1][1], V, L[-1][0]
+    q = home / f"{p.stem}.dxf"  # 我們畫的，DWG 是轉給他的
+    return (q, None, None) if q.is_file() and q.resolve() != p else None
+
+
+def three(path, to):
+    """（改之前的, 改好的, 他開著的；跟改之前的一樣就是 None, [要說的話]）。to：檔名、v3，或空的（自己找）。"""
+    from records import Dxf, rel
+    from vault import Vault
+    import domain
+
+    p = Path(path).resolve()
+    if to and not re.fullmatch(r"[vV]?\d+", to):
+        if not Path(to).is_file():
+            raise FileNotFoundError(f"找不到改好的 {to}")
+        return Dxf.open(p), Dxf.open(to), None, []
+    if to:  # 同一個檔，他開著的是第幾版
+        V = Vault(p.parent)
+        return V.dxf(to, rel(p, V.dir)), Dxf.open(p), None, []
+    if p.suffix.lower() == ".dwg" or domain.origin(p):
+        q = copy_of(p)
+        if not q:
+            raise FileNotFoundError(f"{p.name} 還沒有改過。先用 edit 改，或寫 --edits 改好.dxf")
+        f, V, v = q
+        if not V:
+            return Dxf.open(p), Dxf.open(f), None, [f"改好的當作 {f.name}"]
+        return V.dxf(v, rel(f, V.dir)), Dxf.open(f), Dxf.open(p), []
+    V = Vault(p.parent)
+    f, D = rel(p, V.dir), Dxf.open(p)
+    L = [x for x in history(V) if f in x[3]]
+    if not L:
+        raise ValueError(f"{p.name} 還沒有存過版本，不知道哪些是我們改的。寫 --edits 改好.dxf")
+    B = V.dxf(L[-1][0], f)
+    now = D if D.data != B.data else None  # 他存過檔了
+    for v, _, say, _ in reversed([x for x in L[:-1] if x[1] != "agent"] or L[:-1]):
+        if (A := V.dxf(v, f)).data != B.data:
+            tell = f"他開著的當作 v{v}（{say[:30]}）。不是的話寫 --edits v幾，python cad.py log 看有哪些"
+            return A, B, now, [tell]
+    raise ValueError(f"{p.name} 只有一版，沒有改過的地方")
+
+
+def back(path):
+    """他存檔了：他那一份當新的一版。回傳要說的話。"""
+    from read import Reader
+    from records import rel, swap_in
+    from vault import Vault, workcopy
+    import dwg, shutil
+
+    p = Path(path).resolve()
+    q = copy_of(p)
+    if p.suffix.lower() == ".dxf" and not q:  # 同一個檔
+        x = Vault(p.parent, make=True).save("他在 AutoCAD 改的", by="他")
+        return [f"收成 v{x['v']}" if x.get("v") else "跟上一版一樣，沒有要收的"] + told(x, rel(p, Vault(p.parent).dir))
+    if not q:
+        to, say = workcopy(p)
+        return [say]
+    f, V, v = q
+    left = []
+    if V:
+        L, *_ = changed(path, "", Reader(path, quiet=True))
+        left = [say for _, say, *_ in L]
+    V = V or Vault(f.parent, make=True)
+    keep = f.with_name(f.name + ".his")
+    if p.suffix.lower() == ".dwg":
+        _, n, diff = dwg.to_dxf(p, keep)
+    else:
+        shutil.copy2(p, keep)
+    V.save("收回來之前", by="自動", check=False)
+    swap_in(keep, f)
+    x = V.save(f"原圖 {rel(p, V.dir if p.is_relative_to(V.dir) else p.parent)}　他在 AutoCAD 改過", by="他")
+    T = [f"收成 v{x['v']}，之後改 {f}" if x.get("v") else f"他那份跟 {f.name} 一樣，沒有要收的"]
+    T += told(x, rel(f, V.dir))
+    if left:
+        T += [f"**我們改的 {len(left)} 處他沒有套用**，照他的為準；還要改的就重改一次："] + [
+            "  " + s for s in left[:20]
+        ]
+    return T
+
+
+def told(x, name):
+    c = x.get("files", {}).get(name, {})
+    return (
+        [f"他動了 改 {len(c.get('changed', []))}、刪 {len(c.get('deleted', []))}、加 {len(c.get('added', []))}"]
+        if "changed" in c
+        else []
+    )
+
+
+# ── 他選了什麼 ──
+def picked(path, file=None):
+    """他在 AutoCAD 記下來的，一筆一個：{handles, sheet, view, say, item, time, unsaved}。舊的在前面。file 是他另外傳來的那一份。"""
+    import domain
+    from read import Lost
+
+    p = Path(path).resolve()
+    f = Path(file) if file else beside(p, PICK)
+    if not f.is_file():  # 他開的是原檔，我們改的是案子裡同名的另一份：編號一樣
+        L = sorted(domain.home(p.parent).rglob(f.name), key=lambda q: q.stat().st_mtime)
+        if not L:
+            raise Lost(
+                "他還沒有在圖上交代什麼。請他在 AutoCAD 選好、打 AIS（要先載入 cad-agent.lsp：python cad.py acad）"
+            )
+        f = L[-1]
+    out = []
+    for l in f.read_text(encoding="ascii", errors="replace").splitlines():
+        w = l.split()
+        if not w:
+            continue
+        if w[0] == "CADPICK":
+            at = w[4] if len(w) > 4 else ""
+            at = at.ljust(15, "0")  # 最後的 0 不會印出來：20261230.21024 是 21:02:40
+            when = f"{at[:4]}-{at[4:6]}-{at[6:8]} {at[9:11]}:{at[11:13]}" if at[0] != "0" else ""
+            out.append(
+                {"handles": [], "sheet": "Model", "view": None, "say": "", "item": None, "time": when}
+                | {"unsaved": w[3:4] == ["1"], "file": str(f)}
+            )
+        elif not out:
+            raise Lost(f"{f.name} 看不懂，刪掉它，請他重新打一次 AIS")
+        elif w[0] == "SHEET":
+            out[-1]["sheet"] = dec(" ".join(w[1:]))
+        elif w[0] == "VIEW":
+            out[-1]["view"] = [float(v) for v in w[1:5]]
+        elif w[0] == "SAY":
+            out[-1]["say"] = dec(" ".join(w[1:])).strip()
+        elif w[0] == "ITEM":
+            out[-1]["item"] = int(w[1])
+        else:
+            out[-1]["handles"].append(w[0])
+    if not out:
+        raise Lost(f"{f.name} 是空的，請他重新打一次 AIS")
+    return out
+
+
+def listed(path):
+    """上一次寫給他的清單：{第幾項: (說明, [編號])}"""
+    f = beside(path, LIST)
+    if not f.is_file():
+        return {}
+    out, far = {}, {}
+    for l in f.read_text(encoding="ascii").splitlines()[2:]:
+        if m := re.match(r'\("%" (\d+) "([^"]*)"', l):
+            far[m[1]] = far.get(m[1], "") + m[2]
+        elif m := re.match(r'\((\d+) (?:"([^"]*)"|\("%" (\d+))', l):
+            t = dec(far.get(m[3], "") if m[2] is None else m[2])
+            out[int(m[1])] = (t, list(dict.fromkeys(TAGS.findall(t))))
+    return out
+
+
+def place(R, what):
+    """讀圖工具的位置寫法：「選的」是他最後選起來的物件，「畫面」是他 AutoCAD 上看到的那一塊。"""
+    from read import Lost
+
+    L = picked(R.path)
+    if what == "選的":
+        r = next((r for r in reversed(L) if r["handles"]), None)
+        if not r:
+            raise Lost("他沒有選東西，只記下了畫面。要看那一塊，位置寫「畫面」")
+        out, miss = found(R, r["handles"])
+        if not out:
+            raise Lost(f"他選的 {'、'.join('#' + h for h in miss[:6])} 這張圖裡都沒有。多半是畫了還沒存檔，請他先存檔")
+        return {"rows": out, "say": f"他選的 {len(r['handles'])} 個"}
+    r = L[-1]
+    b = r["view"]
+    if not b:
+        raise Lost("沒有記下畫面，請他重新打一次 AIS")
+    if r["sheet"] == "Model":
+        return {"rows": [], "box": b, "say": "他畫面上這一塊"}
+    sh = R.sheet(r["sheet"])
+    if not sh:
+        raise Lost(f"這張圖沒有「{r['sheet']}」這張配置")
+    return {"rows": [], "sheet": sh, "paper": b, "say": f"他畫面上 {sh['name']} 的這一塊"}
+
+
+def found(R, hs):
+    from read import Lost
+
+    out, miss = [], []
+    for h in hs:
+        try:
+            out += R.tagged(h)
+        except Lost:
+            miss.append(h)
+    return out, miss
+
+
+def show_picked(path, R):
+    """他交代的，一筆一段。回傳（文字, 資料, 有沒有找不到的）。"""
+    L, was = picked(path), listed(path)
+    f = beside(path, LIST)
+    asked = f.is_file() and '"CHECK"' in f.read_text(encoding="ascii")[:60]  # 清單是查到的，不是要改的
+    T, D, bad = [f"他在 AutoCAD 交代了 {len(L)} 筆"], [], False
+    for i, r in enumerate(L, 1):
+        rows, miss = found(R, r["handles"])
+        bad |= bool(miss)
+        what = f"第 {r['item']} 項" if r["item"] else f"選了 {len(r['handles'])} 個" if r["handles"] else "這一塊畫面"
+        T.append(f"{i}　{r['time'][11:]}　在「{r['sheet']}」{what}" + (f"，說：**{r['say']}**" if r["say"] else ""))
+        if r["item"] and r["item"] in was:
+            T.append(f"    那一項是：{was[r['item']][0]}")
+            if asked and r["say"]:
+                T.append(f'    照他說的不改的話：python cad.py known {path} {r["item"]} --why "{r["say"]}" --who 他')
+        T += ["    " + R.line(x) for x in rows[:20]] + ([f"    …還有 {len(rows) - 20} 個"] if len(rows) > 20 else [])
+        if miss:
+            T.append(f"    **這個檔裡沒有 {'、'.join('#' + h for h in miss)}**。多半是畫了還沒存檔，請他先存檔再選一次")
+        if r["unsaved"]:
+            T.append("    **他按的時候圖還沒存檔**，這裡讀的是上次存的，可能跟他看到的不一樣")
+        D.append({**r, "rows": [R.pack(x) for x in rows], "missing": miss})
+    if any(r["say"] and not r["item"] for r in L):
+        T.append(f"收成交辦單：python cad.py marks {path} {L[0]['file']}")
+    T.append(f"他最後看到的畫面：python cad.py look {path} 畫面。全部做完以後加 --done 清掉，免得下次又看到")
+    return "\n".join(T), D, bad
+
+
+# ── 裝進 AutoCAD（Windows）。照官方的外掛資料夾，不用管理員權限，刪掉資料夾就沒了 ──
+BUNDLE = "cad-agent.bundle"
+MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
+<ApplicationPackage SchemaVersion="1.0" AppVersion="1.0.0" ProductCode="{8D0B6A52-6B0E-4C57-9C0D-5B0F3E7C2A41}" Name="cad-agent" Description="Step through an agent's findings and apply its edits one by one">
+  <CompanyDetails Name="cad-agent-lab" />
+  <Components>
+    <RuntimeRequirements OS="Win64" SeriesMin="R24.0" />
+    <ComponentEntry AppName="cad-agent" ModuleName="./Contents/cad-agent.lsp" PerDocument="True" />
+  </Components>
+</ApplicationPackage>
+"""
+
+
+def plugins():
+    """AutoCAD 的外掛資料夾。不是 Windows 就沒有。"""
+    import os
+
+    d = os.environ.get("APPDATA")
+    return Path(d) / "Autodesk/ApplicationPlugins" if os.name == "nt" and d else None
+
+
+def install(to=None):
+    d = to or plugins()
+    if not d:
+        raise ValueError(f"只有 Windows 的 AutoCAD 能裝。這台電腦把 {LSP} 拖進圖面就好")
+    b = Path(d) / BUNDLE
+    (b / "Contents").mkdir(parents=True, exist_ok=True)
+    (b / "Contents/cad-agent.lsp").write_bytes(LSP.read_bytes())
+    (b / "PackageContents.xml").write_text(MANIFEST, encoding="utf-8", newline="\r\n")
+    return [
+        f"裝好了：{b}",
+        "重開 AutoCAD，每張圖都會有。第一次它會問要不要載入，選「一律載入」那一個；打 AIH 看得到說明就是好了",
+        "要 AutoCAD 2021 以後，或 LT 2024 以後。拿掉：python cad.py acad --uninstall",
+    ]
+
+
+def uninstall(to=None):
+    import shutil
+
+    d = to or plugins()
+    b = Path(d) / BUNDLE if d else None
+    if not b or not b.is_dir():
+        return ["沒有裝過，不用拿掉"]
+    shutil.rmtree(b)
+    return [f"拿掉了：{b}。重開 AutoCAD 就沒有了"]
+
+
+# ── 說出來 ──
+def how():
+    return "\n".join(
+        [
+            f"小工具：{LSP}",
+            "先試試看：把這個檔拖進 AutoCAD 的圖面，它問要不要載入，選載入。只有那一張圖有，換一張要再拖一次。",
+            "每張圖都要有：python cad.py acad --install（Windows；裝在他自己的資料夾，不用管理員，--uninstall 拿掉）。",
+            "  AIN 下一處　AIB 上一處　AIL 整份清單　（按 Enter 重複上一個指令，所以可以一直按 Enter 往下看）",
+            "  AIY 這一處照改　AIA 全部照改　不要就打 U 復原",
+            "  AIS 選起來，寫一句要 agent 做什麼；可以連續交代好幾處，最後跟 agent 說「照我在圖上交代的做」",
+            "  AIR 對清單的這一處說一句話，像「這是故意的」　AIG 跳到編號，像 2D7",
+            "清單由這裡寫：python cad.py acad 他開著的圖.dwg（查到的），加 --edits（改好的）。",
+            "要 AutoCAD 2021 以後，或 LT 2024 以後的 Windows 版。用 OpenCAD Studio 整個跑過；**還沒有人在 AutoCAD 裡試過**。",
+        ]
+    )
+
+
+def main(argv=None):
+    a = argparse.ArgumentParser(
+        prog="cad.py acad", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    a.add_argument("dxf", nargs="?", metavar="圖", help="他在 AutoCAD 開著的那個檔，DWG 或 DXF")
+    a.add_argument("--edits", nargs="?", const="", metavar="改好.dxf 或 v3", help="列出要改的，他一處一處套用")
+    a.add_argument("--back", action="store_true", help="他改完存檔了，收回來當新的一版")
+    a.add_argument("--picked", action="store_true", help="他在圖上交代了什麼")
+    a.add_argument("--done", action="store_true", help="交代的都做完了，清掉")
+    a.add_argument("--install", action="store_true", help="裝進這台電腦的 AutoCAD（Windows）")
+    a.add_argument("--uninstall", action="store_true", help="從 AutoCAD 拿掉")
+    a.add_argument("--need", metavar="需求資料夾", help="跟 check 一樣，不寫就在圖旁邊找")
+    a.add_argument("--build", action="store_true", help="改過 tools/acad.lsp 以後，重做 cad-agent.lsp")
+    a.add_argument("--json", action="store_true", help="給程式讀的")
+    a = a.parse_args(argv)
+    from read import Lost, Reader
+    from records import Bad
+    from vault import Stop
+
+    out = lambda d, t: print(json.dumps(d, ensure_ascii=False, default=str) if a.json else t)
+    try:
+        if a.build:
+            LSP.write_text(build(), encoding="ascii", newline="\r\n")
+            print(f"做好 {LSP}")
+            return 0
+        if a.install or a.uninstall:
+            print("\n".join(install() if a.install else uninstall()))
+            return 0
+        if not a.dxf:
+            print(how())
+            return 0
+        if a.done:
+            f = Path(picked(a.dxf)[0]["file"])
+            f.unlink()
+            print(f"清掉了 {f.name}")
+            return 0
+        if a.picked:
+            T, D, bad = show_picked(a.dxf, Reader(a.dxf, quiet=True))
+            out({"picked": D}, T)
+            return int(bad)
+        if a.back:
+            T = back(a.dxf)
+            out({"say": T}, "\n".join(T))
+            return 0
+        R = Reader(a.dxf)
+        if a.edits is not None:
+            L, hand, tell = changed(a.dxf, a.edits, R)
+            if not L:
+                beside(a.dxf, LIST).unlink(missing_ok=True)
+                out({"items": [], "say": tell}, "\n".join([f"我們改的 {Path(a.dxf).name} 上都有了，沒有要改的", *tell]))
+                return 0
+            f = write(a.dxf, "EDITS", f"{Path(a.dxf).name} 要改的", L)
+            tied = sum(x[3] == [("W",)] for x in L)
+            T = [
+                f"寫好清單 {f}：{len(L)} 處要改，直接套得上 {len(L) - len(hand) - tied} 處"
+                + (f"，跟著邊線自己變的 {tied} 處" if tied else "")
+                + (f"，**要他自己動手 {len(hand)} 處**" if hand else "")
+            ]
+            T += [f"  {n:>2} {say}" for n, say, *_ in L[:40]] + ([f"  …還有 {len(L) - 40} 處"] if len(L) > 40 else [])
+            T += tell + [
+                "他在 AutoCAD 打 AIN 看第一處、AIY 照改（按 Enter 接著看下一處）、AIA 全部照改，不要就打 U。**請他存檔以後再跑一次這個指令**：說「都有了」才算真的改好"
+            ]
+        else:
+            L, r = checked(a.dxf, R, a.need)
+            hand = []
+            n = sum(len(x[2]) for x in L)
+            blank = sum(not x[2] for x in L)
+            f = write(a.dxf, "CHECK", f"{Path(a.dxf).name} 查到的", L)
+            T = [
+                f"寫好清單 {f}：{len(L)} 項，跳得過去的 {n} 個地方"
+                + (f"；{blank} 項沒有指到哪裡，只有說明" if blank else "")
+            ]
+            T += [f"  {say}" for _, say, *_ in L[:40]] + ([f"  …還有 {len(L) - 40} 項"] if len(L) > 40 else [])
+            T.append("他在 AutoCAD 打 AIN，一處一處跳過去看（按 Enter 看下一處）")
+        T.append("還沒載入小工具的：python cad.py acad 看怎麼載入")
+        out(
+            {"list": str(f), "items": [{"n": x[0], "say": x[1], "at": x[2], "do": x[3]} for x in L], "hand": hand},
+            "\n".join(T),
+        )
+        return 0
+    except (Lost, Stop, Bad, FileNotFoundError, ValueError) as e:
+        print(json.dumps({"error": str(e)}, ensure_ascii=False) if a.json else str(e), file=sys.stderr)
+        return 1 if isinstance(e, (Lost, ValueError)) else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

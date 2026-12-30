@@ -160,7 +160,10 @@ def substitute(doc, font):
 
 def times(e):
     """量到的長度乘幾倍才是印的數字（DIMLFAC）。負的只管畫在圖紙上的標註，畫在模型裡的當作沒有乘。"""
-    k = e.override().get("dimlfac", 1) or 1
+    try:
+        k = e.override().get("dimlfac", 1) or 1
+    except const.DXFTableEntryError:  # 標註樣式不在檔裡（別的程式寫的），就是沒有乘
+        k = 1
     return k if k > 0 else -k if e.dxf.get("paperspace", 0) else 1
 
 
@@ -370,14 +373,20 @@ class Near:
 
 
 def through(N, b, h):
-    """N（Near）裡哪幾條線段穿過這個字。框先往內縮一點，貼著字邊的底線不算；只碰到一角也不算。"""
+    """N（Near）裡哪幾條線段穿過這個字，只碰到一角的不算。"""
+    near, far, k = inside(N, b, h)
+    return near[far > 0.25 * k]
+
+
+def inside(N, b, h):
+    """N（Near）裡碰到這個字的線段，各有多長在字裡面：(第幾條, 多長, 框的半高)。框先往內縮一點，貼著字邊的底線不算。"""
     near = N(around(b))
     S = N.S[near]
     cx, cy, w, k, r = b
     w, k = w - 0.22 * h, k - 0.22 * h
     c, s = math.cos(r), math.sin(r)
     if w <= 0 or not len(S):
-        return []
+        return near[:0], np.zeros(0), k
     X, Y = S[:, [0, 2]] - cx, S[:, [1, 3]] - cy
     t0, t1 = np.zeros(len(S)), np.ones(len(S))
     for A, m in ((X * c + Y * s, w), (Y * c - X * s, k)):
@@ -385,7 +394,7 @@ def through(N, b, h):
         d = np.where(np.abs(d) < 1e-12, 1e-12, d)
         lo, hi = (-m - a) / d, (m - a) / d
         t0, t1 = np.maximum(t0, np.minimum(lo, hi)), np.minimum(t1, np.maximum(lo, hi))
-    return near[(t1 - t0) * np.hypot(S[:, 2] - S[:, 0], S[:, 3] - S[:, 1]) > 0.25 * k]
+    return near, np.maximum(t1 - t0, 0) * np.hypot(S[:, 2] - S[:, 0], S[:, 3] - S[:, 1]), k
 
 
 def on_line(S, g, tol):
@@ -714,6 +723,7 @@ def check(path, mates=()):
     drawn = set()
     miss = {}
     laid = {}
+    behind, under = {}, {}  # 有遮罩的字後面：別人的引線、被蓋掉的線
     TEXT = ("TEXT", "MTEXT", "ATTRIB")
     model, ready, aimed = None, {}, 0  # aimed：有幾個視埠真的照到東西
     dark = {l.dxf.name for l in doc.layers if l.is_off() or l.is_frozen()}
@@ -789,9 +799,11 @@ def check(path, mates=()):
                 ):
                     laid[id(o)] = (
                         name,
-                        (o.context.mtext.default_content if o.dxftype() == "MULTILEADER" and o.context.mtext else l)[
-                            :24
-                        ],
+                        (
+                            plain_mtext(o.context.mtext.default_content).strip()
+                            if o.dxftype() == "MULTILEADER" and o.context.mtext
+                            else l
+                        )[:24],
                         o.dxf.handle,
                     )
             for l, o, t, h, mask, b, key, R in T:  # key 是字在模型裡的位置，不管視埠怎麼轉都一樣
@@ -839,6 +851,22 @@ def check(path, mates=()):
                     }
                 ):
                     struck.append((name, t[:24], "、".join(n[:3]), key[3]))
+                if mask:
+                    hid = Counter()
+                    for i, far in zip(*inside(N, b, h)[:2]):
+                        l2, u, _ = G[i]
+                        if u is not o and order[id(u)] < order[id(o)]:
+                            hid[u if u.dxftype() in ("MULTILEADER", "LEADER") else l2] += far * s
+                    for u, mm in hid.items():
+                        if isinstance(u, str):
+                            if mm >= 5 and len(R) > 1:  # 一行字寫在線中間（等高線、地界上的尺寸），本來就是那樣畫
+                                under.setdefault((key, u), (name, t[:24], u, mm, key[3]))
+                        elif mm >= 2:
+                            m = u.context.mtext if u.dxftype() == "MULTILEADER" else None
+                            behind.setdefault(
+                                (u.dxf.handle, key),
+                                (name, plain_mtext(m.default_content)[:24] if m else "", t[:24], u.dxf.handle, key[3]),
+                            )
         if name not in P or P[name]["sure"]:  # 比例是猜的，就不說字太小
             small += [
                 (name, t[:24], round(h, 2), k)
@@ -869,7 +897,12 @@ def check(path, mates=()):
     if model and not P and not aimed and (model[0] or model[1]) and all(l.name == "Model" for l, _ in on_sheet):
         r["blank"], r["model_unread"] = [x["name"] for x in r["layouts"]], True  # 沒有標註，不敢說那張圖紙沒有人用
         lost = []  # 講一次就好，不要每個字講一次
-    r["jobs"] = about.two_jobs(reading.Reader(path, quiet=True))
+    R = reading.Reader(path, quiet=True)
+    r["jobs"] = about.two_jobs(R)
+    is_ = R.layers() if under else {}
+    under = [(n, t, mm, k) for n, t, l, mm, k in under.values() if "地界" in ((is_.get(l) or {}).get("is") or "")]
+    r["lines_behind"], r["lines_behind_examples"] = len(behind), list(behind.values())  # 看起來像從那個字拉出來的
+    r["lines_masked"], r["lines_masked_examples"] = len(under), under
     r["text_hidden"] = len(lost)
     r["text_hidden_examples"] = lost  # 寫在模型裡，但哪一張圖都印不出來的字：多半是落在視埠外面，或圖層被凍結
     gone = [v for i, v in miss.items() if i not in drawn]
@@ -908,6 +941,16 @@ ITEMS = {  # 一種毛病：(叫什麼, 一個還是一組, 每一個怎麼寫)
     "text_upside_down": ("上下顛倒的字", "個", lambda n, t, k: f"{sh(n)}「{t}」{hd(k)}"),
     "lines_cut": ("剛好落在視埠外的線", "個", lambda n, t: f"{sh(n)} {t}"),
     "lines_leader_hidden": ("疊在別的線上、看不出指哪裡的引線", "個", lambda n, t, k: f"{sh(n)}「{t}」{hd(k)}"),
+    "lines_behind": (
+        "從別的字後面穿過去的引線",
+        "條",
+        lambda n, a, b, i, j: f"{sh(n)}「{a}」的引線穿過「{b}」{hd(i, j)}",
+    ),
+    "lines_masked": (
+        "被字的底色蓋掉一段的地界線",
+        "處",
+        lambda n, t, mm, k: f"{sh(n)}「{t}」蓋掉 {mm:.0f} mm{hd(k)}",
+    ),
     "text_over_base": ("壓到底圖文字的字", "個", lambda n, a, b, k: f"{sh(n)}「{a}」壓到底圖「{b}」{hd(k)}"),
     "dims_stale": (
         "印的數字跟量到的不一樣的標註",

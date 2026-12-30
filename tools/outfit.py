@@ -254,7 +254,8 @@ def get(say=print):
     except (Bad, OSError, KeyError, ValueError, tarfile.TarError, zipfile.BadZipFile) as e:
         say(f"  .NET 沒有補成：{e}")
         fine = False
-    size = sum(f.stat().st_size for f in BOX.rglob("*") if f.is_file()) if BOX.is_dir() else 0
+    L = [f.lstat() for f in BOX.rglob("*") if f.is_file()] if BOX.is_dir() else []
+    size = sum(getattr(q, "st_blocks", 0) * 512 or q.st_size for q in L)  # Mac 會壓縮程式檔，看真的佔多少
     say(f"  放在 {BOX}，共 {size / 1e6:.0f} MB。不要了就整個資料夾刪掉")
     return fine
 

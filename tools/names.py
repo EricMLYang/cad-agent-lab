@@ -26,6 +26,7 @@ def clean(t):
 FEET = r"""[-+±]?(?:\d+'(?:\s*-?\s*\d+(?:\s+\d+/\d+|\.\d+)?")?|\d+(?:\s+\d+/\d+|\.\d+|/\d+)?")"""  # 10'-6"、4 1/2"
 DIGITS = r"(?:(?<!\()\d{1,3}(?:,\d{3})+(?!\d|,\d)(?:\.\d+)?|\d+(?:\.\d+)?)"  # 1200、1,200、22.70；(300,150) 是坐標，不是三十萬
 NUM = rf"[-+±]?{DIGITS}"
+START = r"(?<!\d)(?<![^A-Za-z]\.)(?<!^\.)(?<![Nn][Oo]\.)"  # 放在數字前面：不是別的數字的後半段。EL.102.06 的點是縮寫，數字從 102 開始；No.3 是編號
 val = lambda x: float(re.sub(r"[,+±\s]", "", x))
 
 
@@ -203,8 +204,63 @@ def lane(R, r):
     return out
 
 
+def piled(L):
+    """分成好幾個單行文字寫的同一個標註：最上面「陰井 B2」，下面「溝底 22.72」，再下面「井頂 24.10」。
+    L 是 [(哪一張, 左邊的 x, 中間的 x, y, 字高, 字)]，回傳 {第幾個: 代號是第幾個}。
+    字一樣高、靠左或置中對齊、一行接一行才算；中間隔著別的句子，就不是同一個標註。"""
+    from things import owns
+
+    spot, head, good = {}, set(), []
+    for i, (w, x, c, y, h, t) in enumerate(L):
+        t = t.strip()
+        if not h or not t or "\n" in t or len(t) > 40:
+            continue
+        o = owns(t)
+        if len(o) == 1 and o[0][2] and not re.match("[EGFI]L", o[0][0]):  # EL-350 是標高，不是代號
+            head.add(i)
+        elif o or not (
+            any(len(q["label"]) > 1 or q["sort"] for q in spoken(t)) if re.search(r"\d", t) else len(clean(t)) <= 8
+        ):
+            continue
+        else:
+            good.append(i)
+        for k, v in (("左", x), ("中", c)):
+            spot.setdefault((w, k, round(v / h)), []).append(i)
+    up = {}
+    for i in good:
+        w, x, c, y, h, _ = L[i]
+        N = {
+            j
+            for k, v, n in (("左", x, 1), ("中", c, 2))
+            for d in (-1, 0, 1)
+            for j in spot.get((w, k, round(v / h) + d), ())
+            if 0 < L[j][3] - y < 2.4 * h and abs(L[j][n] - v) < 0.5 * h and abs(L[j][4] - h) < 0.1 * h
+        }
+        if N:
+            up[i] = min(N, key=lambda j: L[j][3])
+    out = {}
+    for i in good:
+        j = i
+        while j in up:  # 一定越走越上面，不會繞圈
+            j = up[j]
+        if j in head and re.search(r"\d", L[i][5]):
+            out[i] = j
+    return out
+
+
+def piles(R):
+    """{第幾列字: 它上面寫著代號的那一列}。"""
+    if "_piles" not in R.__dict__:
+        T = R.rows(
+            "kind in ('TEXT', 'MTEXT') and vis = 1 and n > 0 and h > 0 and x0 is not null and text is not null and abs(coalesce(rot, 0)) < 1 limit 30000"
+        )
+        D = piled([((r["space"], r["ref"]), r["x0"], (r["x0"] + r["x1"]) / 2, r["y0"], r["h"], r["text"]) for r in T])
+        R._piles = {T[i]["id"]: T[j] for i, j in D.items()}
+    return R._piles
+
+
 def facts(R):
-    """整套圖上「誰的什麼是多少」：引線和標示裡的字自己講的；自己沒有講是誰的，看正上方那一行。
+    """整套圖上「誰的什麼是多少」：引線和標示裡的字自己講的；自己沒有講是誰的，看上面寫代號的那一行，再看正上方那一行。
     長的說明不算，那些是在講別的事。"""
     if "_facts" in R.__dict__:
         return R._facts
@@ -226,6 +282,8 @@ def facts(R):
         if len(t) > 60 or not re.search(r"\d", t):
             continue
         L = spoken(t)
+        if (j := piles(R).get(r["id"])) and not any(q["who"] for q in L):
+            L = [{**q, "who": clean(trad(j["text"])).strip()} for q in L]
         if r["h"] and any(not q["who"] for q in L):
             k = round(r["x0"] / r["h"])
             near = [

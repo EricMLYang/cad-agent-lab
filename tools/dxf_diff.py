@@ -3,7 +3,7 @@
 分兩步：先比原文，一個位元組都沒變的就是沒動；剩下的才解析，比實際畫出來的樣子（facts.py）。
 所以大檔也快，別的 CAD 開了再存的檔也不會誤報：只是寫法不同的另外算，不算改過。"""
 
-import argparse, json, sys
+import argparse, json, re, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -252,6 +252,27 @@ def rough(v):
     )
 
 
+def anonymous(A, B, OA, OB):
+    """匿名圖塊（*U17、*T15，動態圖塊和表格用的）沒有自己的名字，CAD 每次存檔都可能重新編號，內容沒變。
+    回傳 {後面那份的名字（小寫）: 前面那份的名字}：同一筆圖塊記錄，或裝的是同一批物件，就是同一個。"""
+    no_name = re.compile(r"\*[a-ce-z]\d+$", re.I).match  # *D 是標註的畫面，另外算
+    rec = lambda D: {u.key: n for u in D.units if u.kind == "BLOCK_RECORD" and (n := D.name_of(u)) and no_name(n)}
+    a, b = rec(A), rec(B)
+    out = {b[h].lower(): a[h] for h in b if h in a and a[h].lower() != b[h].lower()}
+    if a and b:
+        for k, u in OB.items():
+            if no_name(u.home) and k in OA and no_name(OA[k].home) and u.home.lower() != OA[k].home.lower():
+                out.setdefault(u.home.lower(), OA[k].home)
+    return out
+
+
+def named(v, back):
+    """把匿名圖塊的新名字換回舊的，再比內容。"""
+    if isinstance(v, str):
+        return back.get(v.lower(), v).lower() if v.startswith("*") else v
+    return tuple(named(x, back) for x in v) if isinstance(v, (tuple, list)) else v
+
+
 def jobs(D, keys):
     n = sum(D.units[D.at[k]].b - D.units[D.at[k]].a for k in keys)
     return D.split(keys, min(8, 1 + int(n / BIG))) if keys else []
@@ -282,6 +303,8 @@ def _compare(A, B):
         ({u.key: u for u in U if not dim(u)}, {u.key: u for u in U if dim(u)})
         for U in ([D.units[i] for i in D.objects()] for D in (A, B))
     )
+    back = anonymous(A, B, OA, OB)
+    pb_, pb = pb, lambda home: pa(back[home.lower()]) if home.lower() in back else pb_(home)
     low = set()  # 哪些標註的畫面變了
     for k, u in PA.items():
         v = PB.get(k)
@@ -308,6 +331,10 @@ def _compare(A, B):
     for r in spread(_pair, [(A.pick(K), B.pick(K), K) for K in jobs(A, [k for k in cand if k not in odd])]):
         full |= r
     for k in full:
+        if back and full[k][0]:
+            full[k][0][:] = [
+                d for d in full[k][0] if d[0] not in ("圖塊", "內容") or named(d[1], {}) != named(d[2], back)
+            ]
         if OA[k].home.lower() != OB[k].home.lower() and pa(OA[k].home) != pb(OB[k].home):
             full[k][0].append(("所在的圖", pa(OA[k].home), pb(OB[k].home)))
     loose = odd | ({k for k in full if full[k][0]} if mixed else set())

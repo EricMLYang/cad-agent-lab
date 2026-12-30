@@ -3,6 +3,7 @@
     python cad.py marks 圖.dxf "B2 陰井溝底改 22.70"       一句話
     python cad.py marks 圖.dxf 回來的.pdf 照片.jpg          PDF 上的註解；照片、截圖上畫的紅筆
     python cad.py marks 圖.dxf 他畫過圈的.dwg 回覆.txt       CAD 裡的雲形圈和註記；審圖頁的回覆
+    python cad.py marks 圖.dxf 圖.picked                  他在 AutoCAD 裡選起來、打的那句話（cad.py acad 的 AIS）
     python cad.py marks 圖.dxf 審查意見.xlsx                意見表，Word、Excel、PDF、CSV 都可以
     python cad.py marks 圖.dxf                             交辦單現在怎樣：哪幾件改了、哪幾件還沒、動到什麼沒有人交代的
 
@@ -43,11 +44,13 @@ from names import (
     labels,
     named,
     slopes,
+    spoken,
     style,
     twins,
     val,
     which,
     write,
+    START,
 )
 from pages import short
 from records import swap_in, wording
@@ -145,7 +148,7 @@ def sheet(R, name):
 
 def has(text, n):
     """這段字裡有沒有寫這個數字：1200 和 1,200、1.7 和 +1.70 算同一個。"""
-    return any(abs(val(x) - abs(val(n))) < 1e-9 for x in re.findall(rf"(?<![\d.]){DIGITS}", text))
+    return any(abs(val(x) - abs(val(n))) < 1e-9 for x in re.findall(rf"{START}{DIGITS}", text))
 
 
 def shared(R, r):
@@ -246,10 +249,18 @@ MOVE = r"(?:移|挪|搬)(?:動|開|走|過去|過來)?(?:一下|一點|些|$|[�
 VAGUE = r"(?:大|小|長|短|高|低|寬|窄|深|淺|多|少|厚|薄|粗|細|密|疏)一?[點些]|適當|酌予|左右|再看看|怪怪的|看起來不|太[大小長短高低寬窄深淺多少厚薄粗細密疏]|[加放](?:大|寬|高|深|長|厚)(?!\s*(?:到|成|為|至)?\s*\d)"
 
 
+LEVEL = r"(?i)(?<![a-z])([a-z]{0,3}L)\.?\s*(?=[-+±]?\d+\.\d)"
+
+
+def level(t):
+    """「EL.102.06 改成 EL.102.00」：前面寫的都一樣，是換數字，不是換字。"""
+    return re.sub(LEVEL, "", trad(t)) if len({x.upper() for x in re.findall(LEVEL, t)}) == 1 else trad(t)
+
+
 def hear(say, known=lambda s: False):
     """一句話先聽個大概：改、加、刪、照，舊的和新的是什麼。拿不準的留空，不要硬猜。
     known(一段字) 說圖上是不是本來就這樣寫：「挖深2.0m」是圖上的字，不是要他再加深 2 公尺；「20cm級配」的 20 也不是新的數字。"""
-    t = heed.metric(literal.quotes(trad(say)))
+    t = heed.metric(literal.quotes(level(say)))
     o = re.sub(
         r"「[^」]*」", "「」", t
     )  # 引號裡面是圖上的字，不是他要我們做的事：「旁邊加註「可改作書房」」是加，不是改
@@ -304,7 +315,7 @@ def fitted(to, unit, raw, text, sure=False):
         return to, True
     a, v = abs(val(r[1])), val(m[2])
     far = lambda k: abs(math.log(abs(v) * k / a))
-    here = re.search(rf"(?<![\d.]){re.escape(raw)}\s*(公尺|公分|公釐|cm|mm|m(?![a-z²³23]))", clean(text), re.I)
+    here = re.search(rf"{START}{re.escape(raw)}\s*(公尺|公分|公釐|cm|mm|m(?![a-z²³23]))", clean(text), re.I)
     if unit:
         k = min([UNIT[unit] / UNIT[here[1].lower()]] if here else [UNIT[unit] / u for u in (1, 0.01, 0.001)], key=far)
     else:
@@ -329,7 +340,7 @@ def number(to, texts, was=None, unit=""):
         return [
             (0, was, i, *fitted(to, unit, was, t, True))
             for i, t in enumerate(texts)
-            if re.search(rf"(?<![\d.]){re.escape(was)}(?!\d|\.\d)", clean(t))
+            if re.search(rf"{START}{re.escape(was)}(?!\d|\.\d)", clean(t))
         ]
     m = re.fullmatch(rf"([φΦ⌀]?)({NUM})(\s*[%:：/]\s*{NUM})?", to)
     if not m and (c := re.fullmatch(r"([A-Za-z]{1,3})-?\d{1,4}", to)):  # 「孔徑改 D100」：找一樣字母開頭的 D75
@@ -345,7 +356,7 @@ def number(to, texts, was=None, unit=""):
     out = []
     for i, t in enumerate(texts):
         for q in re.finditer(
-            rf"([φΦ⌀]?)(?<![\d.A-Za-z])({NUM})(\s*[%:：/]\s*{NUM})?(?!\d|\.\d|,\d{{3}}(?!\d))", clean(t)
+            rf"([φΦ⌀]?){START}(?<![A-Za-z])({NUM})(\s*[%:：/]\s*{NUM})?(?!\d|\.\d|,\d{{3}}(?!\d))", clean(t)
         ):
             if q[3] and not m[3] and bool(q[1]) == bool(m[1]):  # 「1 : 1.5」他寫「改成 1.6」：講的是後面那個
                 b, v = re.search(NUM, q[3])[0].lstrip("+"), val(m[2])
@@ -457,7 +468,7 @@ def places(R, say, old=None, tries=60):
     old = old or hear(say)
     code = [c for c in re.findall(r"(?<![A-Za-z0-9.])[A-Za-z]{1,3}-?\d{1,3}[a-z]?(?![\d.])", t) if c not in head]
     code += re.findall(r"\d+K?\+\d+(?:\.\d+)?", t)
-    nums = [n for n in re.findall(rf"(?<![\d.A-Za-z#+-]){NUM}(?![\d.])", t) if n != old.get("to") and "." in n]
+    nums = [n for n in re.findall(rf"{START}(?<![A-Za-z#+-]){NUM}(?![\d.])", t) if n != old.get("to") and "." in n]
     quote = [a for a in re.findall(r"「([^」]+)」", literal.quotes(trad(say))) if a != old.get("to")]
     quote = [re.sub(r"\s*(?:…+|\.{2,}|⋯+)$", "", a) for a in quote]  # 「E7～北入池…」：後面省略了
     eng = [
@@ -629,6 +640,8 @@ def settle(R, q):
     S = sheet(R, q["sheet"]) if q.get("sheet") else None
     I, T = [], []
     said = literal.split(say) if q["kind"] in ("改", "") and not q.get("like") and not G else None
+    if said and level(say) != trad(say) and (m := re.match(LEVEL, said[1])):
+        said = (said[0], said[1][m.end() :], *said[2:])
     lit = bool(said and said[1] and not literal.plain(said[1]))  # 要變成的不是單單一個數字：照字面換
     on = lambda: [sheet(R, sh) for sh in told_sheets(R, E["rest"] if E else say)]
     weak = E if E and E["value"] else None  # 「電氣室 改成 G.05」：先當成量去找，都找不到才問是不是要換這幾個字
@@ -734,7 +747,7 @@ def settle(R, q):
                         T[0]["src"].append(
                             (
                                 R.tag(r)[1:],
-                                next(x for x in re.findall(rf"(?<![\d.]){NUM}", clean(r["text"])) if has(x, m[0])),
+                                next(x for x in re.findall(rf"{START}{NUM}", clean(r["text"])) if has(x, m[0])),
                             )
                         )
             S, I = seat(R, S, T[0])
@@ -759,7 +772,7 @@ def settle(R, q):
             )
             S = S or sheet(R, q["opts"][0]["sheet"])
     elif q["to"] and (m := re.fullmatch(rf"[φΦ⌀]?({NUM})", clean(q["was"]))) and (L := by_old(R, say, m[1])):
-        as_said = rf"(?<![\d.]){re.escape(m[1])}(?!\d|\.\d)"  # 他說 2.0，圖上一處寫 2.0、一處寫 2：先認寫法一樣的
+        as_said = rf"{START}{re.escape(m[1])}(?!\d|\.\d)"  # 他說 2.0，圖上一處寫 2.0、一處寫 2：先認寫法一樣的
         one = [x for x in L if re.search(as_said, clean(x[0].rows[x[1][0]][0]["text"]))]
         L = one if len(one) == 1 else close_to(R, say, L)
         S, I = L[0]
@@ -771,7 +784,7 @@ def settle(R, q):
             )
             I = []
         q["was"] = next(
-            (x for i in I for x in re.findall(rf"(?<![\d.]){NUM}", clean(S.rows[i][0]["text"])) if has(x, m[1])),
+            (x for i in I for x in re.findall(rf"{START}{NUM}", clean(S.rows[i][0]["text"])) if has(x, m[1])),
             q["was"],
         )
         h["was"] = q["was"]
@@ -982,7 +995,7 @@ def unsaid(R, q, S, I, T, h):
         ]
     unit = lambda x, t: (
         m[1].lower()
-        if (m := re.search(rf"(?<![\d.]){re.escape(x)}\s*(公尺|公分|公釐|cm|mm|m(?![a-z²³23]))", clean(t), re.I))
+        if (m := re.search(rf"{START}{re.escape(x)}\s*(公尺|公分|公釐|cm|mm|m(?![a-z²³23]))", clean(t), re.I))
         else ""
     )
     nums, size = [], 0
@@ -1009,10 +1022,10 @@ def unsaid(R, q, S, I, T, h):
 
 def swapped(R, say):
     """「現在寫 11.270，我重算過是 10.543」「10.543 才對，圖上還寫 11.270」：剛好兩個數字，一個圖上有、一個沒有，就是舊的和新的。"""
-    U = list(dict.fromkeys(re.findall(r"(?<![\d.A-Za-z+#-])\d+\.\d+(?![\d.])", clean(trad(say)))))
+    U = list(dict.fromkeys(re.findall(START + r"(?<![A-Za-z+#-])\d+\.\d+(?![\d.])", clean(trad(say)))))
     if len(U) != 2:
         return None
-    on = [any(re.search(rf"(?<![\d.]){re.escape(u)}(?!\d|\.\d)", x) for _, x in literal.lines(R)) for u in U]
+    on = [any(re.search(rf"{START}{re.escape(u)}(?!\d|\.\d)", x) for _, x in literal.lines(R)) for u in U]
     return None if on[0] == on[1] else (U[0], U[1]) if on[0] else (U[1], U[0])
 
 
@@ -1189,6 +1202,17 @@ def change(R, q, h, S, I, t, T):
         said = [n for _, n in fits if n["name"] in clean(trad(q.get("say", "")))]
         if said or len(fits) == 1 or fits and fits[0][0] * 3 < fits[1][0]:
             T = (said or [fits[0][1]])[0]
+        if h.get("step") and not own:  # 沒有代號的（北入池口的溝底）：照那段字自己寫的名字找
+            L = [(row(i), n) for i in t for n in spoken(row(i)["text"]) if n["raw"] == (q["was"] or n["raw"])]
+            L = [x for x in L if x[1]["label"] and x[1]["label"] in clean(trad(q.get("say", "")))] or L
+            if len({n["raw"] for _, n in L}) == 1:
+                r, n = L[0]
+                T = {
+                    "name": n["label"] or n["sort"],
+                    "node": n["who"],
+                    "v": val(n["raw"]) * UNIT.get(n["unit"], 1),
+                    "src": [(R.tag(r).lstrip("#"), n["raw"]), *twins(R, r, n["raw"])],
+                }
     if T:
         q["thing"] = f"{T['node']} {T['name']}".strip()
         for s in [*T["src"], *about.more(R, T)]:
@@ -2182,6 +2206,35 @@ def alike(R, his, name):
     return list(G.values()), alone
 
 
+def from_acad(f, R, had, note):
+    """他在 AutoCAD 裡選起來、打了一句話的（tools/acad.py 的 AIS）。檔案一直往後面加，收過的那幾筆不再收。"""
+    import acad
+
+    out = []
+    for r in acad.picked(R.path, f):
+        at = r["time"][11:]
+        if r["item"]:
+            note.append(
+                f"{at} 他對清單第 {r['item']} 項說「{r['say']}」，不算交辦：python cad.py acad {R.path} --picked 看是哪一項"
+            )
+            continue
+        if not r["say"]:
+            note.append(f"{at} 他選了 {len(r['handles'])} 個，沒有說要做什麼，問他")
+            continue
+        rows, miss = acad.found(R, r["handles"])
+        if miss:
+            note.append(
+                f"**{at}「{r['say'][:20]}」他選的 {'、'.join('#' + h for h in miss[:6])} 這個檔裡沒有**，多半是畫了還沒存檔，請他先存檔"
+            )
+        q = {"how": "AutoCAD", "file": f.name, "at": r["sheet"] if r["sheet"] != "Model" else ""}
+        q |= {"by": "", "time": r["time"], "say": r["say"]}
+        if rows:
+            q |= {"ents": [R.tag(x) for x in rows[:40]], "fixed": True}
+        if not any(o.get("how") == "AutoCAD" and all(o.get(k) == q[k] for k in ("time", "say")) for o in had):
+            out.append(q)
+    return out
+
+
 def snug(raw, a, b):
     """把 a 換成 b，但 raw 裡面夾著格式碼、對不上整句的時候，只換變了的那一小段：前後多帶幾個字，帶到只對得上一個地方。"""
     if a in raw:
@@ -2281,8 +2334,17 @@ def keep(path):
 
 
 def kept(path, c):
-    f = Path(path).resolve().parent / ".審圖" / f"{Path(path).stem}_交辦_{c[:8]}{Path(path).suffix}.gz"
-    return gzip.decompress(f.read_bytes()) if f.is_file() else None
+    """收到交辦的那一版。交辦可能是照他的 DWG 收的，改的是我們轉出來的 DXF：副檔名不一樣也要找得到。"""
+    d, name = Path(path).resolve().parent / ".審圖", f"{Path(path).stem}_交辦_{c[:8]}"
+    f = next((f for s in (Path(path).suffix, *CAD) if (f := d / f"{name}{s}.gz").is_file()), None)
+    return gzip.decompress(f.read_bytes()) if f else None
+
+
+def put(t, path, raw):
+    """留底的那一版放到暫存資料夾 t，副檔名照內容。"""
+    p = Path(t) / Path(path).with_suffix(".dwg" if raw[:2] == b"AC" else ".dxf").name
+    p.write_bytes(raw)
+    return p
 
 
 LIKE = r"照|參考|參照|比照|一樣|same|like"
@@ -2306,7 +2368,7 @@ def take(path, things, R=None, by="", want=None, pair=None):
         if (
             p is not None
             and not is_file
-            and re.search(r"\.(pdf|png|jpe?g|webp|heic|dxf|dwg|xlsx?|docx?|csv|txt|md)$", str(t), re.I)
+            and re.search(r"\.(pdf|png|jpe?g|webp|heic|dxf|dwg|xlsx?|docx?|csv|txt|md|picked)$", str(t), re.I)
             and " " not in str(t).strip()
         ):
             raise Lost(f"找不到 {t}")
@@ -2379,6 +2441,8 @@ def take(path, things, R=None, by="", want=None, pair=None):
                         for x in sentences(t, R)
                     ]
                 )
+            elif x == ".picked":
+                got = from_acad(p, R, L.items, note)
             elif x in (".xls", ".doc"):
                 raise Lost(f"{p.name} 是舊的格式，用 Office 另存成 {x}x 再給")
             else:
@@ -2517,9 +2581,7 @@ def resettle(path, L, q, R):
     if L.base == code(path) or not (raw := kept(path, L.base)):
         return q
     with tempfile.TemporaryDirectory() as t:
-        p = Path(t) / Path(path).name
-        p.write_bytes(raw)
-        old = settle(Reader(p, quiet=True), dict(was))
+        old = settle(Reader(put(t, path, raw), quiet=True), dict(was))
     if not old["ask"] or old["ents"]:
         q.clear()
         q |= old
@@ -2579,8 +2641,7 @@ def check(path, L, R=None, c=None):
         return None
     R = R or Reader(path, quiet=True)
     with tempfile.TemporaryDirectory() as t:
-        old = Path(t) / Path(path).name
-        old.write_bytes(raw)
+        old = put(t, path, raw)
         c = c or dxf_diff.compare(Dxf.open(old), Dxf.open(path))
         P = {}
         for h in (*c["added"], *c["changed"]):
@@ -2628,7 +2689,7 @@ def check(path, L, R=None, c=None):
                     )
                     return all(
                         clean(b) in t
-                        and (clean(a) in clean(b) or not re.search(rf"(?<![\d.]){re.escape(clean(a))}(?!\d)", t))
+                        and (clean(a) in clean(b) or not re.search(rf"{START}{re.escape(clean(a))}(?!\d)", t))
                         for _, a, b in D
                     )
 
@@ -2741,6 +2802,7 @@ def mean(q):
 
 def tell(L, D=None, new=None, note=(), R=None):
     N = L.items
+    moved_ = {h.split("/")[-1] for h in (D or {}).get("say", ())}
     ask = [q for q in N if open_(q) and q["ask"]]
     out = [
         f"交辦單：{len(N)} 件"
@@ -2800,6 +2862,8 @@ def tell(L, D=None, new=None, note=(), R=None):
                 f"   **他還說了{'、'.join(f'「{x}」' for x in q['rest'])}，程式沒有用到**：看過再動手，--do 不會直接改"
             )
         for w, H in (q.get("also") or {}).items():
+            if s and not (H := [e for e in H if e.lstrip("#").split(".")[-1] not in moved_]):
+                continue  # 都跟著改好了
             L_, old = (
                 "、".join(H[:8]) + (f" 等 {len(H)} 處" if len(H) > 8 else ""),
                 re.sub(r"[^\d.]", "", q["was"]) or q["was"],
@@ -2811,7 +2875,7 @@ def tell(L, D=None, new=None, note=(), R=None):
                 if w == KIN
                 else f"   標註量出來是 {old} 的：{L_}。那是圖形的大小，換字沒有用；是同一樣東西的話要用 stretch 拉"
                 if w == SIZE
-                else f"   剛好也寫 {old} 的：{L_}"
+                else f"   也寫著 {old}、沒說是誰的：{L_}。看過是不是同一樣東西，再決定要不要一起改"
             )
         if s:
             did = [*s["hit"], *s["near"]]

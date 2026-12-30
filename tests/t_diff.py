@@ -148,6 +148,29 @@ want(
     len(here(c)) == 5 and "改過的字" in "".join(t) and "圖塊「" not in t[0],
     t[:6],
 )
+
+
+def anon(old, new, move=0.0):
+    """CAD 存檔會把 *U17 這種沒有名字的圖塊重新編號。"""
+    d = ezdxf.new("R2018")
+    b = d.blocks.new(old)
+    b.add_line((0, 0), (1, 1))
+    d.modelspace().add_blockref(old, (5, 5))
+    d.saveas(S / "u1.dxf")
+    if new != old:
+        d.blocks.rename_block(old, new)
+        d.modelspace().query("INSERT")[0].dxf.name = new
+    if move:
+        next(iter(d.blocks.get(new))).dxf.end = (1 + move, 1)
+    d.saveas(S / "u2.dxf")
+    c = dd.compare(str(S / "u1.dxf"), str(S / "u2.dxf"))
+    return len(c["changed"]) + len(c["deleted"]) + len(c["added"]), V.lines(c)
+
+
+n0, t0 = anon("*U17", "*U18")
+want("沒有名字的圖塊只是換了號碼，不算改", n0 == 0 and "*U1" not in "".join(t0), t0[:4])
+n0, t0 = anon("*U17", "*U18", 0.5)
+want("換了號碼、裡面也真的改了，要報", n0 or "圖塊" in "".join(t0), t0[:4])
 C2 = R + "cases/02_channel/opus56_r2/output.dxf"
 r = diff(C, C2)
 want(

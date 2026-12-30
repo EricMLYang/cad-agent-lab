@@ -17,6 +17,7 @@ from han import trad
 import domain, pages
 from handoff_check import beside, hidden, layer_of, measured, seen_by, sized, times, unscaled, vports, words
 from records import said, wording
+from names import CODE, START, piled, spoken
 
 N = r"\d+(?:,\d{3})*(?:\.\d+)?"
 val = lambda s: float(s.replace(",", ""))
@@ -35,6 +36,7 @@ class Tally(Counter):
         super().__init__(*a)
         self.got = defaultdict(set)
         self.odd = []
+        self.real = {}  # 差一點點、不敢說錯的標高，量起來是多少。改圖前後拿來比的時候才講
 
     def hit(self, kind, *handles, n=None):
         self[kind] += len(handles) if n is None else n
@@ -55,6 +57,8 @@ class Sheet:
         self.txt = []
         self.dims = []
         self.paths = None
+        self.tables = None  # profiles() 讀到的縱斷面資料表
+        self.axes = []  # scales() 找到的高程軸：(哪一張, 直的畫成橫的幾倍)
         for name in d.layout_names_in_taborder():
             if name != "Model":
                 self.vp += [
@@ -271,7 +275,7 @@ def typed_dims(S, T, count):
 def sums(S, T, count):
     """寫在圖上的算式和大小比較，重算一次。"""
     for where, _, h, s, _, _ in S.txt:
-        for m in re.finditer(rf"(?<![\d.A-Za-z])({N}(?:\s*[×*÷/+@-]\s*{N})+)\s*[=≒≈]\s*({N})", s):
+        for m in re.finditer(rf"{START}(?<![A-Za-z])({N}(?:\s*[×*÷/+@-]\s*{N})+)\s*[=≒≈]\s*({N})", s):
             f = lambda q: eval(re.sub(r"[×@]", "*", q).replace("÷", "/").replace(",", ""))  # 只會有數字和 + - * /
             parts = re.split(rf"({N})", m[1])
             try:
@@ -484,13 +488,13 @@ def lacking(S, need, count):
     """需求寫了名字和尺寸（牆厚 35 cm），圖上從頭到尾沒標的。表格裡光一個數字的不算有標，除非整張圖都沒有標註物件。"""
     told = nfkc("\n".join(text for _, text, _ in need))
     want = dict.fromkeys(q for q in names(told) if q[0])
-    want = [q for q in want if not re.search(rf"(?<![\d.]){re.escape(q[2])}\s*{q[3]}\s*以[上下內]", told)]
+    want = [q for q in want if not re.search(rf"{START}{re.escape(q[2])}\s*{q[3]}\s*以[上下內]", told)]
     if not want:
         return
     have, bare = set(), set()  # 都換成公尺，到公釐
     for *_, s, _, _ in S.txt:
         put = bare if S.dims and re.fullmatch(rf"\s*[-+±]?{N}\s*", s) else have
-        for m in re.finditer(rf"(?<![\d.])({N})\s*({_U})?(?![a-zA-Z\d%/:])", s):
+        for m in re.finditer(rf"{START}({N})\s*({_U})?(?![a-zA-Z\d%/:])", s):
             put.update(round(val(m[1]) * f, 3) for f in scale(m[2]))
     for _, e in S.dims:
         t = nfkc(fast_plain_mtext(e.dxf.get("text", "")))
@@ -653,7 +657,7 @@ def scales(S, T, count):
         if kind != "數":
             g[where, model, e.dxf.layer, kind, "橫", rot].append((y, x, *it))
         g[where, model, e.dxf.layer, kind, "直", rot].append((x, y, *it))
-    for (where, _, _, kind, _, _), L in ((k, r) for k, v in g.items() for r in lanes(v)):
+    for (where, model, _, kind, way, _), L in ((k, r) for k, v in g.items() for r in lanes(v)):
         L = sorted(set(L))
         size = L[0][4]
         while 4 <= len(L) <= 120 and len({q[1] for q in L}) >= 4:  # 上下兩個縱斷面的高程軸會排成一排，一條一條拿掉
@@ -685,6 +689,8 @@ def scales(S, T, count):
                     continue
                 off = [q for q in off if any(abs(a * q[0] + b - v) < abs(a) * size * 0.5 for v in gap)]
             count.hit("刻度", *(q[2] for q in best))
+            if more and model and way == "直" and a > 0:
+                S.axes.append((where, S.k / a))
             yield from (
                 f"刻度「{q[3]}」標的位置，照同一排其他的算應該是 {a * q[0] + b:.6g}（{where}，物件 #{q[2]}）"
                 for q in off
@@ -738,8 +744,9 @@ def corners(S, T, count):
     ]
     if not big:
         return
-    V = {round(c / S.k, 3) for _, q, _ in S.lines() for p in q for c in p}
     import bisect, xrefs
+
+    V = [np.array([p for _, q, _ in S.lines() for p in q] or np.zeros((0, 2)), float) / S.k]  # 一組一組的 (x, y)，公尺
 
     own = np.array(
         [p for _, q, _ in S.lines() for p in q]
@@ -756,15 +763,15 @@ def corners(S, T, count):
                 continue
             q = np.array([m.transform((x, y, 0)) for x, y in own])[:, :2]
             if (np.abs(q[:, 1]) > 1e5).mean() > 0.5:
-                V |= set(np.round(q, 3).ravel().tolist())
+                V.append(q)
     for f in {xrefs.find(S.path, b) for b in xrefs.blocks(S.doc)} - {None}:
         try:
             d = xrefs.open_ref(f)
         except Exception:
             continue
         k = SIZE.get(d.header.get("$INSUNITS"), 1)
-        V |= {
-            round(c / k, 3)
+        q = [
+            (p[0] / k, p[1] / k)
             for e in d.modelspace().query("LINE LWPOLYLINE POINT CIRCLE INSERT")
             for p in (
                 [e.dxf.start, e.dxf.end]
@@ -777,14 +784,48 @@ def corners(S, T, count):
                 if e.dxftype() == "CIRCLE"
                 else [e.dxf.insert]
             )
-            for c in (p[0], p[1])
-        }
-    A = sorted(V)
+        ]
+        V.append(np.array(q or np.zeros((0, 2)), float))
+    V = np.unique(np.round(np.vstack(V), 3), axis=0)
+    A = np.unique(V).tolist()
     for h, a in big:
         i = bisect.bisect(A, val(a))
         u = 0.51 * ulp(a)
         if any(abs(A[j] - val(a)) <= u for j in (i - 1, i) if 0 <= j < len(A)):
             count.hit("坐標表", h)
+    # 一列兩個坐標，圖上有一個點對得上其中一個、另一個只差一兩個數字：就是抄錯。大部分的列要都對得上才敢說
+    near = defaultdict(list)
+    for where, model, h, s, p, _ in S.txt:
+        L = re.findall(r"(?<![\d.])\d{5,7}\.\d{2,3}(?!\d)", s)
+        if len(L) == 2:
+            near[where, h].append((L[0], h, s))
+            near[where, h].append((L[1], h, s))
+        elif len(L) == 1:
+            near[where, model, round(p[1] / S.k if model else p[1], 1)].append((L[0], h, s, p[0]))
+    close = lambda a, b: (
+        len(a) == len(b)
+        and (
+            sum(x != y for x, y in zip(a, b)) <= 1 or sum(x != y for x, y in zip(a, b)) == 2 and sorted(a) == sorted(b)
+        )
+    )
+    good, bad = 0, []
+    for key, L in near.items():
+        L.sort(key=lambda q: q[3:])
+        for (a, ha, *_), (b, hb, *_) in zip(L[::2], L[1::2]):
+            for x, y, hx, hy in ((a, b, ha, hb), (b, a, hb, ha)):  # (N, E) 和 (E, N) 都有人寫
+                i, j = np.abs(V[:, 0] - val(x)) <= 0.51 * ulp(x), np.abs(V[:, 1] - val(y)) <= 0.51 * ulp(y)
+                if (i & j).any():
+                    good += 1
+                    break
+                W = [(x, f"{v:.{len(x.partition('.')[2])}f}", hx) for v in V[j & ~i, 0]] + [
+                    (y, f"{v:.{len(y.partition('.')[2])}f}", hy) for v in V[i & ~j, 1]
+                ]
+                if W := {q for q in W if close(q[0], q[1])}:
+                    bad.append((key[0], W))
+    if good >= 3 and len(bad) <= good / 3:
+        for where, W in bad:
+            if len({q[2] for q in W}) == 1:
+                yield f"坐標寫 {next(iter(W))[0]}，圖上那個點是 {'、'.join(sorted(q[1] for q in W)[:3])}；其他 {good} 個點都對得上（{where}，物件 #{next(iter(W))[2]}）"
 
 
 def rows(S, T, count):
@@ -793,13 +834,15 @@ def rows(S, T, count):
     for where, model, h, s, p, e in S.txt:
         if e.dxftype() == "TEXT":
             grid[where, model, round(p[1] / S.k if model else p[1], 1)].append((round(p[0] / S.k, 2), s.strip(), h))
-    band = []
+    band, short = [], []
     for (where, _, _), g in grid.items():
         g.sort()
         head = " ".join(t for _, t, _ in g if not re.match(rf"[-+]?{N}\D?$", t))[:14]
         v = [(x, re.match(N, t)[0], h) for x, t, h in g if re.match(rf"{N}\D?$", t)]
         if len(v) >= 5:
             band.append((where, head, v))
+        elif len(v) >= 3 and re.search(r"[^\W\d_]", head):  # 只有三、四格的，湊巧相等的機會大，列名寫著深或差才對
+            short.append((where, head, v))
     for where, head, v in band:
         for f, _, c in T:
             for k, col in c.items():
@@ -834,21 +877,27 @@ def rows(S, T, count):
                 if x != top
             )
     G = defaultdict(list)
-    [G[w, len(v)].append((h, v)) for w, h, v in band]
+    [G[w, len(v)].append((h, v)) for w, h, v in (*band, *short)]
+    deep = lambda t: bool(re.search("深|差", t))
     done = set()
     for (where, n), B in G.items():
         for (ha, a), (hb, b), (hc, c) in (
-            ((x, y, z) for x, z in combinations(B, 2) for y in B if y is not x and y is not z)
-            if len(B) <= 24 and n >= 4
-            else []
+            ((x, y, z) for x, z in combinations(B, 2) for y in B if y is not x and y is not z) if len(B) <= 24 else []
         ):  # 加起來等於第三列：y = x + z
+            if n < 5 and (deep(ha) + deep(hc) != 1 or deep(hb)):
+                continue
             if any(abs(p[0] - q[0]) > 1.5 or abs(p[0] - r[0]) > 1.5 for p, q, r in zip(a, b, c)):
                 continue
             ok = [
                 abs(val(p[1]) + val(r[1]) - val(q[1])) <= (ulp(p[1]) + ulp(q[1]) + ulp(r[1])) / 2 + 1e-6
                 for p, q, r in zip(a, b, c)
             ]
-            if sum(ok) < max(4, 0.75 * n) or len({val(r[1]) for r in c}) < 3 or len({val(p[1]) for p in a}) < 3:
+            most = (
+                0.6 if deep(ha) + deep(hc) == 1 and not deep(hb) else 0.75
+            )  # 列名就寫著深、差的，不用那麼多格都對才敢信
+            if sum(ok) < (max(4, most * n) if n > 4 else n - 1) or min(
+                len({val(q[1]) for q in v}) for v in (a, c)
+            ) < min(3, n - 1):
                 continue
             count.hit("資料列相加", *(q[2] for v in (a, b, c) for q, g in zip(v, ok) if g))
             low, dep = (a, c) if val(a[0][1]) > val(c[0][1]) else (c, a)
@@ -860,9 +909,12 @@ def rows(S, T, count):
                     )
 
 
+NICE = [m * 10**p for p in range(4) for m in (1, 1.2, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 8)]  # 圖上會用的比例
+
+
 def sheets(S, T, count):
     """說明提到的圖號要真的有；圖名寫的比例要跟視埠一樣；有內容的一整塊圖不能沒印出來。"""
-    no_ = r"[A-Z]{1,2}-\d{1,3}"
+    no_, one = r"[A-Z]{1,2}-\d{1,3}", r"\D{0,6}?1\s*[:/]\s*(\d{1,4})(?![\d.])"
     have = " ".join(nfkc(n) for n in S.doc.layout_names_in_taborder())
     if not re.search(no_, have):  # 圖都畫在模型空間的，圖號寫在圖簽裡
         have += " " + " ".join(s.strip() for *_, s, _, _ in S.txt if re.fullmatch(no_, s.strip()))
@@ -872,11 +924,22 @@ def sheets(S, T, count):
     scale = defaultdict(set)
     for n, _, s, _, _ in S.vp:
         scale[n].add(round(1000 / S.k / s))
+    own = {(a, len(b)) for a, b in re.findall(r"(?<![A-Z])([A-Z]{1,2})-(\d{1,3})(?!\d)", have)}
+    tall = {}  # 哪一張: [(橫, 縱, 物件)]
     for where, model, h, s, _, e in S.txt:
-        for no in set(re.findall(r"(?:見|詳|如|參照|參考)\s*(?:圖\s*)?([A-Z]{1,2}-\d{1,3})", s)):
-            count.hit("圖號", h)
-            if no not in have:
-                yield f"寫「見 {no}」，沒有這張圖（{where}，物件 #{h}）"
+        for verb, those in re.findall(
+            rf"(見|詳|如|參照|參考|參閱|看|查|依|同|接|在|到|至)\s*(?:圖\s*)?({no_}(?!\d)(?:\s*[、,和及與~]\s*{no_}(?!\d))*)",
+            s,
+        ):
+            for no in dict.fromkeys(re.findall(no_, those)):
+                a, b = no.split("-")
+                if verb not in ("見", "詳", "如", "參照", "參考", "參閱") and (a, len(b)) not in own:
+                    continue  # 「接 MH-1」講的是人孔。跟自己的圖號長得一樣的才當成圖號
+                count.hit("圖號", h)
+                if no not in have:
+                    yield f"寫「{verb} {no}」，沒有這張圖（{where}，物件 #{h}）"
+        if (H := re.search(rf"(?:橫|水平){one}", s)) and (V := re.search(rf"(?:縱(?!斷|剖)|垂直|直){one}", s)):
+            tall.setdefault(where, {})[int(H[1]), int(V[1])] = h
         if (
             not model
             and where in scale
@@ -890,6 +953,13 @@ def sheets(S, T, count):
                 count.hit("比例", h)
                 if where in scale and int(x) not in scale[where]:
                     yield f"圖名寫 S = 1:{x}，這張圖的視埠是 {'、'.join(f'1:{q}' for q in sorted(scale[where]))}（{where}，物件 #{h}）"
+    for where, wrote in tall.items():  # 縱斷面直的放大幾倍，用高程軸量
+        axes = [k for n, k in S.axes if n == where]
+        for (a, b), h in wrote.items():
+            fit = [a / k for k in axes if any(abs(a / k / n - 1) < 0.02 for n in NICE)]
+            count.hit("縱比例", h, n=int(bool(fit)))
+            if fit and len(axes) >= len(wrote) and not any(abs(v / b - 1) < 0.02 for v in fit):
+                yield f"寫「橫 1:{a}，縱 1:{b}」，照高程軸量是縱 {'、'.join(f'1:{v:.0f}' for v in sorted(set(map(round, fit))))}（{where}，物件 #{h}）"
     no = {
         n: m[0] for n in S.doc.layout_names_in_taborder() if (m := re.match(r"[A-Z]{1,3}-?\d{1,3}(?!\d)", nfkc(n)))
     }  # 配置名開頭的圖號
@@ -938,6 +1008,67 @@ def sheets(S, T, count):
         group = [q] if q else []
 
 
+def twice(S, T, count):
+    """沒有代號的地方（北入池口的溝底、滿水位），同一個名字、同一種高程寫在好幾處：只有一處不一樣，多半是改漏了。
+    有代號的歸 levels；名字一樣、每一處都不一樣的（地界外），本來就是好幾個地方。"""
+    G = defaultdict(dict)
+    for where, _, h, s, _, _ in S.txt:
+        if len(s) > 120 or not re.search(r"\d\.\d", s):
+            continue
+        for q in spoken(s):
+            who = re.sub(r"[（(].*", "", q["who"])
+            if q["sort"] == "高程" and "." in q["raw"] and re.search(r"[^\W\d_]{3}", who) and not re.search(CODE, who):
+                G[who, q["label"]].setdefault(h, (val(q["raw"].strip("±")), q["raw"], where))
+    for (who, what), L in G.items():
+        (top, n), *rest = Counter(v for v, *_ in L.values()).most_common()
+        if n < 2:
+            continue
+        count.hit("同名的高程", *(h for h, q in L.items() if q[0] == top))
+        if len(rest) == 1 and rest[0][1] == 1 and abs(rest[0][0] - top) < 2:
+            h, (_, raw, where) = next((h, q) for h, q in L.items() if q[0] != top)
+            most = next(q[1] for q in L.values() if q[0] == top)
+            count.odd.append(
+                f"「{who}{'' if what in who else ' ' + what}」這裡寫 {raw}，另外 {n} 處都是 {most}（{where}，物件 #{h}；{'、'.join('#' + k for k, q in L.items() if q[0] == top)}）。講的是同一個地方就要一樣"
+            )
+    return ()
+
+
+DAY = r"(?:(?:19|20)\d\d|1[0-4]\d|[6-9]\d)(?:\s*(?P<c>[-/.])\s*\d{1,2}\s*(?P=c)\s*\d{1,2}|\s*年\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?)"
+
+
+def dated(S, T, count):
+    """圖簽同一格的日期，只有一兩張跟別張不一樣：多半是忘了改。那一張的版次也不一樣，就是只改了它，不用說。"""
+    at, one = [], Counter(n for n, *_ in S.vp)
+    for where, model, h, s, p, e in S.txt:
+        if not (m := re.fullmatch(rf"\s*(?:[\u4e00-\u9fff]{{0,2}}日\s*期|DATE)?\s*[:.]?\s*({DAY})\s*", s, re.I)):
+            continue
+        a = S.doc.entitydb.get(h)
+        x, y, *_ = a.dxf.insert if a is not None and a.dxftype() == "ATTRIB" else p
+        if model:  # 圖框畫在模型空間的，換成在那個框裡的位置
+            w = next((w for n, _, _, w, _ in S.vp if n == where), None)
+            if w is None or one[where] != 1:
+                continue
+            x, y = (x - w[0]) / (w[2] - w[0]) * 420, (y - w[1]) / (w[3] - w[1]) * 297
+        day = [int(q) for q in re.findall(r"\d+", m[1])]
+        day[0] += 1911 if day[0] < 200 else 0
+        rev = [q.dxf.text for q in getattr(e, "attribs", ()) if re.search("REV|版", q.dxf.tag, re.I)]
+        at.append((where, x, y, tuple(day), m[1], h, rev))
+    while at:
+        _, x, y, *_ = at[0]
+        same = {q[0]: q for q in at if abs(q[1] - x) < 4 and abs(q[2] - y) < 3}
+        at = [q for q in at if q not in same.values() and q is not at[0]]
+        if len(same) < 3:
+            continue
+        (top, n), *_ = Counter(q[3] for q in same.values()).most_common(1)
+        rest = next(q for q in same.values() if q[3] == top)
+        odd = [q for q in same.values() if q[3] != top and q[6] == rest[6]]
+        if odd and n >= 2 * len(odd):
+            count.odd.append(
+                f"圖簽日期：{'、'.join(f'{pages.short(q[0])} 寫 {q[4]}' for q in odd[:4])}，其他 {n} 張都是 {rest[4]}（物件 {'、'.join('#' + q[5] for q in odd[:4])}）。只重出這一張的話不用管"
+            )
+    return ()
+
+
 def asked(S, need, count):
     """需求列了要交哪幾張圖（表頭有「圖號」和「圖名」的表），圖裡要都有。"""
     row = re.compile(r"[\s|]*([A-Z]{1,3}-?\d{1,3})(?!\d)[\s|]+([^|\s][^|]*?)(?:\s{2,}.*|\|.*)?$")
@@ -972,8 +1103,11 @@ def asked(S, need, count):
         yield f"需求列了要交的圖，這個檔沒有：{'、'.join(lost)}（{next(iter(want.values()))[1]}）"
 
 
-def slopes(S, T, count):
-    """縱斷面的資料列：相鄰兩樁的設計溝底不能逆坡，算出來的坡度要跟圖上標的一樣。"""
+def profiles(S):
+    """縱斷面的資料表：一條樁號列配它的資料列，讀一次就記著。一張圖並排好幾條也分得開。
+    [(哪一張, [(橫向位置, 里程)], [(列名, {第幾樁: [(數字, 物件)]})], 這個位置的字是不是標在它上面)]"""
+    if S.tables is not None:
+        return S.tables
     row = defaultdict(list)
     for where, model, h, s, p, e in S.txt:
         row[where, model, round(p[1] / S.k, 1)].append((p[0], s.strip(), h))
@@ -987,34 +1121,58 @@ def slopes(S, T, count):
     }
     named_ = {k for k, g in row.items() if any(re.search("樁號|里程|測站", t) for _, t, _ in g)}
     pegs = {k: v for k, v in pegs.items() if len(v) >= (2 if k in named_ else 4)}  # 寫了「樁號」的，短短一段也算
+    span = {k: (v[0][0] - (e := 0.03 * (v[-1][0] - v[0][0])), v[-1][0] + e) for k, v in pegs.items()}
 
-    def mine(k, y, up=False):
-        """一張圖有幾條縱斷面時，這個高度的東西屬於哪一條樁號列：要在同一個視埠，再找最近的；標在圖上的字（up）找它下面那一條。"""
-        w = [v for n, _, _, v, _ in S.vp if n == k[0] and v[1] <= k[2] * S.k <= v[3]] if k[1] else []
-        c = [q for q in pegs if q[:2] == k[:2]]
+    def mine(k, x, y, up=False):
+        """這個位置的東西屬於哪一條樁號列：左右要在那一條的範圍裡，要在同一個視埠，再找上下最近的；標在圖上的字（up）找它下面那一條。"""
+        if not span[k][0] <= x <= span[k][1]:
+            return False
+        w = [
+            v
+            for n, _, _, v, _ in S.vp
+            if k[1] and n == k[0] and v[1] <= k[2] * S.k <= v[3] and v[0] <= span[k][1] and span[k][0] <= v[2]
+        ]
+        c = [q for q in pegs if q[:2] == k[:2] and span[q][0] <= x <= span[q][1]]
         return (not w or any(v[1] <= y <= v[3] for v in w)) and min(
             [q for q in c if up and q[2] * S.k <= y] or c, key=lambda q: abs(q[2] * S.k - y)
         ) == k
 
+    S.tables = []
     for key, st in pegs.items():
-        where = key[0]
+        rows_ = []
         for (w2, _, yr), r in row.items():
-            if w2 != where or not mine(key, yr * S.k):
+            if w2 != key[0]:
                 continue
-            head = " ".join(t for _, t, _ in r if re.search("[\u4e00-\u9fff]", t))
-            if not re.search("(溝|渠|管)底", head) or "現況" in head or "既有" in head:
+            word = sorted((x, t) for x, t, _ in r if re.search("[\u4e00-\u9fff]", t))
+            left = [t for x, t in word if x <= span[key][0]]
+            head = (
+                left[-1] if left else " ".join(t for x, t in word if x <= span[key][1])
+            )  # 列名在左邊，並排時是最近的那一個
+            cells = [
+                q
+                for q in sorted(r)
+                if span[key][0] <= q[0] <= span[key][1] and re.fullmatch(rf"{N}(?:\s*/\s*{N})?", q[1])
+            ]
+            if not head or not cells or not mine(key, median(x for x, *_ in cells), yr * S.k):
                 continue
             at = defaultdict(list)
-            for x, t, h in sorted(r):
-                if re.fullmatch(rf"{N}(?:\s*/\s*{N})?", t):
-                    i = min(range(len(st)), key=lambda i: abs(st[i][0] - x))
-                    at[i] += [(q, h) for q in re.findall(N, t)]
-            if len(at) < min(4, len(st)):
+            for x, t, h in cells:
+                at[min(range(len(st)), key=lambda i: abs(st[i][0] - x))] += [(q, h) for q in re.findall(N, t)]
+            rows_.append((head, at))
+        S.tables.append((key[0], st, rows_, lambda x, y, k=key: mine(k, x, y, True)))
+    return S.tables
+
+
+def slopes(S, T, count):
+    """縱斷面的資料列：相鄰兩樁的設計溝底不能逆坡，算出來的坡度要跟圖上標的一樣。"""
+    for where, st, rows_, on in profiles(S):
+        for head, at in rows_:
+            if not re.search("(溝|渠|管)底", head) or "現況" in head or "既有" in head or len(at) < min(4, len(st)):
                 continue
             says = [
-                (f"1/{m[1]}" if m[1] else f"{m[2]}%", 1 / val(m[1]) if m[1] else val(m[2]) / 100, h)
+                (f"1/{m[1]}" if m[1] else f"{m[2]}%", 1 / val(m[1]) if m[1] else val(m[2]) / 100, h, p[0])
                 for w3, _, h, t, p, _ in S.txt
-                if w3 == where and len(t) < 60 and mine(key, p[1], True) and st[0][0] - 1e-6 <= p[0] <= st[-1][0] + 1e-6
+                if w3 == where and len(t) < 60 and st[0][0] - 1e-6 <= p[0] <= st[-1][0] + 1e-6 and on(p[0], p[1])
                 for m in re.finditer(rf"(?<![\d.])1\s*/\s*({N})|({N})\s*%", t)
             ]
             seen, miss = set(), []
@@ -1033,7 +1191,7 @@ def slopes(S, T, count):
                 seen |= {q[2] for q in fit}
                 if says and not fit:
                     miss.append((seg, a, b, g1, ha, hb))
-            left = [(t, h) for t, _, h in says if h not in seen]
+            left = [(q[0], q[2]) for q in says if q[2] not in seen]
             one = len(miss) == 1 and len({t for t, _ in left}) == 1  # 剛好一段對不上、剩一個坡度沒有人要：就是標它的
             for seg, a, b, g1, ha, hb in miss:
                 said_ = left[0][0] if one else "、".join(sorted({q[0] for q in says}))
@@ -1044,8 +1202,17 @@ def slopes(S, T, count):
                     if g1 > 0
                     else f"{seg} 設計溝底是平的（{a}），圖上標的坡度是 {said_}（{where}，物件 {h}）"
                 )
-            if not one:
-                yield from (f"標的坡度 {t} 跟資料列算出來的都不一樣（{where}，物件 #{h}）" for t, h in left)
+            for t, _, h, x in (q for q in says if not one and q[2] not in seen):
+                i = next(
+                    (i for i in range(len(st) - 1) if st[i][0] <= x <= st[i + 1][0] and i in at and i + 1 in at), None
+                )
+                if i is None:
+                    yield f"標的坡度 {t} 跟資料列算出來的都不一樣（{where}，物件 #{h}）"
+                    continue
+                (a, _), (b, _) = at[i][-1], at[i + 1][0]
+                g1 = (val(a) - val(b)) / (st[i + 1][1] - st[i][1])
+                d = len(m[1]) if (m := re.fullmatch(r"\d+\.(\d+)%", t)) else 1
+                yield f"標的坡度 {t} 對不上：0K+{st[i][1]:03.0f}～0K+{st[i + 1][1]:03.0f} 由 {a} 到 {b}，算出來是 {f'1/{1 / g1:.0f}' if t[1] == '/' and g1 > 0 else f'{g1 * 100:.{d}f}%'}（{where}，物件 #{h}）"
 
 
 def reaches(S, T, count):
@@ -1077,6 +1244,27 @@ def mid(e, s):
     q = e.dxf.align_point if c and e.dxf.hasattr("align_point") else e.dxf.insert
     w = sum(1.4 if ord(c) > 255 else 0.75 for c in s) * e.dxf.height
     return q.x + (w / 2 if e.dxf.halign == 0 else -w / 2 if e.dxf.halign == 2 else 0), q.y
+
+
+def below(S):
+    """分成好幾個單行文字寫的標註：[(數字那一行的編號, 那一行的字, 代號那一行)]。同一堆裡同一種高程寫了兩個的（進、出），不知道是哪一個，不算。"""
+    T = [
+        (q, (q[0], q[1]), *((e.dxf.insert.x, mid(e, q[3].strip())[0]) if e.dxf.halign == 0 else (mid(e, q[3].strip())[0],) * 2), mid(e, q[3])[1], e.dxf.height, q[3])
+        for q in S.txt
+        if (e := q[5]).dxftype() == "TEXT" and abs(e.dxf.get("rotation", 0)) < 1
+    ]  # fmt: skip
+    G = defaultdict(list)
+    for i, j in piled([q[1:] for q in T]).items():
+        G[j].append(i)
+    out = []
+    for j, I in G.items():
+        n = Counter(k for i in I for k, r in HIGH.items() if re.search(rf"(?:{r})[^\d\n]{{0,6}}{N}", T[i][0][3]))
+        out += [
+            (T[i][0][2], T[i][0][3], T[j][0])
+            for i in I
+            if all(n[k] < 2 for k, r in HIGH.items() if re.search(rf"(?:{r})", T[i][0][3]))
+        ]
+    return out
 
 
 def points(S):
@@ -1115,6 +1303,11 @@ def points(S):
             for k, r in HIGH.items():
                 for m in re.finditer(rf"(?:{r})[^\d\n]{{0,6}}({N})", s[a.rindex(q[-1]) + len(q[-1]) :]):
                     [put(n, k, m[1], where, h) for n in q]
+    for h, s, q in below(S):  # 代號一行、數字下一行，分開寫的
+        for k, r in HIGH.items():
+            v = re.findall(rf"(?:{r})[^\d\n]{{0,6}}({N})", s)
+            if len(set(v)) == 1 and len(n := names(q[3].split("\n")[0])) == 1:
+                put(n[0], k, v[0], q[0], h)
     near = lambda c, X: min(c, key=lambda q: abs(q[0] - X), default=None)
     for (where, model, y), r in line.items():
         r.sort()
@@ -1275,6 +1468,8 @@ def levels(S, T, count):
         for p, v, h, t, e in g:
             off = abs((p[1] - c) / k - v)
             lead = e.dxftype() == "MULTILEADER"
+            if off * k * scale >= 0.6:
+                count.real[h] = f"{'箭頭指的地方' if lead else '標的位置'}量起來是 {(p[1] - c) / k:.2f}"
             # 紙上差 1 mm 左右的是引線指在構件中間，不算；差超過 1 m 的，多半是同一個視埠裡的另一個剖面
             if off < 1 and off * k * scale > 1.2 or off >= 1 and len(best) == len(g) - 1 >= 4:
                 yield f"標高「{t}」標的位置差了 {off:.2f} m，跟同一張圖的其他標高對不起來（{name}，物件 #{h}）"
@@ -1615,10 +1810,45 @@ def bores(S, T, count):
             count.hit("畫的口徑", h)
 
 
+def safe(f, *a):
+    """跑一項。這一項當掉，前面查到的和其他項都照算；當掉的那一項說沒查，不能裝作過了。"""
+    out = []
+    try:
+        out.extend(f(*a) or ())
+    except Exception as e:
+        what = ((f.__doc__ or f.__name__).strip().splitlines()[0]).split("：")[0].split("。")[0]
+        out.append(
+            f"「{what[:40]}」這一項跑不完，**等於沒查**：{type(e).__name__} {str(e)[:120]}（{f.__module__}.{f.__name__}）"
+        )
+    return out
+
+
+def once(L):
+    """一個錯常常兩條規則都看得到。講的是同一個物件就併成一條，人只要看一次。
+    「同一段寫了兩種」是沒有別條認得出來才用的，已經講到其中一個的就不用再講。"""
+    ids = lambda t: frozenset(re.findall(r"#([0-9A-F]+(?:\.\d+)?)", t))
+    weak = "同一段寫了兩種"
+    said = [ids(t) for t in L if not t.startswith(weak)]
+    tail = re.compile(r"（[^（）]*物件 #[^（）]*）$")
+    out = {}
+    for t in dict.fromkeys(L):
+        k = ids(t)
+        if t.startswith(weak) and any(k & q for q in said):
+            continue
+        if len(k) == 1 and tail.search(t) and k in out:
+            end = tail.search(out[k])[0]
+            out[k] = f"{out[k].removesuffix(end)}；{tail.sub('', t)}{end}"
+        else:
+            out[k if len(k) == 1 and tail.search(t) else t] = t
+    return list(out.values())
+
+
 def check(path, need=None, D=None):
     """回傳（對不上的清單, 各種各對過幾個；.got 是對過的物件）。哪一種圖都要對的一定跑；專業的（水流、縱斷面、等高線…）看領域包寫了哪些。"""
     S, T, count, out = Sheet(path), list(tables(need)), Tally(), []
     S.D, count.sheet = (D := D or domain.of(path, S.doc)), S  # 要看哪些數字對過的，不用再讀一次圖
+    import slips  # 它要用這支的東西，放上面會繞圈
+
     for f in (
         typed_dims,
         sums,
@@ -1627,17 +1857,20 @@ def check(path, need=None, D=None):
         scales,
         rows,
         sheets,
+        dated,
+        twice,
         north,
         corners,
         spans,
         bores,
+        *slips.ALL,
         *(f for _, f in D.checks()),
     ):
-        out += f(S, T, count) or []
+        out += safe(f, S, T, count)
     B = briefs(need, count)
     for f in (named, sizes, lacking, absent, specs, asked):
-        out += f(S, B, count) or []
-    return list(dict.fromkeys(out)), count
+        out += safe(f, S, B, count)
+    return once(out), count
 
 
 if __name__ == "__main__":

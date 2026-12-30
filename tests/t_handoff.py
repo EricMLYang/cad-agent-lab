@@ -73,6 +73,8 @@ for c in ("02_channel/opus56_r2", "03_detention/opus56_r2", "04_site_drainage/op
             "text_cut",
             "text_hidden",
             "text_struck",
+            "lines_behind",
+            "lines_masked",
             "text_upside_down",
             "lines_cut",
             "current_styles",
@@ -268,4 +270,33 @@ q = [
     dim(1.15, dimdsep=44),
 ]
 want("1.00 印成 1、取到 0.5、換成 mm、加前後綴、小數點用逗號，都不報", q == [None] * 6, q)
+
+# 有底色的字會把後面的線蓋掉：別人的引線從字後面穿過去、地界線被說明蓋掉一段，都要報。
+# 地界中間寫一行尺寸本來就是那樣畫；引線離字遠遠的、線畫在字上面的（歸「被線穿過」），不算
+
+
+def masked(name, bound, tip, label="甲井\\P地面 24.20\\P溝底 23.80"):
+    k = Drawing("測試工程", unit="公尺", date="2026-12-30")
+    s = k.sheet("T-01", "遮罩", "1:100")
+    v = k.view(s, (12, 60, 300, 200), (15, 10), 100, "平面")
+    k.pl([(2, bound), (28, bound)], "C-BNDY")
+    k.box(24, 4, 26, 6, "C-DRAN")
+    v.note("放流井\n孔口 φ12 cm", tip, at=(6, 16))
+    v.settle()
+    v.label(label, (14, 10), 2.5)
+    k.save(T / f"{name}.dxf")
+    r = check(T / f"{name}.dxf")
+    return r["lines_behind"], r["lines_masked"], r["lines_behind_examples"], r["lines_masked_examples"]
+
+
+q = masked("穿過", 2.5, (24, 4))
+want(
+    "引線從別的字後面穿過：說得出是哪一條、穿過誰",
+    q[:2] == (1, 0) and "放流井" in q[2][0][1] and "甲井" in q[2][0][2],
+    q,
+)
+q = masked("蓋住", 10.1, (10, 14))
+want("說明蓋掉一段地界線：說得出蓋掉多長", q[:2] == (0, 1) and 10 < q[3][0][2] < 40, q)
+q = masked("沒事", 2.5, (10, 14)), masked("寫在線上", 10.0, (10, 14), "L=26.00 m")
+want("字和線各在各的位置、地界中間寫一行長度：都不報", all(x[:2] == (0, 0) for x in q), q)
 print(f"{ok}/{n}")

@@ -800,7 +800,13 @@ def same_cause(L, hints, text):
             if m and h in (at := ids(t)[:2]):
                 a, b, c = map(float, m.groups()[3:])
                 guess = f"。用{m[1 if at[1] == h else 2]}和{m[3]}回推，應該是 {a - c if at[1] == h else b + c:.2f}"
-        brief = "／".join(dict.fromkeys(re.split("[：，]", t)[0] for t in mine))
+        line = next((m[1] for t in mine if (m := re.search(rf"畫的線在那裡是 ({N})", t))), None)
+        if line and not guess:
+            guess = f"。照畫的線，應該是 {line}"
+        elif line and guess.endswith(line):
+            guess += "，畫的線也是"
+        full = lambda t: re.sub(r"（[^（）]*物件 #[^（）]*）$", "", t)  # 只有兩條的，算出來多少、標多少都留著
+        brief = "／".join(dict.fromkeys(full(t) if len(mine) == 2 else re.split("[：，]", t)[0] for t in mine))
         out.append((f"「{v[1]}」（#{h}）跟別的對不上，{len(mine)} 條都是它{guess}（{brief}）", h))
         left = [t for t in left if t not in mine]
     return out + [(t, next(iter(ids(t)), "")) for t in left]
@@ -1383,6 +1389,7 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         "notes": md(notes),
         "_bound": {q["id"]: sorted(b) for q, b in zip(qs, bound)},
         "_loose": unread(nums["no"], ents, text, sheets, views),
+        "_check": V,
     }, warn
 
 
@@ -1846,9 +1853,8 @@ def make(path, items=None, brief=None, notes=None, title="", need=None, since=No
             and any(map(marks.open_, J.items))
             and (raw := marks.kept(path, J.base))
         ):
-            Path(t, path.name).write_bytes(raw)
             beside_it(path, L, t)
-            since = (Path(t, path.name), "收到交辦的那一版")
+            since = (marks.put(t, path, raw), "收到交辦的那一版")
         else:
             since = None
             seen = next((r for r in reversed(L.replies) if not code.startswith(r["ver"])), None)
@@ -1876,7 +1882,7 @@ def make(path, items=None, brief=None, notes=None, title="", need=None, since=No
         )
     if dry:
         return None, data, warn
-    bound, _ = data.pop("_bound"), data.pop("_loose")
+    bound, _, found = data.pop("_bound"), data.pop("_loose"), data.pop("_check")
     warn += [lost] if lost else []
     size = 0
     if L.keep():
@@ -1903,7 +1909,7 @@ def make(path, items=None, brief=None, notes=None, title="", need=None, since=No
             encoding="utf-8",
             newline="\n",  # 同一份圖，在 Windows 和 Mac 做出來的要一模一樣
         )
-    return out, data | {"kept": size}, warn
+    return out, data | {"kept": size, "check": found}, warn
 
 
 def plainly(out, d, warn):
@@ -1915,9 +1921,23 @@ def plainly(out, d, warn):
             f"  {out}",
             f"  {len(d['sheets'])} 張圖，" + (f"要你看 {n} 題" + (f"，前面 {stop} 題最要緊" if 0 < stop < n else "") if n else "沒有要你決定的"),
             *(f"  要注意：{w}" for w in warn if not w.startswith("要看一下")),  # 那些在網頁上
-            "  你的原圖沒有動。旁邊多了這個網頁、審查紀錄.json 和 .審圖 資料夾；改完再拖一次，只會問改到的。",
+            *([] if d.get("acad") is None else in_acad(d["acad"])),
+            *(["  這張圖正開在 AutoCAD 裡：這裡看的是上次存檔的樣子，剛改的要先存檔再拖一次。"] if d.get("open") else []),
+            "  你的原圖沒有動。旁邊多了這個網頁、審查紀錄.json、.審圖 資料夾"
+            + ("" if d.get("acad") is None else "，和 AutoCAD 讀的 .agent 清單")
+            + "；改完再拖一次，只會問改到的。",
         ]
     )  # fmt: skip
+
+
+def in_acad(n=0):
+    """拖圖進來的人多半開著 AutoCAD：跟他說在自己的圖上怎麼一處一處看。"""
+    import acad
+
+    how = "在 AutoCAD 打開這張圖，" + ("" if acad.ready() else f"把 {acad.LSP} 拖進圖面，")
+    return [
+        f"  想在 AutoCAD 裡一處一處看{f'（{n} 個地方）' if n else ''}：{how}打 AIN，按 Enter 看下一處。整份清單打 AIL"
+    ]
 
 
 def tell(out, d, warn, short=False):
@@ -1976,11 +1996,16 @@ def tell(out, d, warn, short=False):
 
 def one(job):
     """一張圖一頁。一次做好幾張的時候，每張在自己的程序裡做；一張做不出來，別張照做。"""
-    path, kw, short, domain.SET, pre = job
+    path, kw, short, domain.SET, pre, dropped = job
     try:
         out, d, warn = make(path, **kw, dry=pre)
         if pre:
             return True, first.brief(path, d["items"], d["sheets"], d["_loose"]), None
+        if dropped:
+            import acad
+            from vault import opened
+
+            d["acad"], d["open"] = acad.after_review(path, d["check"]), opened(path)
         return True, tell(out, d, warn, short), out
     except (Stop, first.Bad, ValueError, FileNotFoundError, ezdxf.DXFError) as e:
         return False, f"{path}：沒有產生審圖頁：{e}" if Path(path).exists() else f"找不到 {path}", None
@@ -2032,9 +2057,11 @@ def main(argv=None):
         return 2
     kw = {k: getattr(a, k) for k in ("items", "brief", "notes", "title", "need", "since", "out")}
     how = len(F) > 1 or "plain" * a.open
-    R = spread(one, [(str(f), kw, how, sets.get(f, ([], [])), a.first) for f in F])
+    R = spread(one, [(str(f), kw, how, sets.get(f, ([], [])), a.first, a.open) for f in F])
     for ok, t, _ in R:
         print(t, file=sys.stdout if ok else sys.stderr)
+    if a.open and len(F) > 1:
+        print("\n".join(in_acad()))
     if a.open:
         import webbrowser
 

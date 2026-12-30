@@ -146,6 +146,34 @@ def measure(e):
         return None
 
 
+def feet_inches(doc):
+    """標註印的是呎吋（20'、5'-4 3/8"），量到多少：印 20'、量到 240，一個單位就是一英吋。檔頭常常寫錯，這個不會。
+    回傳（單位, 例子）；不到兩個、說法不一致的不算。"""
+    C, eg = Counter(), {}
+    for e in doc.modelspace().query("DIMENSION"):
+        if e.dimtype not in (0, 1) or not isinstance(v := measure(e), float) or not v:
+            continue
+        t = printed(e)
+        if not (m := re.fullmatch(r"""\s*(\d+)\s*'\s*(?:-?\s*[\d\s./]+"?)?\s*""", t)) or not int(m[1]):
+            continue
+        for u, k in ((1, 1), (2, 12)):
+            if -0.5 <= abs(v) * k - 12 * int(m[1]) <= 12.5:
+                C[u] += 1
+                eg.setdefault(u, f"標註印 {t.strip()}，量到 {abs(v):.4g}")
+    n = sum(C.values())
+    return next(((u, eg[u]) for u, k in C.items() if n > 1 and k >= 0.8 * n), (0, ""))
+
+
+def printed(e):
+    """標註印出來的字。索引那邊給的是精簡過的，字放在 said。"""
+    if (t := getattr(e, "said", None)) is not None:
+        return t
+    try:
+        return next((x.plain_text() for x in e.get_geometry_block() or () if x.dxftype() in ("TEXT", "MTEXT")), "")
+    except Exception:
+        return ""
+
+
 def shown_at(doc):
     """圖紙視埠最常用的比例：模型一個單位在紙上是幾公釐。沒有圖紙是 0。"""
     P = Counter(
@@ -214,11 +242,16 @@ def units(doc, B, E, shown=0):
         clue.append(f"檔案寫的單位是{UNIT[head][0]}")
     else:
         clue.append("檔案沒寫單位" if not head else f"檔案寫的單位代號是 {head}，不常見")
-    if head in (1, 2) and (  # 英制範本開的，上面已經換掉了
-        doc.header.get("$LUNITS", 2) in (3, 4) or shown and nice(25.4 / shown) and not nice(1 / shown)
-    ):
+    foot, eg = feet_inches(doc)
+    if foot:
+        vote[foot] += 12
+        clue.append(f"{eg}，一個單位就是一{UNIT[foot][0]}")
+    elif head in (1, 2) and doc.header.get("$LUNITS", 2) in (3, 4):
+        vote[1] += 9
+        clue.append("尺寸用呎吋標，CAD 的呎吋格式一個單位就是一英吋")
+    elif head in (1, 2) and shown and nice(25.4 / shown) and not nice(1 / shown):
         vote[head] += 9
-        clue.append("尺寸用呎吋標，或圖紙的比例要用英吋算才是整數")
+        clue.append("圖紙的比例要用英吋算才是整數")
     if said:
         vote[head] += 9 * (head in scale)
         clue.append(f"圖上的字是英制，像「{'」「'.join(said)}」")
@@ -615,6 +648,21 @@ def where(S, T, parts):
     return [i for i, (_, a, b, *_) in enumerate(parts, 1) if ((C >= a) & (C <= b)).all(1).any()]
 
 
+def cut(X, x0, y0, x1, y1):
+    """線段切到框裡面。兩頭都在框外、從中間穿過去的也要看得到。"""
+    p, d = X[:, :2], X[:, 2:] - X[:, :2]
+    s, e = np.zeros(len(X)), np.ones(len(X))
+    for i, lo, hi in ((0, x0, x1), (1, y0, y1)):
+        still = d[:, i] == 0
+        q = np.where(still, 1, d[:, i])
+        a, b = (lo - p[:, i]) / q, (hi - p[:, i]) / q
+        inn = (p[:, i] >= lo) & (p[:, i] <= hi)
+        s = np.maximum(s, np.where(still, np.where(inn, 0, 2), np.minimum(a, b)))
+        e = np.minimum(e, np.where(still, np.where(inn, 1, -1), np.maximum(a, b)))
+    ok = s <= e
+    return np.hstack([p + s[:, None] * d, p + e[:, None] * d])[ok]
+
+
 def paint(im, S, box, at, size, color):
     """把線段畫進一格；太小的線只點一下。"""
     if not len(S):
@@ -638,15 +686,8 @@ def paint(im, S, box, at, size, color):
         ],
         1,
     )
-    X = np.unique(X.round().astype(int), axis=0)
     d = ImageDraw.Draw(im)
-    x0, y0, x1, y1 = at[0], at[1], at[0] + size[0], at[1] + size[1]
-    X = X[
-        (X[:, [0, 2]].min(1) >= x0)
-        & (X[:, [0, 2]].max(1) <= x1)
-        & (X[:, [1, 3]].min(1) >= y0)
-        & (X[:, [1, 3]].max(1) <= y1)
-    ]
+    X = np.unique(cut(X, at[0], at[1], at[0] + size[0], at[1] + size[1]).round().astype(int), axis=0)
     for l in X.tolist():
         d.line(l, fill=color)
 

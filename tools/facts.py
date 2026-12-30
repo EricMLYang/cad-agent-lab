@@ -519,6 +519,24 @@ def apart(a, b, most=70):
     ]
 
 
+def bent(p, q):
+    """一串點是怎麼動的：「2 個點往下 0.02」。只說「形狀變了」，看的人不知道要看哪裡。點沒有動（寬度、弧度變了）就回傳空的。"""
+    P, Q = dots(p), dots(q)
+    if len(P) != len(Q):
+        return f"{len(P)} 個點變成 {len(Q)} 個" if P and Q else ""
+    V = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(P, Q) if math.dist(a, b) > 2e-4]
+    if not V:
+        return ""
+    x, y = far = max(V, key=lambda v: math.hypot(*v))
+    way = "、".join(
+        f"往{w} {show(round(abs(d), 4))}"
+        for d, w in ((x, "右" if x > 0 else "左"), (y, "上" if y > 0 else "下"))
+        if abs(d) > 2e-4
+    )
+    one = all(math.dist(v, far) < 4e-4 for v in V)
+    return f"{len(V)} 個點{way}" if one else f"{len(V)} 個點動了，最多的{way}"
+
+
 def show(v):
     if v is None:
         return "沒有"
@@ -551,10 +569,12 @@ def say(D):
         elif (
             k in ("畫面", "圖樣", "邊界", "點", "控制點", "引線", "節點", "內容") or isinstance(p, tuple) and len(p) > 3
         ):
+            how = bent(p, q) if k in ("點", "邊界", "引線") else ""
             out.append(
                 {"點": "形狀變了", "邊界": "邊界變了", "畫面": "標註的畫面變了", "引線": "引線的線變了"}.get(
                     k, f"{k}變了"
                 )
+                + (f"（{how}）" if how else "")
             )
         elif isinstance(p, str) and isinstance(q, str) and (x := show(p), y := show(q)) and "…」" in x + y:
             L = apart(*(re.sub(r"\\P|\n", " ", v) for v in (p, q)))  # 太長，會被截掉：只講不一樣的那幾處

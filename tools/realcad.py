@@ -75,8 +75,9 @@ def fetch(folder):
     return d / "OpenCADStudio.app"
 
 
-def fence(work, exe):
-    """macOS：斷網、只能寫暫存資料夾、讀不到個人資料夾。別的系統沒有這道，回傳空的。"""
+def fence(work, exe, lisp=False):
+    """macOS：斷網、只能寫暫存資料夾、讀不到個人資料夾。別的系統沒有這道，回傳空的。
+    lisp：OpenCAD 的 LISP 是另一個程序，兩邊用 /tmp 裡的一條管子講話，只放行那一種名字。"""
     if platform.system() != "Darwin":
         return []
     home = Path.home()
@@ -86,24 +87,49 @@ def fence(work, exe):
         f'(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath {q(str(work))}) (literal "/dev/null") (literal "/dev/dtracehelper") (literal "/dev/tty"))(deny file-read* (subpath {q(str(home))}))'
         + "".join(f"(allow file-read* (subpath {q(str(p))}))" for p in keep)
     )
+    if lisp:
+        pipe = '(regex #"^(/private)?/tmp/ocs_plugin_[0-9a-f_]+$")'
+        box += f"(allow file-write* {pipe})(allow network* (local unix-socket {pipe}))(allow network* (remote unix-socket {pipe}))"
     (work / "box.sb").write_text(box, encoding="utf-8")
     return ["sandbox-exec", "-f", str(work / "box.sb")]
 
 
 # ── OpenCAD Studio ──
+def alone(work):
+    """它看到的環境：家目錄換成暫存資料夾。"""
+    return {
+        "HOME": str(work),
+        "XDG_CONFIG_HOME": str(work),
+        "TMPDIR": str(work),
+        "PATH": "/usr/bin:/bin",
+        "LANG": "zh_TW.UTF-8",
+        "OPENAEC_BEHEERD": "1",
+        "OPENAEC_MAP": str(work),
+    }
+
+
+def play(exe, work, lines, wait=60):
+    """照順序做一串指令，跟人坐在前面打的一樣：OPEN 圖、(load "x.lsp")、指令、SAVEAS 圖。不開視窗。圖和 .lsp 放在 work 裡。
+    回傳它印的字。改過的東西要存出來再比，當下讀到的不算：有的改法它說好了，存檔卻沒有。"""
+    work = Path(work).resolve()
+    (work / "go.scr").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    q = subprocess.run(
+        [*fence(work, exe, lisp=True), str(exe), "--batch", str(work / "go.scr")],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        env=alone(work),
+        cwd=work,
+        timeout=wait,
+    )
+    return q.stdout + q.stderr
+
+
 class OpenCad:
     """用它的指令介面（一行一個 JSON）開圖。"""
 
     def __init__(s, exe, work):
-        env = {
-            "HOME": str(work),
-            "XDG_CONFIG_HOME": str(work),
-            "TMPDIR": str(work),
-            "PATH": "/usr/bin:/bin",
-            "LANG": "zh_TW.UTF-8",
-            "OPENAEC_BEHEERD": "1",
-            "OPENAEC_MAP": str(work),
-        }
+        env = alone(work)
         s.n = 0
         s.wall = fence(work, exe)
         s.p = subprocess.Popen(
@@ -434,7 +460,7 @@ def run(path, out=None, engine=None):
         W = Path(t).resolve()
         g = W / f"drawing{f.suffix.lower()}"
         shutil.copy(f, g)
-        refs = Dxf.open(f).xref_paths().values() if f.suffix.lower() == ".dxf" else []
+        refs = Dxf.open(f).xref_paths().values()  # DWG 也讀得到它掛了誰
         for p in {
             q
             for n in refs

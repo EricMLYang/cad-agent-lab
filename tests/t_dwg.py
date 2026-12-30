@@ -42,6 +42,37 @@ bad, _ = dwg.compare(a, dwg.read(T / "c.dxf"))
 want("DWG 轉回 DXF：兩套程式讀到的數量一樣，內容跟原檔一樣", c == 0 and "都一樣" in o and not bad, (o[-160:], bad[:3]))
 
 
+# 他在 AutoCAD 開著的 DWG：Windows 會擋住「不准別人寫」的開法，讀得到、收得回來才能用
+def held(p):
+    """像 AutoCAD 開著一張圖：自己要讀也要寫，別人只准讀。回傳放開的函式。Mac 沒有這種鎖，只看轉檔程式有沒有碰到原檔。"""
+    if os.name != "nt":
+        return lambda: None
+    import ctypes
+    from ctypes import wintypes as W
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
+    k.CreateFileW.restype, k.CloseHandle.argtypes = W.HANDLE, [W.HANDLE]
+    h = k.CreateFileW(str(p), 0x80000000 | 0x40000000, 1, None, 3, 0x80, None)  # 讀和寫；別人只准讀；檔要在
+    assert h and h != W.HANDLE(-1).value, ctypes.get_last_error()
+    return lambda: k.CloseHandle(h)
+
+
+free, seen, real = held(T / "a.dwg"), [], dwg.convert
+dwg.convert = lambda a, b, fix=None: seen.append(Path(a)) or real(a, b, fix)
+try:
+    _, m, d = dwg.to_dxf(T / "a.dwg", T / "開著.dxf")
+    e = len(dwg.text((T / "a.dwg").read_bytes()))
+finally:
+    dwg.convert = real
+    free()
+want(
+    "DWG 正開在 AutoCAD 裡，照樣讀得到、收得回來；轉檔程式不直接碰他的檔",
+    m > 100 and not d and e > 1000 and T / "a.dwg" not in seen,
+    (m, d, seen),
+)
+
+
 # 別人拿我們的 DWG 去改再傳回來：沒改的東西，比對時要說沒改
 sys.path.insert(0, str(R / "tools"))
 import dxf_diff
@@ -59,6 +90,35 @@ for f in (
         not (d["changed"] or d["deleted"] or d["added"] or d["settings"]),
         [d["say"][k] for k in list(d["changed"])[:3]] + list(d["changed"].values())[:2] + d["settings"][:3],
     )
+
+
+# 斜的標註（對齊標註）轉過去要還是斜的：以前 ezdxf 多寫一行角度 0，轉出來變成水平標註，3.16 印成 3.00
+import ezdxf
+
+b = ezdxf.new("R2018", setup=True)
+b.units = 6
+for l in (b.blocks.new("詳圖"), b.modelspace()):
+    q = l.add_aligned_dim(p1=(0, 0), p2=(3, 1), distance=0.5)
+    q.render()
+    q.dimension.dxf.dimtype = 33
+b.modelspace().add_blockref("詳圖", (10, 10))
+b.saveas(T / "斜.dxf")
+dwg.to_dwg(T / "斜.dxf", T / "斜.dwg")
+subprocess.run(["dwg2dxf", "-y", "-o", str(T / "斜回.dxf"), str(T / "斜.dwg")], capture_output=True)
+b = dwg.read(T / "斜回.dxf")
+L = [
+    (e.dimtype, round(e.get_measurement(), 2))
+    for l in (b.modelspace(), b.blocks.get("詳圖"))
+    for e in l
+    if e.dxftype() == "DIMENSION"
+]
+want("斜的標註：圖上的、圖塊裡的，轉成 DWG 還是斜的，數字沒變", L == [(1, 3.16)] * 2, L)
+q = b.rootdict.get("ACAD_PLOTSTYLENAME")
+want(
+    "DWG 裡出圖樣式的預設值真的在：以前指到不存在的東西，別的 CAD 不給另存",
+    q is not None and q.dxf.default in b.entitydb and "Normal" in q,
+    q is not None and (q.dxf.default, list(q.keys())),
+)
 
 
 # 使用的人手上多半是 DWG：讀的指令直接吃得下，結果跟 DXF 一樣；要改的說清楚先轉檔

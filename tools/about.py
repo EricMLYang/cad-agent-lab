@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
-from names import CODE, NUM, UNIT, clean, sort_of, val
+from names import CODE, NUM, START, UNIT, clean, sort_of, val
 from pages import short
 
 REST = r"(?:其[他它餘]|別)的?(?:部分|地方|東西|數字|圖面?|都|全部)*|剩下的?"
@@ -216,7 +216,7 @@ def more(R, q):
             if set(H) & have:  # 至少有一處一樣，才是同一個數字，不是剛好一樣大
                 for h in H:
                     text = next((r["text"] for r in R.tagged(h) if r["text"]), "")
-                    if h not in have and (raw := next((x for x in re.findall(rf"(?<![\d.]){NUM}", clean(text)) if abs(val(x) - q["v"]) < 1e-9), None)):  # fmt: skip
+                    if h not in have and (raw := next((x for x in re.findall(rf"{START}{NUM}", clean(text)) if abs(val(x) - q["v"]) < 1e-9), None)):  # fmt: skip
                         have.add(h)
                         out.append((h, raw))
     return out

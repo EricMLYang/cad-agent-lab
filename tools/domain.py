@@ -253,7 +253,7 @@ class Domain:
             for x in list(out):
                 for g in s.groups:
                     N = [norm(w) for w in g]
-                    for w in N:
+                    for w in sorted(N, key=len, reverse=True):  # 先比長的：「樹木」是一個詞，不是「樹」後面多一個字
                         if m := re.search(edge(w), x):
                             for v in N:
                                 out.setdefault(x[: m.start()] + v + x[m.end() :])

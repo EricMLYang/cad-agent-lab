@@ -483,7 +483,7 @@ def rehearse(path):
         raise FileNotFoundError(f"找不到 {path}")
     f = domain.case(p.parent)
     top = f.parent if f and p.is_relative_to(f.parent) else p.parent
-    t = Path(tempfile.mkdtemp())
+    t = Path(tempfile.mkdtemp()).resolve()
     want = {p: p.relative_to(top)}
     for q in (p, *after.beside(p)):
         want.setdefault(q, q.relative_to(top)) if q.is_relative_to(top) else 0
@@ -1122,7 +1122,7 @@ def say_file(f, x, most=30):
         )
         + (
             [
-                f"  **改之前對得起來、現在對不上的數字 {len(x['slip'])} 個**：{'；'.join(x['slip'][:8])}。多半是字改了、圖上的線沒有動，或漏了一起改"
+                f"  **改之前對得起來、現在對不上的數字 {len(x['slip'])} 個**：{'；'.join(x['slip'][:8])}。多半是有一樣沒跟著改：字、圖上的線、引線的箭頭"
             ]
             if x.get("slip")
             else []
@@ -1256,7 +1256,7 @@ def say(verb, r, most=30):
             if x.get("idle")
         )
         + (
-            f"\n  **{r['open']} 正在 AutoCAD 開著這張圖**（旁邊有 .dwl）：他看到的還是舊的，一存檔就會蓋掉這次改的。請他先不要存，關掉再重開。AutoCAD 當掉也會留下這個檔，沒有人開著就不用管"
+            f"\n  **{r['open']} 正在 AutoCAD 開著這張圖**（旁邊有 .dwl）：他看到的還是舊的，一存檔就會蓋掉這次改的。請他關掉再重開；或不用關，跑 python cad.py acad 這張圖 --edits，他在自己開著的圖裡一處一處套用。AutoCAD 當掉也會留下這個檔，沒有人開著就不用管"
             if r.get("open")
             else ""
         )
@@ -1508,11 +1508,17 @@ def trial(q, argv):
                 fn(f)
 
         shutil.rmtree(t, onexc=again)
-    back = lambda s: (
-        s.replace(json.dumps(str(t))[1:-1], json.dumps(str(top))[1:-1])
-        .replace(str(t), str(top))
-        .replace("~改.py", q.code)
-    )
+
+    def back(s):
+        """暫存的位置換回他那個資料夾。--json 裡的路徑是跳脫過的（Windows 的 \\、中文），印給人看的不是；Windows 要人照打的用 /。"""
+        for way in (
+            *((lambda x, a=a: json.dumps(str(x), ensure_ascii=a)[1:-1]) for a in (True, False) if q.json),
+            str,
+            lambda x: Path(x).as_posix(),
+        ):
+            s = s.replace(way(t), way(top))
+        return s.replace("~改.py", q.code)
+
     if e.getvalue():
         print(back(e.getvalue()).rstrip(), file=sys.stderr)
     if q.json:
@@ -1558,7 +1564,7 @@ def main_edit(argv=None):
     q = a.parse_args(argv)
     if q.trial:
         return trial(q, argv)
-    import traceback, ezdxf, stretch
+    import traceback, acad, ezdxf, stretch
     from records import Bad
 
     import few
@@ -1618,6 +1624,8 @@ def main_edit(argv=None):
         except Exception as e:
             notes.append(f"**前後對照圖沒有畫成**：{type(e).__name__} {str(e)[:80]}")
     old, hit = [], []
+    if o := acad.original(q.dxf):
+        notes.append(f"要在他開著的 {o.name} 上一處一處看、照改：python cad.py acad {typable(o)} --edits")
     if b := doc.before:  # 上一版之後有人動過，可能是他在 AutoCAD 改的
         notes.insert(
             0,

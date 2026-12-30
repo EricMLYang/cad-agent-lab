@@ -79,7 +79,11 @@ for x in m.query("DIMENSION"):  # 這種檔很多：樣式沒寫單位，畫面�
                 t.dxf.text += " m"
 m.add_arc((2, 1), 0.3, 0, 90, dxfattribs=A)
 d.saveas(T / "a.dxf")
-src = (T / "a.dxf").read_bytes()
+# 從 DWG 轉來的標註都寫著「字轉 0 度」（53）。ezdxf 自己存檔會省掉，所以直接寫進檔案
+src = (T / "a.dxf").read_bytes().replace(b"\r\n", b"\n")
+assert src.count(b"100\nAcDbDimension\n") > 5
+src = src.replace(b"100\nAcDbDimension\n", b"100\nAcDbDimension\n 53\n0.0\n")
+(T / "a.dxf").write_bytes(src)
 BOX = "-0.5,0.95,1.3,1.6"
 
 
@@ -131,6 +135,12 @@ say(abs(E("高").dxf.actual_measurement - 1.15) < 1e-9 and E("高").dxf.text in 
 say(text("寬") == "0.7 m" and near(E("寬").dxf.defpoint2, (0, 1.15)), "整個在框裡的標註整個搬，數字不變", text("寬"))
 say(text("底寬") == "0.7 m" and near(E("底寬").dxf.defpoint2, (0, 0)), "下面的標註不動")
 say(text("斜") == f"{math.hypot(0.7, 1.15):.2f} m", "對齊標註照新的兩點量", text("斜"))
+turn = lambda e: round(x.get_rotation() if (x := S.label(e)).dxftype() == "MTEXT" else x.dxf.get("rotation", 0), 3)
+say(
+    turn(E("高")) == 90 and turn(E("寬")) == 0 and E("高").dxf.hasattr("text_rotation"),
+    "從 DWG 轉來的標註都寫著「字轉 0 度」，意思是照預設：直的標註，字還是直的",
+    (turn(E("高")), turn(E("寬"))),
+)
 say(text("手打") == "105 cm" and any("手打" in n and "1.15" in n for n in notes), "手打數字的標註會提醒", notes)
 c = E("引線").context
 say(

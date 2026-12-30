@@ -360,6 +360,39 @@ try:
     )
     ok("PDF：誰寫的留著", new[0]["by"] == "王技師")
 
+    # ---- 高程寫成「EL.102.06」、又沒有代號的地方：紅框框到引線，要讀得到數字，連動的也找得到 ----
+    P3 = Reader(R / "cases/03_detention/opus56_r2/output.dxf", quiet=True)
+    S = marks.sheet(P3, P3.sheets[0])
+    b = S.box[next(i for i, (r, _) in enumerate(S.rows) if r["handle"] == "D50")]
+    red = lambda t: marks.settle(
+        P3,
+        {
+            "say": t,
+            "how": "PDF",
+            "sheet": S.name,
+            "area": [
+                (b[i] + (2 if i else -2), b[j] + (2 if j > 1 else -2)) for i, j in ((0, 1), (2, 1), (2, 3), (0, 3))
+            ],
+        },
+    )
+    six = {"#D50", "#D57", "#D64", "#D6E", "#D76", "#35F"}
+    for t, new in (
+        ("改成 102.00", "102.00"),
+        ("EL.102.06 改成 EL.102.00", "102.00"),
+        ("應為 EL.102.00", "102.00"),
+        ("降低 5 公分", "102.01"),
+    ):
+        q = red(t)
+        ok(
+            f"紅框在「溝底 EL.102.06」上，他寫「{t}」：六處一起，不說沒有數字",
+            {d[0] for d in q["do"]} == six and {tuple(d[1:]) for d in q["do"]} == {("102.06", new)} and not q["ask"],
+            (q["ask"], q["do"]),
+        )
+    q = red("EL.102.06 改成 FL.102.06")
+    ok("他寫了舊的是哪一段，只換那一段，不是整行", q["do"] == [["#D50", "EL.102.06", "FL.102.06"]], q["do"])
+    q = red("改成 FL.102.00")
+    ok("圖上寫 EL.、他寫 FL.：數字換了，FL 沒用到要說", "FL" in "".join(q["rest"]), q["rest"])
+
     # ---- 斜拍的照片，上面畫紅筆 ----
     from PIL import Image, ImageDraw
 
