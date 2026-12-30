@@ -448,40 +448,48 @@ def _aligned(e, w, whole=Dimension.export_entity):
 Dimension.export_entity = _aligned
 
 
+def libre(src, out):
+    """用 LibreDWG（跟我們寫檔的不同家）把 DWG 讀成 DXF。沒裝、讀不出來回傳 False。
+    它在 Windows 上打不開中文的檔名和資料夾，所以抄一份英文檔名的，在那個資料夾裡面跑。"""
+    other = shutil.which("dwg2dxf")
+    if not other:
+        return False
+    with tempfile.TemporaryDirectory() as t:
+        Path(t, "a.dwg").write_bytes(Path(src).read_bytes())
+        subprocess.run([other, "-y", "-o", "b.dxf", "a.dwg"], cwd=t, capture_output=True)
+        b = Path(t, "b.dxf")
+        if not b.exists() or not b.stat().st_size:
+            return False
+        Path(out).write_bytes(b.read_bytes())
+    return True
+
+
 def to_dwg(src, out):
     """DXF 轉成 DWG，再用另一套程式讀回來比。回傳（改了什麼, 哪裡不同, 比了幾個物件, 用誰讀的）。"""
-    other = shutil.which("dwg2dxf")
     with tempfile.TemporaryDirectory() as t:
         doc = read(src)
         changed = list(header(doc))
         Path(t, "fix").write_text("\n".join(fixes(doc)), encoding="utf-8")
         doc.saveas(f"{t}/a.dxf")
         convert(f"{t}/a.dxf", out, Path(t, "fix"))
-        back = Path(t, "back.dxf")
-        if other:
-            subprocess.run([other, "-y", "-o", str(back), str(out)], capture_output=True)
-        else:
+        back, who = Path(t, "back.dxf"), "LibreDWG"
+        if not libre(out, back):
             convert(out, back)
-        return (
-            changed,
-            *compare(doc, read(back)),
-            "LibreDWG" if other else "ACadSharp 自己（沒裝 LibreDWG，比較不保險）",
-        )
+            who = f"ACadSharp 自己（{'LibreDWG 讀不出來' if shutil.which('dwg2dxf') else '沒裝 LibreDWG'}，比較不保險）"
+        return changed, *compare(doc, read(back)), who
 
 
 def to_dxf(src, out):
     """DWG 轉成 DXF，再用另一套程式讀一次原檔，比每一種物件的數量。回傳（轉檔程式的提醒, 幾個物件, 哪一種數量不同；沒裝另一套是 None）。"""
-    other = shutil.which("dwg2dxf")
     with tempfile.TemporaryDirectory() as t:
         # 先讀進來，放到暫存區再轉：他在 AutoCAD 開著的檔，Windows 上 .NET 直接去開會被擋
         a = Path(t, "a.dwg")
         a.write_bytes(Path(src).read_bytes())
         log = convert(a, out)
-        x = counts(out)
-        if not other:
+        x, b = counts(out), Path(t, "b.dxf")
+        if not shutil.which("dwg2dxf"):
             return log, sum(x.values()), None
-        subprocess.run([other, "-y", "-o", f"{t}/b.dxf", str(a)], capture_output=True)
-        y = counts(f"{t}/b.dxf") if Path(t, "b.dxf").exists() else Counter()
+        y = counts(b) if libre(a, b) else Counter()
     return log, sum(x.values()), {k[1]: (x[k], y[k]) for k in {*x, *y} if x[k] != y[k]}
 
 

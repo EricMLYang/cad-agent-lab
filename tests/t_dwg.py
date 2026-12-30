@@ -102,10 +102,16 @@ for l in (b.blocks.new("詳圖"), b.modelspace()):
     q.render()
     q.dimension.dxf.dimtype = 33
 b.modelspace().add_blockref("詳圖", (10, 10))
-b.saveas(T / "斜.dxf")
-dwg.to_dwg(T / "斜.dxf", T / "斜.dwg")
-subprocess.run(["dwg2dxf", "-y", "-o", str(T / "斜回.dxf"), str(T / "斜.dwg")], capture_output=True)
-b = dwg.read(T / "斜回.dxf")
+C = T / "王小明 的圖" / "滯洪池（綉）"  # 中文的資料夾和檔名，還有一個 Big5 沒有的字
+C.mkdir(parents=True)
+b.saveas(C / "斜.dxf")
+who = dwg.to_dwg(C / "斜.dxf", C / "斜.dwg")[-1]
+want(
+    "中文的檔名和資料夾：還是用 LibreDWG 讀回來比（Windows 上直接給它中文路徑，它說找不到檔，程式就當掉）",
+    who == "LibreDWG" and dwg.libre(C / "斜.dwg", C / "斜回.dxf"),
+    who,
+)
+b = dwg.read(C / "斜回.dxf")
 L = [
     (e.dimtype, round(e.get_measurement(), 2))
     for l in (b.modelspace(), b.blocks.get("詳圖"))
