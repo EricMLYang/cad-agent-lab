@@ -21,6 +21,25 @@ jobs:
         run: call tools\setup\windows.cmd
       - name: 第一頁審圖頁
         run: .venv\Scripts\python.exe cad.py review cases/04_site_drainage/opus56/output.dxf
+  agent:  # 別人的 agent 照 docs/agent/README.md 打的。Claude Code 用 Git Bash，Codex 用 PowerShell，兩種都要通
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [bash, pwsh]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: 還沒安裝，先看能做什麼
+        run: python cad.py can
+      - name: 安裝
+        run: tools/setup/windows.cmd
+      - run: .venv/Scripts/python.exe cad.py map cases/04_site_drainage/opus56/output.dxf
+      - run: .venv/Scripts/python.exe cad.py can 改圖
+      - run: .venv/Scripts/python.exe cad.py review cases/04_site_drainage/opus56/output.dxf
   tests:  # 分成六份：兩版 Python，各三份
     strategy:
       fail-fast: false

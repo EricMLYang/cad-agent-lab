@@ -183,8 +183,8 @@ ink = lambda a: 1 - a.min(2)  # 有顏色的線也算墨
 def _draw(job):
     """畫幾張圖、找特徵點。在別的程序裡跑。"""
     path, names = job
-    import matplotlib.pyplot as plt
     import preview
+    import matplotlib.pyplot as plt
     from ezdxf_fix import small
 
     doc, _ = preview.ready(path)

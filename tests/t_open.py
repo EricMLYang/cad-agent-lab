@@ -151,8 +151,8 @@ c, o = cad("check", T / "自己畫/圖.dxf")
 say(c in (0, 1) and "Traceback" not in o, "不用零件庫畫的圖，檢查一樣能跑", o[-300:])
 
 # ---- 規則寫給它看的時候，分得出哪些能換 ----
-t = (R / "AGENTS.md").read_text(encoding="utf-8")
-say("不能變" in t and "可以換" in t, "AGENTS.md 講清楚哪些不能變、哪些做法可以換")
+t = "".join((R / f).read_text(encoding="utf-8") for f in ("AGENTS.md", "docs/agent/補正.md"))
+say("不能變" in t and "可以換" in t and "「補正」" in t, "規則講清楚哪些不能變、哪些做法可以換，看錯了去哪裡補")
 L = [
     f"{p.name}:{i}"
     for p in (R / "tools").glob("*.py")

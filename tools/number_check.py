@@ -179,7 +179,14 @@ def briefs(need, count):
     out = []
     for f in sorted(Path(need).rglob("*")) if need else []:
         x = f.suffix.lower()
-        if f.name in ("AGENTS.md", "CLAUDE.md", "README.md", "cad-standard.md", "notes.md", "changes.md"):
+        if f.name in (
+            "AGENTS.md",
+            "CLAUDE.md",
+            "README.md",
+            "cad-standard.md",
+            "notes.md",
+            "changes.md",
+        ) or f.parent.parts[-2:] == ("docs", "agent"):
             continue
         if x in (".md", ".txt"):
             out.append((f.name, wording(f).replace("*", ""), True))

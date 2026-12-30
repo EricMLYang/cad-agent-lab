@@ -466,6 +466,26 @@ say(
     V.say("merge", q),
 )
 
+# ---- Codex 不准在它的工作資料夾最上層建 .git：版本換個地方放，其他都一樣 ----
+B = T / "不准建 .git"
+B.mkdir()
+(B / ".git").write_text("這裡建不了 git", encoding="utf-8")  # 有一個同名的檔，git init 一樣會失敗
+(B / "圖.dxf").write_bytes(first)
+b = V.Vault(B, make=True)
+b.save("第一版", check=False)
+with E(B / "圖.dxf", "加一條線") as doc:
+    doc.modelspace().add_line((0, 80), (5, 80))
+b = V.Vault(B)
+b.back("v1")
+say(
+    (B / V.ALT).is_dir()
+    and len(b.log()) == 3
+    and (B / "圖.dxf").read_bytes() == first
+    and [p.name for p in b.drawings()] == ["圖.dxf"],
+    "建不了 .git 的地方，存、改、退回一樣能用，版本庫自己不會被存進去",
+    (len(b.log()), b.files(None), sorted(p.name for p in B.iterdir())),
+)
+
 # ---- 案子裡有好幾張圖、底圖：看得出他改的是哪一張 ----
 N = T / "好幾張"
 (N / "圖").mkdir(parents=True)

@@ -107,8 +107,7 @@ def programs(path, need):
 
 def pack(ws, dxf, need, std):
     ws.mkdir(parents=True)
-    kit(ws)
-    [(ws / f).unlink() for f in ("AGENTS.md", "CLAUDE.md")]  # 那是給畫圖的人看的
+    kit(ws, rules=False)  # 規則是給畫圖的人看的
     shutil.copy(dxf, ws / "圖.dxf")
     for p in Dxf.open(dxf).xref_paths().values():  # 底圖照圖裡寫的位置放
         for q in (Path(p.replace("\\", "/")), Path(p.replace("\\", "/")).with_suffix(".dxf")):

@@ -4,6 +4,9 @@
 
 import argparse, io, json, sys
 from pathlib import Path
+from index import font_list
+
+font_list()  # 要在載入 matplotlib 之前
 import matplotlib
 from PIL import Image
 

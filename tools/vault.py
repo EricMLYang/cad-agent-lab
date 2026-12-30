@@ -21,6 +21,7 @@ from ledger import typable
 from records import LINKS, Dxf, gone, lame, mend, numbered, parse, piped, rel, remap, sniff, sound, swap_in, wording
 
 CAD = {".dxf", ".dwg"}
+ALT = ".cad-versions"  # Codex 不准在它的工作資料夾最上層建 .git，版本就放這裡，其他都一樣
 HEAVY = 60e6  # 沒整理的超過這麼多，就讓 git 整理一次：99 MB 的圖存 13 版，整理前 129 MB，整理後 18 MB，花 7 秒
 BIG = 8e6  # 比這大的，存的時候不順便查毛病（要等十幾秒），但會說沒有查
 NOBODY = re.compile(r"agent|claude|gpt|codex|opus|sonnet|haiku|gemini|^ai\b|自動|程式|機器人", re.I)  # 不是人，不能核可
@@ -35,6 +36,9 @@ class Vault:
     def __init__(self, folder, make=False):
         self.asked = Path(folder)
         self.dir = domain.home(folder)  # 圖放在案子的子資料夾裡，也存在同一個案子的版本
+        self.store = self.dir / (ALT if (self.dir / ALT).is_dir() else ".git")
+        if self.store.name == ALT:
+            return
         q = subprocess.run(["git", "-C", str(self.dir), "rev-parse", "--show-toplevel"], capture_output=True)
         top = Path(q.stdout.decode(errors="replace").strip()).resolve() if q.returncode == 0 else None
         if top == self.dir:
@@ -45,15 +49,22 @@ class Vault:
             )
         if not make:
             raise Stop(f"{self.dir} 還沒有存過版本，先用 save 存第一版")
-        self.git("init", "-q", "-b", "main")
-        (self.dir / ".git/info/attributes").write_text("* -text\n")
-        (self.dir / ".git/info/exclude").write_text(
-            "*.bak\n*.dwl\n*.dwl2\n*.sv$\n~$*\n.DS_Store\n交付/\n.審圖/\n"
+        try:
+            self.git("init", "-q", "-b", "main")
+        except Stop as e:
+            self.store = self.dir / ALT
+            try:
+                self.git("init", "-q", "-b", "main")
+            except Stop:
+                raise e from None
+        (self.store / "info/attributes").write_text("* -text\n")
+        (self.store / "info/exclude").write_text(
+            f"*.bak\n*.dwl\n*.dwl2\n*.sv$\n~$*\n.DS_Store\n交付/\n.審圖/\n{ALT}/\n"
         )  # 換行不准改；AutoCAD 的鎖定檔、審圖頁的留底不存
 
     def ignore(self, line):
         """不存進版本的東西，加一行。"""
-        f = self.dir / ".git/info/exclude"
+        f = self.store / "info/exclude"
         s = f.read_text(encoding="utf-8") if f.is_file() else ""
         if line not in s.splitlines():
             f.write_text(s + line + "\n", encoding="utf-8")
@@ -82,6 +93,7 @@ class Vault:
                 "git",
                 "-C",
                 str(self.dir),
+                *((f"--git-dir={self.store}", f"--work-tree={self.dir}") if self.store.name == ALT else ()),
                 "-c",
                 "user.name=cad",
                 "-c",
@@ -101,7 +113,15 @@ class Vault:
             capture_output=True,
         )
         if q.returncode and not ok:
-            raise Stop(f"git {a[0]} 失敗：{q.stderr.decode(errors='replace')[:300]}")
+            e = q.stderr.decode(errors="replace").strip()[:300]
+            raise Stop(
+                f"git {a[0]} 失敗：{e}"
+                + (
+                    "\n存版本的地方不准寫，多半是 agent 的沙盒擋的：請使用者准許這個指令，或改在上一層資料夾開 agent"
+                    if re.search("not permitted|denied|read-only", e, re.I)
+                    else ""
+                )
+            )
         return q.stdout if raw else q.stdout.decode(errors="replace").strip()
 
     # ---- 看 ----
@@ -123,11 +143,11 @@ class Vault:
 
     def drawings(self):
         """資料夾裡的圖檔。裡面自己有版本的子資料夾是別的案子，不算。"""
-        other = {g.parent for g in self.dir.rglob(".git") if g.parent != self.dir}
+        other = {g.parent for n in (".git", ALT) for g in self.dir.rglob(n) if g.parent != self.dir}
         return [
             p
             for p in sorted(self.dir.rglob("*"))
-            if p.suffix.lower() in CAD and ".git" not in p.parts and other.isdisjoint(p.parents)
+            if p.suffix.lower() in CAD and not {".git", ALT} & set(p.parts) and other.isdisjoint(p.parents)
         ]
 
     def files(self, v):
@@ -283,7 +303,7 @@ class Vault:
         for f in r:
             if (self.dir / f).exists() and sha(self.read(None, f)) != sha((self.dir / f).read_bytes()):
                 raise Stop(f"{f} 存進去跟原檔不一樣，不要相信這一版")
-        if sum(p.stat().st_size for p in (self.dir / ".git/objects").glob("??/*")) > HEAVY:
+        if sum(p.stat().st_size for p in (self.store / "objects").glob("??/*")) > HEAVY:
             self.git("gc", "-q")
         return {"v": len(C), "hash": C[-1][:10], "say": say, "by": by, "only": list(only), "files": r}
 
@@ -298,7 +318,7 @@ class Vault:
 
         if not (need or table):
             need, table = verify.around(p)
-        with tempfile.TemporaryDirectory(dir=self.dir / ".git") as t:  # 外部參照的底圖要在旁邊才查得準
+        with tempfile.TemporaryDirectory(dir=self.store) as t:  # 外部參照的底圖要在旁邊才查得準
             return verify.versus(self.export(v, f, t), p, need, table)
 
     # ---- 退回、取消、合併 ----
@@ -460,7 +480,7 @@ class Vault:
         twin = {f for f in moved if f.lower().endswith(".dwg") and str(Path(f).with_suffix(".dxf")) in moved}
         out = {}
         for f in sorted(moved - twin):
-            with tempfile.TemporaryDirectory(dir=self.dir / ".git") as t:
+            with tempfile.TemporaryDirectory(dir=self.store) as t:
                 out[f] = prove(*(self.export(v, f, Path(t, f"v{v}")) for v in (a, b)), only, picture)
         return {
             "from": f"v{a}",

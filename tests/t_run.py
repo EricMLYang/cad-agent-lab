@@ -23,7 +23,12 @@ def go(*a, code=""):
 
 
 kit(T)
-say(all((T / f).exists() for f in ("AGENTS.md", "common/cad-standard.md", "checks/審圖標準.md")), "規則和標準都在")
+say(
+    all(
+        (T / f).exists() for f in ("AGENTS.md", "docs/agent/畫新圖.md", "common/cad-standard.md", "checks/審圖標準.md")
+    ),
+    "規則和標準都在",
+)
 code, out = go(
     code="import sys; sys.path.insert(0, 'tools'); "
     + "; ".join(
@@ -69,6 +74,7 @@ say(
 say(
     not (A / "notes.md").exists()
     and not (A / "AGENTS.md").exists()
+    and not (A / "docs/agent").exists()
     and "不改：" not in (A / "程式檢查.txt").read_text(encoding="utf-8"),
     "不給畫圖的人的說明和理由",
 )

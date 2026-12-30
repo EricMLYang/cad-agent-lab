@@ -7,7 +7,7 @@
 obj 一列一個物件（表的欄位看 SCHEMA）。圖塊本身是一列，拆開的內容是另外幾列，用 parent 指回去。用很多次的小符號（門、樹）不拆，只留一列和裡面的字。
 索引放在 .cache/，圖改過就換掉舊的；圖不在了、兩週沒用的會刪，全部超過 CAP（100 MB）就刪最久沒用的。刪光也沒關係，會重建。"""
 
-import fnmatch, hashlib, json, math, os, re, shutil, sqlite3, sys, threading, time, unicodedata
+import fnmatch, hashlib, json, math, os, re, shutil, sqlite3, sys, tempfile, threading, time, unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 import numpy as np
@@ -18,7 +18,40 @@ from records import CODE, gone, hit, said
 
 VERSION = 48
 CAP = 100e6
-CACHE = Path(os.environ.get("CAD_CACHE") or Path(__file__).resolve().parents[1] / ".cache")
+
+
+def writable(d):
+    """真的寫一個看看。沙盒擋的，問權限問不出來。"""
+    try:
+        d.mkdir(exist_ok=True)
+        tempfile.TemporaryFile(dir=d).close()
+        return True
+    except OSError:
+        return False
+
+
+def room():
+    """索引放哪裡：平常是這個資料夾的 .cache/。在別的資料夾開的 agent 來用，沙盒多半只准寫它自己的資料夾和暫存區，就改放暫存區。"""
+    if p := os.environ.get("CAD_CACHE"):
+        return Path(p)
+    p = Path(__file__).resolve().parents[1] / ".cache"
+    if not writable(p):
+        try:
+            return Path(tempfile.gettempdir()) / f"cad-agent-lab-{os.getuid() if hasattr(os, 'getuid') else 'cache'}"
+        except OSError:  # 哪裡都不准寫，等真的要寫的時候再講
+            pass
+    return p
+
+
+CACHE = room()
+
+
+def font_list():
+    """matplotlib 的字型清單平常存在家目錄。那裡不准寫的話，它每次出圖都重找一遍，多等 13 秒，所以改存在索引旁邊。"""
+    if "MPLCONFIGDIR" not in os.environ and not writable(Path.home() / ".matplotlib"):
+        os.environ["MPLCONFIGDIR"] = str(CACHE / "matplotlib")
+
+
 SCHEMA = {
     "id": "第幾列，只在這份索引裡用（parent 會指到它）。給別的指令用的編號是 # 加 handle",
     "handle": "CAD 的物件編號（圖塊裡的，是最外層那個圖塊的）",

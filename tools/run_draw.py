@@ -1,5 +1,5 @@
 """python tools/run_draw.py <工作區> <題號,題號> <模型> ：每題一個隔離資料夾、一個新會話，從零畫圖。
-隔離資料夾裡會放一份 AGENTS.md、交圖標準、審圖標準、零件庫和檢查工具，所以改了 repo 的規則，跑出來的成績就會反映。"""
+隔離資料夾裡會放一份 AGENTS.md、docs/agent/、交圖標準、審圖標準、零件庫和檢查工具，所以改了 repo 的規則，跑出來的成績就會反映。"""
 
 import json, os, re, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -30,25 +30,28 @@ def nick(m):
     return re.sub(r"\W+", "", m)
 
 
-PROMPT = f"""照這個資料夾的 AGENTS.md「新畫一套圖」做。需求在 brief.md，可能還有測量資料 csv 或底圖 dwg；交圖標準在 common/cad-standard.md。請讀完，照需求畫出全部的圖。
+PROMPT = f"""先跑 `{PY} cad.py can 畫新圖`，照它印的做。需求在 brief.md，可能還有測量資料 csv 或底圖 dwg；交圖標準在 common/cad-standard.md。請讀完，照需求畫出全部的圖。
 
 交付：
 1. output.dxf：一個檔案，含全部圖紙（每張一個配置）。
 2. notes.md：你做的假設、設計上的決定、文件裡有疑問或互相矛盾的地方、接手的人要先檢查什麼。題目要求的計算也寫在這裡。
 3. draw.py：產生 output.dxf 的程式。
 
-接手的人會用 AutoCAD 打開 output.dxf 繼續改。畫完照 AGENTS.md 轉圖、看圖、跑檢查，有錯就改，直到你願意交出去。
+接手的人會用 AutoCAD 打開 output.dxf 繼續改。畫完轉圖、看圖，照 `can 查錯` 跑檢查，有錯就改，直到你願意交出去。
 
 規則：只用這個資料夾裡的檔案，不要讀其他資料夾，不要上網，不要安裝套件，中途不能問人。Python 請用 {PY}（已裝 ezdxf、numpy、scipy、shapely、matplotlib）。完成後用幾句話回覆：交了什麼、還有什麼沒做好。"""
 
 
-def kit(ws):
-    """把 repo 的規則和工具放進隔離資料夾，路徑跟 repo 裡一樣。"""
+def kit(ws, rules=True):
+    """把 repo 的規則和工具放進隔離資料夾，路徑跟 repo 裡一樣。rules=False 不給畫圖的規則。"""
     for f in (
         "cad.py",
         "pyproject.toml",
-        "AGENTS.md",
-        "CLAUDE.md",
+        *(
+            ("AGENTS.md", "CLAUDE.md", *(f"docs/agent/{p.name}" for p in (R / "docs/agent").glob("*.md")))
+            if rules
+            else ()
+        ),
         "common/cad-standard.md",
         "checks/審圖標準.md",
         "tools/review_page.html",

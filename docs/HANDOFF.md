@@ -1,6 +1,6 @@
 # Handoff：接下來怎麼讓它更貼近實務
 
-> 更新：2026-12-31。給下一個接手的人或 agent。現況看 [README](../README.md)，規則看 [`AGENTS.md`](../AGENTS.md)，這份只寫接下來要做什麼。
+> 更新：2026-12-31。給下一個接手的人或 agent。給人看的在 [README](../README.md)，試到哪裡、已知問題在[能做到哪裡](能做到哪裡.md)，規則看 [`AGENTS.md`](../AGENTS.md) 和 [`docs/agent/`](agent/README.md)，這份只寫接下來要做什麼。
 
 ## 現在在哪
 
@@ -59,7 +59,7 @@
 | 7 | **找 2026-05-08 公告的「未滿 2 公頃」計畫書新格式**（經授水字第 11560007050 號） | 手冊有提到，原文沒找到。現在用的自主檢核表是 2021 年的舊版 | 拿到原文，換掉 `domains/tw-site-drainage/` 裡的舊版，逐格對過 | 不花錢。再找不到就問技師 |
 | 14 | **三種專業各拿 3 張沒看過的圖考**，先寫好答案；再做一包全新的專業，只動 `domains/` | 「換領域、換情境」現在 2 分。四批沒看過的圖，第一次考單位都沒有全對 | 單位、專業都不認錯，讀、審、改都不用改程式 | 不花錢 |
 | 15 | **智能需求的考試**：讀圖、改圖各 3 次，先考最便宜的 Haiku 5.5，沒過再考 Sonnet 5.6。考法在[能力等級](能力等級.md#第-14-項五件事各要哪一階模型) | 現在 2 分，只有審圖確定不用模型。小模型做得到，表示工具夠好用，費用也差很多 | 兩件事各要哪一階都寫得出來；沒去查圖就回答的算沒過 | Haiku 約 US$1，再加 Sonnet 約 US$5，照 Opus 改一題 US$1.8–2.0 按價錢比例估的 |
-| 16 | **讓沒看過的 agent 只拿到網址，從頭裝到第一頁審圖頁**，再答[八題](能力等級.md#第-2-項第一次來的人要答得出這八題)。裝不裝得起來不用再考：每次推上 GitHub，都會在新開的 Windows 和 Mac 裝一次、做一頁審圖頁、跑全部測試（`.github/workflows/` 的 `test.yml` 是 Windows、`mac.yml` 是 Mac）。推完看[結果](https://github.com/EricMLYang/cad-agent-lab/actions)，沒過的修好；Mac 常常排不到機器，寫「not acquired by Runner」就是沒跑，不是沒過 | 「容易上手」2 分到 4 分只差這一步：2026-12-31 [Windows](https://github.com/EricMLYang/cad-agent-lab/actions/runs/52829116006) 和 [Mac](https://github.com/EricMLYang/cad-agent-lab/actions/runs/52829115823) 都過了。一般人的新電腦還沒試過 | 10 分鐘內做出第一頁，沒有卡住，八題全對 | 在 Claude Code 裡另開 agent，沒估 |
+| 16 | **讓沒看過的 agent 只拿到網址，從頭裝到第一頁審圖頁**，再答[八題](能力等級.md#第-2-項第一次來的人要答得出這八題)。給它的話就用 README 第 1 節要人貼的那一句，看它會不會自己找到 [`docs/agent/`](agent/README.md)，讀了幾個字、卡在哪（[上手區怎麼做的](測試紀錄/20261231_別人的agent上手.md)）。裝不裝得起來不用再考：每次推上 GitHub，都會在新開的 Windows 和 Mac 裝一次、做一頁審圖頁、跑全部測試（`.github/workflows/` 的 `test.yml` 是 Windows、`mac.yml` 是 Mac）。推完看[結果](https://github.com/EricMLYang/cad-agent-lab/actions)，沒過的修好；Mac 常常排不到機器，寫「not acquired by Runner」就是沒跑，不是沒過 | 「容易上手」2 分到 4 分只差這一步：2026-12-31 [Windows](https://github.com/EricMLYang/cad-agent-lab/actions/runs/52829116006) 和 [Mac](https://github.com/EricMLYang/cad-agent-lab/actions/runs/52829115823) 都過了。一般人的新電腦還沒試過 | 10 分鐘內做出第一頁，沒有卡住，八題全對 | 在 Claude Code 裡另開 agent，沒估 |
 | 19 | **方向 1 的第一步**：新指令 `why 圖 22.72`，列來源、算式、影響誰、會變成多少。先做基地排水，計算書（Excel）一起連 | 改圖漏改最貴。現在算完就丟，多半只說「對不上」；「該改成多少」只有縱斷面的溝底會回推 | 5 題真的改圖：該連動的都列得出來、新的值對。比現在 `edit` 的提醒沒有多抓到就停 | 不花錢 |
 | 20 | **方向 2 的第一步**：拿[錯誤清單](錯誤清單.md)當審查意見，走一次「意見 → 檢查 → 拿四套圖試 → 放進領域包」 | 每退一次件，就多一條事務所自己的檢查 | 一個指令走完；會亂報的擋得住 | 不花錢 |
 | 21 | **初審再考幾套**：換圖、換題、換模型，埋幾個跟需求不一樣的數字 | 現在只試過一套圖、一次 | 埋的錯沒有一個被放進「照建議就好」；要人看的題目少一半 | 在 Claude Code 裡另開 agent，沒估 |

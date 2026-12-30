@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """讀圖、改圖、查圖、給人審、管版本，都從這裡進。
+**第一次來先跑 can**：能做什麼、使用者會怎麼說、先跑哪個、要小心什麼。can 改圖：那一件怎麼做，動手前先讀。
 
 看懂一張圖（map、find 也可以給一個資料夾）
   map 圖            全圖概況。不管多大的檔，先跑這個
@@ -51,7 +52,7 @@
   doctor            這台電腦缺什麼；--get 把缺的補齊
 
 每個指令加 --help 看全部用法，多半可以加 --json。
-程式看錯單位，任何指令都可以加 --unit 公釐；讀錯、沒想到的怎麼自己補，看 AGENTS.md「哪些不能變，哪些可以換」。"""
+程式看錯單位，任何指令都可以加 --unit 公釐；讀錯、沒想到的怎麼自己補，看 can 補正。"""
 
 import importlib.util, os, subprocess, sys
 from pathlib import Path
@@ -95,6 +96,7 @@ RUN = {  # 指令：(tools/ 裡的哪一支, 哪個函式)
     "audit": ("run_review", "cli"),
     "next": ("turn", "main"),
     "acad": ("acad", "main"),
+    "can": ("can", "main"),
 }
 
 
@@ -158,9 +160,10 @@ def ready():
     import re
 
     need = re.findall(r'^ +"([\w-]+)[<>=]', (HERE / "pyproject.toml").read_text(encoding="utf-8"), re.M)
-    pip = r".venv\Scripts\pip" if os.name == "nt" else ".venv/bin/pip"
+    win = os.name == "nt"
     sys.exit(
-        f"套件還沒裝。在這個資料夾跑 uv sync；沒有 uv 的話：python3 -m venv .venv，再 {pip} install {' '.join(need)}"
+        f"還沒安裝。到 {HERE.as_posix()} 跑 {'tools/setup/windows.cmd' if win else 'bash tools/setup/mac.sh'}，要連網，1～3 分鐘，不用管理員權限。"
+        f"想自己裝的：uv sync，或 python3 -m venv .venv 再 {'.venv/Scripts/pip' if win else '.venv/bin/pip'} install {' '.join(need)}"
     )
 
 
@@ -173,6 +176,13 @@ def main(argv):
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
     except Exception as e:  # 使用的人給錯東西，講清楚就好；工具自己的錯才把整串印出來
+        if isinstance(e, PermissionError) or "temporary directory" in str(e):
+            print(
+                f"寫不進去：{getattr(e, 'filename', None) or e}\n可能是別的程式開著這個檔，或你被關在唯讀模式。讀圖也要寫一份索引，"
+                "請使用者准許寫入，或把環境變數 CAD_CACHE 設成寫得進去的資料夾",
+                file=sys.stderr,
+            )
+            return 2
         if isinstance(e, FileNotFoundError):
             print(f"找不到 {e.filename or e}", file=sys.stderr)
             return 2
@@ -240,6 +250,9 @@ def go(argv):
 
 def run(argv):
     v, rest = argv[0], argv[1:]
+    if v == "can":  # 還沒安裝，也要說得出能做什麼
+        sys.path.insert(0, str(TOOLS))
+        return importlib.import_module("can").main(rest)
     ready()
     loose()
     sys.path.insert(0, str(TOOLS))

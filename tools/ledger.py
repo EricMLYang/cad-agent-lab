@@ -339,6 +339,7 @@ class Ledger:
         return (
             self.f.is_file()
             or (d / ".git").exists()
+            or (d / ".cad-versions").exists()
             or subprocess.run(["git", "-C", str(d), "check-ignore", "-q", str(self.f)], capture_output=True).returncode
             != 1
         )
