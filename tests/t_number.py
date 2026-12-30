@@ -303,7 +303,7 @@ if __name__ == "__main__":  # 上面的題目分給好幾個程序做，它們�
     r.append(not more)
     print("OK " if r[-1] else "錯 ", "編號、比例、頁碼、電話、單位裡的 2 和 3，不拿來煩看的人", more)
     # ---- 需求是 Word、PDF、Excel ----
-    import shutil, zipfile
+    import zipfile
 
     NEED = Path(tempfile.mkdtemp())
 
@@ -356,7 +356,9 @@ if __name__ == "__main__":  # 上面的題目分給好幾個程序做，它們�
     r.append(ok)
     print("OK " if ok else "錯 ", "太長的、掃描的、舊格式的，會說沒有對", "" if ok else got)
     [f.unlink() for f in NEED.iterdir()]
-    if shutil.which("pdftotext"):
+    import outfit
+
+    if outfit.works("poppler"):
         pdf("a.pdf", "Pond HWL EL. 99.10")
         r.append(any("EL. 99.10" in s and w == "a.pdf 第 1 頁" for w, s, _ in n.briefs(NEED, n.Tally())))
         print("OK " if r[-1] else "錯 ", "PDF 的字讀得到，知道是第幾頁")

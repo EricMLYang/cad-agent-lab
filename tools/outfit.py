@@ -60,10 +60,26 @@ def how(name):
     return ("Mac：" if MAC else "") + (BREW if MAC else APT)[name]
 
 
+@functools.cache
+def pdftotext():
+    """poppler 的 pdftotext 在哪，沒有就丟 FileNotFoundError。**不要直接叫名字**：Git for Windows 帶著一個同名、不同家的（Xpdf），
+    在 Git Bash 裡會先找到它，Claude Code 就是這樣跑指令的。它讀中文整個不見，也不會說。"""
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        p = Path(d, exe("pdftotext"))
+        try:
+            if d and p.is_file():
+                q = subprocess.run([str(p), "-v"], capture_output=True, timeout=20)
+                if b"poppler" in (q.stdout + q.stderr).lower():
+                    return str(p)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    raise FileNotFoundError("poppler")
+
+
 def works(name):
     """這個程式的版本；沒有、或有但跑不起來（少了 DLL、壞掉）是空的。"""
-    c = shutil.which(GET[name][0])
     try:
+        c = pdftotext() if name == "poppler" else shutil.which(GET[name][0])
         q = subprocess.run([c, "-v" if name == "poppler" else "--version"], capture_output=True, timeout=20) if c else None  # fmt: skip
     except (OSError, subprocess.TimeoutExpired):
         return ""

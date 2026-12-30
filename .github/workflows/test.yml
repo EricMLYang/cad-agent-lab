@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: all-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:  # 照 README 的雙擊安裝，做出第一個結果。這台沒有先裝任何東西
@@ -42,6 +42,8 @@ jobs:
         os: [windows-latest, macos-latest]
         python: ["3.12", "3.14"]
         part: ["1/3", "2/3", "3/3"]
+        exclude:  # Mac 的機器要排很久，只跑一版；Python 新舊的差別，Windows 那邊兩版都跑
+          - {os: macos-latest, python: "3.12"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     env:

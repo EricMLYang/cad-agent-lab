@@ -1,7 +1,7 @@
 """Windows 和 Mac 都要一樣好用。兩邊不同的地方：換行、路徑的斜線、字碼、開著的檔、外面的程式裝在哪。
 另一種電腦才會發生的事，用假裝的方式也測得到，所以在哪一邊跑都全部跑。"""
 
-import hashlib, io, os, re, subprocess, sys, tempfile, types, zipfile
+import hashlib, io, os, re, shutil, subprocess, sys, tempfile, types, zipfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
@@ -152,6 +152,47 @@ say(all(re.fullmatch(r"[0-9a-f]{64}", x[3]) and x[2].startswith("https://") for 
 say(all(outfit.how(n) for n in (*outfit.GET, ".NET")), "每一樣缺了都說得出這台電腦要怎麼補")
 uv = [set(re.findall(r"uv/releases/download/([\d.]+)/", (R / "tools/setup" / f).read_text(encoding="utf-8"))) for f in ("windows.cmd", "mac.sh")]  # fmt: skip
 say(len(uv[0]) == 1 and uv[0] == uv[1], "Windows 和 Mac 裝的 uv 是同一版", uv)
+
+other, had = (
+    T / "Git 帶的",
+    os.environ["PATH"],
+)  # Git for Windows 的 mingw64/bin 裡有一個同名、不同家的 pdftotext，讀中文整個不見
+other.mkdir()
+if outfit.WIN:
+    shutil.copy(Path(os.environ["SystemRoot"], "System32/where.exe"), other / "pdftotext.exe")
+else:
+    (other / "pdftotext").write_text("#!/bin/sh\necho 'pdftotext version 4.00, Glyph & Cog'\n")
+    (other / "pdftotext").chmod(0o755)
+os.environ["PATH"] = f"{other}{os.pathsep}{had}"
+outfit.pdftotext.cache_clear()
+seen = outfit.works("poppler") and outfit.pdftotext()
+say(shutil.which("pdftotext") and not str(seen).startswith(str(other)), "PATH 前面有別家的 pdftotext，不會拿來用", seen)
+os.environ["PATH"] = str(other)
+outfit.pdftotext.cache_clear()
+say(outfit.works("poppler") == "", "只有別家的，算沒有裝，doctor 會叫人補")
+os.environ["PATH"] = had
+outfit.pdftotext.cache_clear()
+zh = next(
+    (f for f in ("C:/Windows/Fonts/msjh.ttc", "/System/Library/Fonts/STHeiti Medium.ttc") if Path(f).is_file()), ""
+)
+if zh and outfit.works("poppler"):  # 需求是 PDF 的，中文真的讀得到。以前在 Git Bash 裡只剩「B2 22.70」
+    import ledger, matplotlib
+
+    matplotlib.use("Agg")
+    matplotlib.rcParams["pdf.fonttype"] = 42
+    import matplotlib.pyplot as plt
+    from matplotlib.font_manager import FontProperties
+
+    p = plt.figure(figsize=(6, 3))
+    p.text(0.1, 0.5, "陰井 B2 溝底高程 22.70 公尺", fontproperties=FontProperties(fname=zh), fontsize=16)
+    p.savefig(T / "需求.pdf")
+    os.environ["PATH"] = f"{other}{os.pathsep}{had}"
+    outfit.pdftotext.cache_clear()
+    t = ledger.pages(T / "需求.pdf")[0][1]
+    os.environ["PATH"] = had
+    say("陰井" in t and "溝底高程" in t and "22.70" in t, "PDF 需求裡的中文讀得到，不是只剩英文和數字", t[:80])
+else:
+    print("略過 PDF 的中文（這台電腦沒有 poppler，或沒有中文字型）")
 
 old = outfit.dotnets, outfit._list
 sets = {"舊的": [((8, 0, 34), "8.0.34"), ((9, 0, 23), "9.0.23")], "新的": [((10, 0, 15), "10.0.15")], "空的": []}

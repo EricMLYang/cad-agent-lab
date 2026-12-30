@@ -7,7 +7,7 @@ from pathlib import Path
 R = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(R / "tools"))
 T = Path(tempfile.mkdtemp()).resolve()
-import shutil, ezdxf, realcad as C, index
+import shutil, ezdxf, realcad as C, index, outfit
 
 mine = next((str(p) for k, p in C.engines() if k == "opencad"), None)
 
@@ -104,7 +104,7 @@ try:
 except C.NoCad as e:
     ok = "--get" in str(e)
 say(ok, "沒有 CAD 的電腦：說得出怎麼辦")
-if shutil.which("pdftotext"):
+if outfit.works("poppler"):
     import matplotlib
 
     matplotlib.use("Agg")
@@ -135,7 +135,7 @@ if sys.platform == "darwin":  # 沙盒：工作資料夾是中文名也要寫得
     ok = subprocess.run([*k, "/usr/bin/touch", str(w / "裡面")], capture_output=True).returncode == 0
     no = subprocess.run([*k, "/usr/bin/touch", str(T / "外面")], capture_output=True).returncode != 0
     say(ok and no and not (T / "外面").exists(), "沙盒：中文資料夾裡面寫得進去，外面寫不進去", (ok, no))
-if mine and shutil.which("pdftotext"):  # 真的開：一張好的，一張故意把字疊在一起的
+if mine and outfit.works("poppler"):  # 真的開：一張好的，一張故意把字疊在一起的
     os.environ["CAD_ENGINE"] = mine
     from kit import Drawing
     from concurrent.futures import ThreadPoolExecutor

@@ -85,7 +85,10 @@ def told():
     win = os.name == "nt"
     way = re.search(r"Windows 開 PowerShell 貼上：\n(.+)" if win else r"Mac 開終端機貼上：\n(.+)", s)[1].strip()
     cmd = ["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); " + way]
-    q = subprocess.run(cmd if win else ["sh", "-c", way], cwd=B, capture_output=True, encoding="utf-8")
+    env = {
+        k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"
+    }  # 從新版 PowerShell 裡跑測試，舊版會找錯模組
+    q = subprocess.run(cmd if win else ["sh", "-c", way], cwd=B, capture_output=True, encoding="utf-8", env=env)
     return [l for l in (q.stdout + q.stderr).splitlines() if l.strip() and not l.endswith(": OK")]
 
 

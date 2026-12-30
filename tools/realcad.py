@@ -9,6 +9,8 @@ from html import unescape
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import outfit
+
 GET = (
     "https://github.com/HakanSeven12/OpenCADStudio/releases/download/v2026.53/OpenCADStudio-v2026.53-macos-arm64.dmg",
     "38f8b8d6c116677f7a05f3d1c7284e5d281e34856a4c87078e768de59c6f7dbd",
@@ -288,7 +290,7 @@ def autocad(exe, f, work):
 def words(pdf, page):
     """PDF 這一頁的字：[(字, 實際有墨的框 mm，原點在左下)] 和紙張大小。"""
     h = subprocess.run(
-        ["pdftotext", "-f", str(page), "-l", str(page), "-bbox-layout", str(pdf), "-"],
+        [outfit.pdftotext(), "-f", str(page), "-l", str(page), "-bbox-layout", str(pdf), "-"],
         capture_output=True,
         encoding="utf-8",
         errors="replace",

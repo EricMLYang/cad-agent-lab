@@ -41,9 +41,8 @@ def pages(f):
     x = f.suffix.lower()
     if x == ".pdf":
         try:
-            t = subprocess.run(["pdftotext", "-layout", str(f), "-"], capture_output=True, check=True).stdout.decode(
-                "utf-8", "replace"
-            )
+            t = subprocess.run([outfit.pdftotext(), "-layout", str(f), "-"], capture_output=True, check=True)
+            t = t.stdout.decode("utf-8", "replace")
         except FileNotFoundError:
             raise Wrong(f"這台電腦沒有 pdftotext（poppler），讀不了 PDF。{outfit.how('poppler')}") from None
         except subprocess.CalledProcessError:
