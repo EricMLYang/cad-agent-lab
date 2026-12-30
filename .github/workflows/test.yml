@@ -1,5 +1,5 @@
-# 每次推上來，在乾淨的 Windows 和 Mac 各裝一次、把測試全部跑過。公開的 repo 免費。
-name: test
+# 每次推上來，在乾淨的 Windows 裝一次、把測試全部跑過。公開的 repo 免費。Mac 在 mac.yml：主機很難排，分開才不會蓋掉這邊的結果
+name: Windows
 on:
   push:
     branches: [main]
@@ -8,46 +8,26 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: all-${{ github.ref }}
+  group: windows-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   first:  # 照 README 的雙擊安裝，做出第一個結果。這台沒有先裝任何東西
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]  # 不放 Intel 的 Mac：Homebrew 已經沒有它的現成檔，從頭編要 50 分鐘以上
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
-      - name: 安裝（Windows）
-        if: runner.os == 'Windows'
+      - name: 安裝
         shell: cmd
         run: call tools\setup\windows.cmd
-      - name: 安裝（Mac）
-        if: runner.os == 'macOS'
-        run: |
-          brew install poppler libredwg
-          bash tools/setup/mac.sh
-      - name: 第一頁審圖頁（Windows）
-        if: runner.os == 'Windows'
+      - name: 第一頁審圖頁
         run: .venv\Scripts\python.exe cad.py review cases/04_site_drainage/opus56/output.dxf
-      - name: 第一頁審圖頁（Mac）
-        if: runner.os == 'macOS'
-        run: .venv/bin/python cad.py review cases/04_site_drainage/opus56/output.dxf
-      - name: 全部的測試（Mac）  # Mac 的主機很難排，排到一台就一次做完；等 15 分鐘沒排到，GitHub 會自己取消
-        if: runner.os == 'macOS'
-        env:
-          PYTHONUTF8: "1"
-        run: .venv/bin/python tests/run.py -j 3
-  tests:  # Windows 上分成六份：兩版 Python，各三份
+  tests:  # 分成六份：兩版 Python，各三份
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
         python: ["3.12", "3.14"]
         part: ["1/3", "2/3", "3/3"]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 40
     env:
       PYTHONUTF8: "1"

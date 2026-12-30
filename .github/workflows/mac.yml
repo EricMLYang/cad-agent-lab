@@ -1,0 +1,30 @@
+# 每次推上來，在乾淨的 Mac 裝一次、把測試全部跑過。
+# 主機很難排：等 15 分鐘沒排到，GitHub 會自己取消，寫「not acquired by Runner」，那不是測試沒過。
+# 不放 Intel 的 Mac：Homebrew 已經沒有它的現成檔，從頭編要 50 分鐘以上
+name: Mac
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  first:  # 照 README 的雙擊安裝，做出第一個結果，再跑全部的測試
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - name: 安裝
+        run: |
+          brew install poppler libredwg
+          bash tools/setup/mac.sh
+      - name: 第一頁審圖頁
+        run: .venv/bin/python cad.py review cases/04_site_drainage/opus56/output.dxf
+      - name: 全部的測試
+        env:
+          PYTHONUTF8: "1"
+        run: .venv/bin/python tests/run.py -j 3
