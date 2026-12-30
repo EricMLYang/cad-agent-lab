@@ -44,6 +44,12 @@ class Tally(Counter):
             self.got[h].add(kind)
 
 
+def spot(e):
+    """單行文字放在哪：指定過對齊的（置中、靠右）看對齊點。它的插入點是 CAD 每次存檔自己重算的左下角，拿來用的話，同一張圖存過一次答案就不一樣。"""
+    d = e.dxf
+    return d.align_point if (d.halign or d.valign) and d.halign not in (3, 5) and d.hasattr("align_point") else d.insert
+
+
 class Sheet:
     """讀進來的圖：每個看得到字的物件、它的位置，還有它印在哪一張。"""
 
@@ -88,7 +94,7 @@ class Sheet:
     def read(e):
         t = e.dxftype()
         if t == "TEXT":
-            yield e, said(e), e.dxf.insert
+            yield e, said(e), spot(e)
         elif t == "MTEXT":
             yield e, e.plain_text(), e.dxf.insert
         elif t == "INSERT":
@@ -795,13 +801,14 @@ def corners(S, T, count):
             count.hit("坐標表", h)
     # 一列兩個坐標，圖上有一個點對得上其中一個、另一個只差一兩個數字：就是抄錯。大部分的列要都對得上才敢說
     near = defaultdict(list)
-    for where, model, h, s, p, _ in S.txt:
+    for where, model, h, s, p, e in S.txt:
         L = re.findall(r"(?<![\d.])\d{5,7}\.\d{2,3}(?!\d)", s)
         if len(L) == 2:
             near[where, h].append((L[0], h, s))
             near[where, h].append((L[1], h, s))
         elif len(L) == 1:
-            near[where, model, round(p[1] / S.k if model else p[1], 1)].append((L[0], h, s, p[0]))
+            y = level(e, s, p)
+            near[where, model, round(y / S.k if model else y, 1)].append((L[0], h, s, p[0]))
     close = lambda a, b: (
         len(a) == len(b)
         and (
@@ -833,7 +840,8 @@ def rows(S, T, count):
     grid = defaultdict(list)
     for where, model, h, s, p, e in S.txt:
         if e.dxftype() == "TEXT":
-            grid[where, model, round(p[1] / S.k if model else p[1], 1)].append((round(p[0] / S.k, 2), s.strip(), h))
+            y = level(e, s, p)
+            grid[where, model, round(y / S.k if model else y, 1)].append((round(p[0] / S.k, 2), s.strip(), h))
     band, short = [], []
     for (where, _, _), g in grid.items():
         g.sort()
@@ -1043,7 +1051,7 @@ def dated(S, T, count):
         if not (m := re.fullmatch(rf"\s*(?:[\u4e00-\u9fff]{{0,2}}日\s*期|DATE)?\s*[:.]?\s*({DAY})\s*", s, re.I)):
             continue
         a = S.doc.entitydb.get(h)
-        x, y, *_ = a.dxf.insert if a is not None and a.dxftype() == "ATTRIB" else p
+        x, y, *_ = spot(a) if a is not None and a.dxftype() == "ATTRIB" else p
         if model:  # 圖框畫在模型空間的，換成在那個框裡的位置
             w = next((w for n, _, _, w, _ in S.vp if n == where), None)
             if w is None or one[where] != 1:
@@ -1110,7 +1118,7 @@ def profiles(S):
         return S.tables
     row = defaultdict(list)
     for where, model, h, s, p, e in S.txt:
-        row[where, model, round(p[1] / S.k, 1)].append((p[0], s.strip(), h))
+        row[where, model, round(level(e, s, p) / S.k, 1)].append((p[0], s.strip(), h))
     pegs = {
         k: sorted(
             (x, int(m[1]) * 1000 + float(m[2]))
@@ -1239,11 +1247,19 @@ HIGH = {
 
 
 def mid(e, s):
-    """字的中心，靠左、置中、靠右的欄才對得起來。"""
-    c = e.dxf.halign or e.dxf.valign
-    q = e.dxf.align_point if c and e.dxf.hasattr("align_point") else e.dxf.insert
-    w = sum(1.4 if ord(c) > 255 else 0.75 for c in s) * e.dxf.height
-    return q.x + (w / 2 if e.dxf.halign == 0 else -w / 2 if e.dxf.halign == 2 else 0), q.y
+    """字的中心。同一欄有靠左有置中、同一列有貼底有置中（列名貼底、數字置中很常見），看中心才對得起來。"""
+    q, d = spot(e), e.dxf
+    w = sum(1.4 if ord(c) > 255 else 0.75 for c in s) * d.height
+    flat = abs(d.get("rotation", 0)) < 1 and d.halign != 4 and d.valign != 2
+    return (
+        q.x + (w / 2 if d.halign == 0 else -w / 2 if d.halign == 2 else 0),
+        q.y + ((-0.5 if d.valign == 3 else 0.5) * d.height if flat else 0),
+    )
+
+
+def level(e, s, p):
+    """這段字排在多高：單行字看中心，其他的看它的位置 p。"""
+    return mid(e, s.strip())[1] if e.dxftype() == "TEXT" else p[1]
 
 
 def below(S):

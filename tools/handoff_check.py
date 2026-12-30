@@ -557,7 +557,8 @@ def overlaps(items):
 
 
 def current(doc):
-    """檔頭的目前樣式。接手的人直接打字、標尺寸就是用這些，指錯了，新加的東西會跟原圖不一樣，中文會變問號。"""
+    """檔頭的目前樣式。接手的人直接打字、標尺寸就是用這些，指錯了，新加的東西會跟原圖不一樣，中文會變問號。
+    檔頭沒寫的，CAD 開起來是圖層 0、樣式 Standard；名稱不分大小寫。"""
     used = lambda q, k: Counter(e.dxf.get(k, "Standard") for l in doc.layouts for e in l.query(q))
     out = []
     for name, var, table, u in (
@@ -565,10 +566,10 @@ def current(doc):
         ("字型", "$TEXTSTYLE", doc.styles, used("TEXT MTEXT", "style")),
         ("圖層", "$CLAYER", doc.layers, None),
     ):
-        v = doc.header.get(var, "")
+        v = doc.header.get(var) or ("0" if name == "圖層" else "Standard")
         if v not in table:
             out.append(f"目前{name}「{v}」不存在")
-        elif u and v not in u:
+        elif u and v.lower() not in {k.lower() for k in u}:
             out.append(f"目前{name}是「{v}」，圖上用的是「{u.most_common(1)[0][0]}」")
     return out
 
@@ -663,7 +664,9 @@ def check(path, mates=()):
     typed = [
         (l, e) for l, e in on_sheet if "<>" not in (t := e.dxf.get("text", "")) and any(c.isdigit() for c in t)
     ]  # 標準斷面用 H、B 這種代號的不算
-    notes = {l.name: [(said(e), *e.dxf.insert.vec2) for e in l.query("TEXT MTEXT")] for l in {l for l, _ in typed}}
+    notes = {
+        l.name: [(said(e), *around(words(e)[3])[:2]) for e in l.query("TEXT MTEXT")] for l in {l for l, _ in typed}
+    }
     typed = [e for l, e in typed if not unscaled(notes[l.name], e.dxf.defpoint)]  # 不按比例的小圖，數字本來就要手打
     r["dims_typed_over"] = len(typed)
     r["dims_typed_over_examples"] = [(plain_mtext(e.dxf.text), measured(e), e.dxf.handle) for e in typed]

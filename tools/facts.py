@@ -277,6 +277,8 @@ def look(e):
             if hasattr(getattr(e, "xtags", None), "subclasses")
             else str(e.dxfattribs())
         }
+    if t == "VIEWPORT" and d.get("id") == 1:
+        return {}  # 圖紙自己的畫面：記的是他放大到哪裡，不會印出來。看一看再存檔就會變，不算改圖
     x = plain(e)
     if isinstance(x.get("text"), str):
         x["text"] = letters(x["text"])

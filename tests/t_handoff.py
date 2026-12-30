@@ -99,6 +99,16 @@ want(
     and "150" in w[0],
     (r["current_styles"], r["plot_setup"], w),
 )
+d = ezdxf.readfile(D)
+style = d.modelspace().query("TEXT").first.dxf.style
+d.header["$CLAYER"], d.header["$TEXTSTYLE"] = "", style.swapcase()
+d.saveas(T / "空白.dxf")
+q = check(T / "空白.dxf")["current_styles"]
+want("檔頭沒寫目前圖層、字型名稱只差大小寫：CAD 都認得，不報", style.swapcase() != style and not q, q)
+d.header["$TEXTSTYLE"] = ""
+d.saveas(T / "空白.dxf")
+q = check(T / "空白.dxf")["current_styles"]
+want("檔頭沒寫字型，CAD 會用 Standard，跟圖上不一樣還是要報", len(q) == 1 and style in q[0], q)
 w = swc(R / "cases/03_detention/opus56/output.dxf")[0]
 want("第一版圖名拆成兩行，水保格式照樣查得到", len(w) >= 3, w)
 d = ezdxf.readfile(D)

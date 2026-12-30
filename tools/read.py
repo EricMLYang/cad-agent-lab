@@ -1142,6 +1142,10 @@ class Reader:
         """{圖層: {n, is 是什麼, note, on, kinds}}"""
         if not hasattr(s, "_lay"):
             s._lay = {}
+            dark = {  # 底圖裡凍結的圖層，這張圖沒有記的
+                r["layer"]
+                for r in s.I.sql("select layer from obj where ref is not null group by layer having max(vis) = 0")
+            }
             for l, q in s.m["stats"].items():
                 i = s.m["layers"].get(l, {})
                 g = domain.guess(s.D, l.split("|")[-1], q["texts"], Counter(q["kinds"]))
@@ -1151,7 +1155,7 @@ class Reader:
                     "why": g[1],
                     "sure": g[2],
                     "note": i.get("note"),
-                    "on": i.get("on", True),
+                    "on": i.get("on", l not in dark),
                     "kinds": dict(list(q["kinds"].items())[:3]),
                 }
         return s._lay

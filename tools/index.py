@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
 from records import CODE, gone, hit, said
 
-VERSION = 47
+VERSION = 48
 CAP = 100e6
 CACHE = Path(os.environ.get("CAD_CACHE") or Path(__file__).resolve().parents[1] / ".cache")
 SCHEMA = {
@@ -925,6 +925,8 @@ def build(p, log=None):
                 q |= {
                     "layer": f"{name}|{r['layer']}",
                     "ref": name,
+                    "was": r["vis"],
+                    "hid": "隱藏" in (r["extra"] or {}),
                     "space": "Model",
                     "handle": e.dxf.handle,
                     "sub": Q.tag(r),
@@ -1007,7 +1009,9 @@ def writer(layers):
 
     def vis(r):
         l = r["layer"].lower()
-        return int(not r.get("hid") and (l not in off if not r.get("ref") or l in layers else True))
+        if r.get("ref") and l not in layers:  # 這張圖沒有記底圖的圖層開著沒有（還沒用 CAD 存過）：照底圖自己的
+            return int(r.get("was", 1))
+        return int(not r.get("hid") and l not in off)
 
     def cells(r):
         return [

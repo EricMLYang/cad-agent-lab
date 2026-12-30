@@ -343,6 +343,10 @@ def _compare(A, B):
     g, n = {}, {}
     [g.update(r) for r in spread(_one, [(A.pick(K), K) for K in jobs(A, gone)])]
     [n.update(r) for r in spread(_one, [(B.pick(K), K) for K in jobs(B, new)])]
+    # 圖紙自己的畫面（facts.look 給空的）：第一次點開那張圖紙，CAD 才寫進檔裡，不算圖上的東西
+    view = lambda L, q, O: {k for k in L if O[k].kind == "VIEWPORT" and not q[k][3]}
+    off, on = view(gone, g, OA), view(new, n, OB)
+    gone, new = [k for k in gone if k not in off], [k for k in new if k not in on]
     twin = defaultdict(list)
     pair = {}
     for k in new:
@@ -367,7 +371,7 @@ def _compare(A, B):
     )
     note += [f"{w} 有物件的上下順序變了，互相蓋住的地方會不一樣" for w in flip]
     return {
-        "before": len(OA),
+        "before": len(OA) - len(off),
         "same": len(both) - len(cand),
         "rewritten": [k for k, v in full.items() if not v[0]],
         "renumbered": pair,

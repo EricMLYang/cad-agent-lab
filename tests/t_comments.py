@@ -1,7 +1,7 @@
 """審查意見那一輪：讀成一條一條、對到圖上、寫回覆表、核對「已修正」是不是真的改了。人名、工程都是編的。
 假的回覆要抓得到，老實的回覆不能冤枉。"""
 
-import contextlib, csv, io, json, os, shutil, sys, tempfile
+import contextlib, csv, io, json, os, re, shutil, sys, tempfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
@@ -11,6 +11,7 @@ T = Path(tempfile.mkdtemp(prefix="comments_"))
 os.environ["CAD_CACHE"] = str(T / "cache")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import acad, dxf_diff, realcad
 import comments as C
 import minutes
 
@@ -446,6 +447,24 @@ c, o, e = drop(fig, minute)
 t("範例：只改平面圖那一處，草稿先寫好", c == 0 and "1 條照圖上改過的先寫了草稿" in o, (c, o, e))
 c, o, e = drop(fig, D4 / "output_回覆表.docx")
 t("範例：別的地方還寫著 22.72，核對會說第 1 條對不上", c == 1 and "✗ 第 1 條" in o and "舊的 22.72 還寫在" in o, (c, o, e))  # fmt: skip
+
+exe = next((p for k, p in realcad.engines() if k == "opencad"), None)
+if exe:  # 清單在 CAD 裡真的走一次：一條一條跳、回一句，圖不能變
+    drop(fig, minute)
+    Q4 = T / "範例_CAD"
+    Q4.mkdir()
+    [shutil.copy(p, Q4) for p in (*D4.glob("*.d[xw][fg]"), D4 / "output.agent", acad.LSP)]
+    go = ["AIN"] * 9 + ["AIL", "3", "AIR", "外水位用 22.90 再算一次"]
+    o = realcad.play(exe, Q4, [f"OPEN {Q4 / 'output.dxf'}", f'(load "{(Q4 / acad.LSP.name).as_posix()}")', *go, f"SAVEAS {Q4 / '存.dxf'}"])  # fmt: skip
+    at = [int(x) for x in re.findall(r"^\[(\d+)/9\] 第 \d 條", o, re.M)]
+    t("範例：真的 CAD 裡 AIN 一條一條走，每一條都印得出來", at[:9] == [*range(1, 10)] and "陰井 B2 溝底高程請改為 22.70" in o, o[-900:])  # fmt: skip
+    shutil.copy(Q4 / "output.picked", fig.with_suffix(".picked"))
+    p4 = acad.picked(fig)
+    t("範例：他在 CAD 裡對第 3 條回的話，這邊讀得回來", [(x["item"], x["say"]) for x in p4] == [(3, "外水位用 22.90 再算一次")], p4)  # fmt: skip
+    x = dxf_diff.compare(fig, Q4 / "存.dxf")
+    t("範例：只是走過去看，圖沒有變", not (x["changed"] or x["added"] or x["deleted"]), x["changed"])
+else:
+    print("略過 在 CAD 裡走意見清單（這台電腦沒有）")
 
 # ---- 用錯了要說 ----
 c, o, e = run(H.parent / "沒有這個", "x.pdf")
