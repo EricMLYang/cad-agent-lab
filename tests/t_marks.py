@@ -1,7 +1,7 @@
 """別人用各種方式交代要改什麼，收不收得對：指的地方、要變成什麼、講不清楚的有沒有問、改完對不對得起來。
 記號都是這裡自己做的（PDF 註解、雲形圈、紅筆照片），**不是真人寄回來的**。"""
 
-import contextlib, csv, io, json, math, shutil, sys, tempfile
+import contextlib, csv, io, json, math, re, shutil, sys, tempfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
@@ -148,7 +148,9 @@ try:
     ok("說明是跟著第 1 件改的，就不再列", "沒有人交代" not in o, o)
 
     g = fresh("連動")
-    run(g, "B2 溝底改 22.70，連動的一起改")
+    c, o = run(g, "B2 溝底改 22.70，連動的一起改")
+    at = next((x for x in o.splitlines() if "指的是" in x), "")
+    ok("說寫在 4 處，就說得出是哪 4 處", "寫在 4 處" in o and len(set(re.findall(r"#[0-9A-F]+", at))) == 4, o)
     c, o = run(g, "--do", 1)
     told = [i["facts"] for i in review_page.build(g, since=None)[0]["items"] if i["type"] == "交辦"]
     ok(

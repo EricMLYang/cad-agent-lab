@@ -13,17 +13,18 @@ concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  first:  # 照 README 的雙擊安裝，做出第一個結果，再跑全部的測試
+  first:  # 照 README：雙擊 審圖（Mac）.command，它自己安裝，按 Enter 看範例；再跑全部的測試
     runs-on: macos-latest
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
-      - name: 安裝
+      - run: brew install poppler libredwg
+      - name: 雙擊，按 Enter 看範例
+        env:
+          BROWSER: "true"  # 不真的開瀏覽器
         run: |
-          brew install poppler libredwg
-          bash tools/setup/mac.sh
-      - name: 第一頁審圖頁
-        run: .venv/bin/python cad.py review cases/04_site_drainage/opus56/output.dxf
+          echo | "./審圖（Mac）.command"
+          test -f "範例/排水溝（故意畫錯）_審圖.html"
       - name: 全部的測試
         env:
           PYTHONUTF8: "1"

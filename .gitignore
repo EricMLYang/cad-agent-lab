@@ -12,3 +12,6 @@ tools/dwg_src/obj/
 *.agent
 *.picked
 *比答案.html
+範例/*
+!範例/*.dxf
+!範例/答案.txt

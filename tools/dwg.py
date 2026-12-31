@@ -118,6 +118,9 @@ def _build(dotnet):
             "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
             "DOTNET_NOLOGO": "1",
             "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
+            # 家目錄是新的，它每次都當成第一次用：會把這個暫存路徑寫進使用者永久的 PATH，還會裝一張開發用的憑證。兩樣都不要
+            "DOTNET_ADD_GLOBAL_TOOLS_TO_PATH": "0",
+            "DOTNET_GENERATE_ASPNET_CERTIFICATE": "0",
         }
         q = subprocess.run(
             # 後面兩個：編完不要留背景程式。留著會佔住暫存檔，Windows 上刪不掉

@@ -510,7 +510,11 @@ def near_miss(name, P, w, e, drawn, miss):
         ~seen & (x0 <= w[2] + e) & (x1 >= w[0] - e) & (y0 <= w[3] + e) & (y1 >= w[1] - e) & (inx | iny)
     ):
         o = own[i]
-        miss.setdefault(id(o), (name, f"{o.dxftype()}（{layer_of(o)}，#{o.dxf.handle}）"))
+        from read import ZH
+
+        kind = ZH.get(o.dxftype(), o.dxftype())
+        what = f"「{o.dxf.name}」" if o.dxftype() == "INSERT" and not o.dxf.name.startswith("*") else ""
+        miss.setdefault(id(o), (name, f"{kind}{what}（圖層 {layer_of(o)}，#{o.dxf.handle}）"))
 
 
 def hit(p, q, h):
@@ -568,9 +572,9 @@ def current(doc):
     ):
         v = doc.header.get(var) or ("0" if name == "圖層" else "Standard")
         if v not in table:
-            out.append(f"目前{name}「{v}」不存在")
+            out.append(f"現在選的{name}「{v}」不存在")
         elif u and v.lower() not in {k.lower() for k in u}:
-            out.append(f"目前{name}是「{v}」，圖上用的是「{u.most_common(1)[0][0]}」")
+            out.append(f"現在選的{name}是「{v}」，圖上用的是「{u.most_common(1)[0][0]}」")
     return out
 
 
@@ -702,7 +706,7 @@ def check(path, mates=()):
         if r["sheets_due"]
         else f"選的領域包（{'、'.join(p['name'] for p, _ in D.packs)}）沒有列該附哪些圖"
         if D.picked
-        else "沒有人選過用哪幾包領域知識，圖上也認不出來（加 --domain 包的名稱，或寫進 case.toml 的 domains）"
+        else "看不出這是哪一類案子，也沒有人選過，不知道該附哪幾張（加 --domain 包的名稱，或寫進 case.toml 的 domains）"
     )  # 沒有清單可以對，就是沒查，不能說都有
     r["sheets_missing"] = D.lacking([*names, *titles], [*whole, *lines]) if r["sheets_due"] else None
     r["sheets_excused"] = D.excused([*names, *titles], [*whole, *lines]) if D.picked else []
@@ -902,6 +906,8 @@ def check(path, mates=()):
         lost = []  # 講一次就好，不要每個字講一次
     R = reading.Reader(path, quiet=True)
     r["jobs"] = about.two_jobs(R)
+    r["text_lacking_examples"] = lacking(R, doc)
+    r["text_lacking"] = len(r["text_lacking_examples"])
     is_ = R.layers() if under else {}
     under = [(n, t, mm, k) for n, t, l, mm, k in under.values() if "地界" in ((is_.get(l) or {}).get("is") or "")]
     r["lines_behind"], r["lines_behind_examples"] = len(behind), list(behind.values())  # 看起來像從那個字拉出來的
@@ -934,15 +940,45 @@ def hd(*h):
     return "" if not any(h) else "（" + "、".join(dict.fromkeys(f"#{x}" for x in h if x)) + "）"
 
 
+# 微軟正黑體（一般、粗體）、標楷體、細明體和新細明體都沒有左邊這幾個字，有右邊的。2026-12-31 看 Windows 11 的字型檔
+LACK = {"≥": "≧", "≤": "≦", "⌀": "Ø", "∅": "Ø", "㎥": "m³", "−": "-", "≈": "≒"}
+LACKS = re.compile(r"(?i)(?:msjh|msjhbd|kaiu|mingliu)\.tt[cf]")
+
+
+def lacking(R, doc):
+    """用的字型裡沒有這個字：[(整句, 哪個字, 物件編號)]。在 AutoCAD 打的，換過字型的字會帶著 \\f，那種不算。"""
+    any_ = "[" + "".join(LACK) + "]"
+    out = []
+    for h, sub, t in R.I.db.execute(
+        "select handle, sub, text from obj where vis = 1 and kind in ('TEXT', 'MTEXT', 'ATTRIB') and text is not null"
+    ):
+        if not (m := re.search(any_, t)):
+            continue
+        e = doc.entitydb.get(sub or h)
+        if e is None or e.dxftype() not in ("TEXT", "MTEXT", "ATTRIB") or e.dxf.style not in doc.styles:
+            continue
+        if e.dxftype() == "MTEXT" and re.search(r"\\[fF]", e.text):
+            continue
+        if LACKS.fullmatch(Path(doc.styles.get(e.dxf.style).dxf.font.replace("\\", "/")).name):
+            near = t[max(0, m.start() - 10) : m.end() + 10]  # 一大段說明只拿旁邊幾個字，才找得到是哪一句
+            out.append((" ".join(near.split()), m[0], h))
+    return list(dict.fromkeys(out))
+
+
 sh = pages.short
 ITEMS = {  # 一種毛病：(叫什麼, 一個還是一組, 每一個怎麼寫)
     "text_below_2mm": ("印出來小於 2 mm 的字", "個", lambda n, t, h, k: f"{sh(n)}「{t}」{h} mm{hd(k)}"),
     "text_overlaps": ("互相壓到的字", "組", lambda n, a, b, i, j: f"{sh(n)}「{a}」跟「{b}」{hd(i, j)}"),
-    "text_struck": ("被線穿過的字", "個", lambda n, t, l, k: f"{sh(n)}「{t}」被 {l} 穿過{hd(k)}"),
+    "text_struck": ("被線穿過的字", "個", lambda n, t, l, k: f"{sh(n)}「{t}」被圖層 {l} 的線穿過{hd(k)}"),
     "text_cut": ("被視埠的邊切掉一部分的字", "個", lambda n, t, k: f"{sh(n)}「{t}」{hd(k)}"),
     "text_hidden": ("哪一張都印不出來的字", "個", lambda t, k: f"「{t}」{hd(k)}"),
     "text_upside_down": ("上下顛倒的字", "個", lambda n, t, k: f"{sh(n)}「{t}」{hd(k)}"),
-    "lines_cut": ("剛好落在視埠外的線", "個", lambda n, t: f"{sh(n)} {t}"),
+    "text_lacking": (
+        "字型裡沒有、可能印成方框或問號的字",
+        "個",
+        lambda t, c, k: f"「{t}」{hd(k)}",
+    ),
+    "lines_cut": ("剛好落在視埠外、印不出來的東西", "個", lambda n, t: f"{sh(n)} {t}"),
     "lines_leader_hidden": ("疊在別的線上、看不出指哪裡的引線", "個", lambda n, t, k: f"{sh(n)}「{t}」{hd(k)}"),
     "lines_behind": (
         "從別的字後面穿過去的引線",
@@ -983,10 +1019,19 @@ def each(r):
     return [flat_line(f"{ITEMS[k][0]}：{ITEMS[k][2](*x)}") for k in ITEMS for x in found(r, k)] + [
         *([f"檔案結構錯誤 {r['audit_errors']} 個"] if r["audit_errors"] else []),
         *(f"圖層沒有定義：{x}" for x in r["undefined_layers"]),
-        *(f"接著標尺寸、打字會用到的樣式：{x}" for x in r["current_styles"]),
+        *(f"接著標尺寸、打字會用錯樣式：{x}" for x in r["current_styles"]),
         *(f"出圖設定：{x}" for x in r["plot_setup"]),
         *(f"外部參照：{x.replace('**', '')}" for x in r["xrefs"] if "**" in x),
     ]
+
+
+def by_reason(L):
+    """「C-01：沒有指定出圖型式」這種，每張都一樣的併成一句。"""
+    same = {}
+    for x in L:
+        n, _, why = x.rpartition("：")
+        same.setdefault(why, []).append(sh(n))
+    return [f"{len(N)} 張{why}：{'、'.join(N[:6])}{'…' if len(N) > 6 else ''}" for why, N in same.items()]
 
 
 def told(r):
@@ -1005,7 +1050,15 @@ def told(r):
             if not r["undefined_layers"]
             else f"有 {len(r['undefined_layers'])} 個圖層沒有定義：{'、'.join(r['undefined_layers'][:6])}",
         ),
-        *(item(k) for k in ITEMS if k not in ("text_over_base", "dims_typed_over")),
+        *(item(k) for k in ITEMS if k not in ("text_over_base", "dims_typed_over", "text_lacking")),
+        (  # CAD 會不會自己找別的字型代替，沒有開過不知道，所以只請他看一下
+            None if r["text_lacking"] else True,
+            item("text_lacking")[1]
+            + "。" * bool(r["text_lacking"])
+            + "、".join(
+                f"「{c}」改打「{LACK[c]}」就有" for c in dict.fromkeys(x[1] for x in r["text_lacking_examples"])
+            ),
+        ),
     ]
     if r["blank"]:
         n = "、".join(f"「{x}」" for x in r["blank"][:4])
@@ -1026,24 +1079,25 @@ def told(r):
             )
         )
     if r["xrefs"]:
-        bad = [x for x in r["xrefs"] if "**" in x]
+        bad, same = [x for x in r["xrefs"] if "**" in x], {}
+        for x in bad:  # 同一種毛病的幾份底圖併成一句
+            name, why = re.match(r"(.*?)(，?\*\*.*)", x, re.S).groups()
+            same.setdefault(why, []).append(name)
+        one = [f"{'、'.join(N)}{t}" for t, N in same.items()]
         L += [
-            (not bad, "外部參照：" + ("；".join(bad or r["xrefs"])).replace("**", "")),
+            (not bad, "外部參照：" + "；".join(one or r["xrefs"]).replace("**", "")),
             (None, "壓到底圖文字的字：底圖讀不到，沒有查")
             if any("讀不到" in x for x in bad)
             else item("text_over_base"),
         ]
     L += [
-        (not r["current_styles"], "接著標尺寸、打字會用到的樣式：" + ("；".join(r["current_styles"]) or "跟圖上一樣")),
         (
-            not r["plot_setup"],
-            "出圖設定："
-            + (
-                "；".join(r["plot_setup"][:4]) + (f"…共 {len(r['plot_setup'])} 項" if len(r["plot_setup"]) > 4 else "")
-                if r["plot_setup"]
-                else "紙張和出圖型式都有設"
-            ),
+            not r["current_styles"],
+            "接著標尺寸、打字會用錯樣式：" + "；".join(r["current_styles"])
+            if r["current_styles"]
+            else "接著標尺寸、打字會用到的樣式：跟圖上一樣",
         ),
+        (not r["plot_setup"], "出圖設定：" + ("；".join(by_reason(r["plot_setup"])) or "紙張和出圖型式都有設")),
     ]
     if r["in_model"]:
         L.append(

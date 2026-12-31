@@ -1,6 +1,6 @@
 """改了 tools/ 裡的程式就跑這個：python tests/run.py（不花錢）。只跑幾支就寫名字：python tests/run.py vault cad
 分成幾份各自跑：--part 1/3（照上次整套跑的秒數分平均，幾份不用同時開始）；同時跑幾支：-j 2，不寫就用一半的核心。
-先確認每支工具單獨都載得進來，再同時跑 t_*.py；每個測試最後一行是「過幾項/共幾項」，沒過的會列出來。"""
+先確認每支工具單獨都載得進來，再同時跑 t_*.py；每個測試最後一行是「過幾項/共幾項」，沒過的會列出來；這台電腦少了程式、沒有測到的也會說。"""
 
 import argparse, json, os, re, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
@@ -42,6 +42,7 @@ def run(job):
     a, _, b = last.partition("/")
     good = p.returncode == 0 and a == b != ""
     show = [] if good else [l for l in out if l.startswith("錯")] or out[-12 if GITHUB else -4 :]
+    show += [l for l in p.stdout.splitlines() if re.match("略過|沒裝", l)]  # 少了什麼程式、哪一段沒有測到，不能當成過了
     return name, good, last or "沒有跑完", time.time() - t, show
 
 
@@ -83,11 +84,12 @@ def main(argv):
         done = {}
         for name, good, last, sec, show in pool.map(run, order):
             done[name] = sec
-            print("過  " if good else "沒過", f"{name}　{last}　{sec:.1f} 秒", flush=True)
+            state = "沒過" if not good else "略過" if last == "0/0" else "過  "
+            print(state, f"{name}　{last}　{sec:.1f} 秒", flush=True)
             for l in show:
                 print("      ", l[:220])
-                old["bad"] = 1
-            if show and GITHUB:  # 寫成註記：不用登入 GitHub，也看得到是哪一支、哪一項沒過
+            old["bad"] = old.get("bad") or not good
+            if not good and GITHUB:  # 寫成註記：不用登入 GitHub，也看得到是哪一支、哪一項沒過
                 note = "\n".join(l[:400] for l in show[:14]).replace("%", "%25").replace("\r", "").replace("\n", "%0A")
                 print(f"::error title=沒過 {name} {last}::{note}", flush=True)
     bad = old.pop("bad", 0)

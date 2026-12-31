@@ -11,16 +11,19 @@ concurrency:
   group: windows-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  first:  # 照 README 的雙擊安裝，做出第一個結果。這台沒有先裝任何東西
+  first:  # 照 README：雙擊 審圖.cmd，它自己安裝，按 Enter 看範例；再拖一張圖進去。這台沒有先裝任何東西
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
-      - name: 安裝
-        shell: cmd
-        run: call tools\setup\windows.cmd
-      - name: 第一頁審圖頁
-        run: .venv\Scripts\python.exe cad.py review cases/04_site_drainage/opus56/output.dxf
+      - name: 雙擊，按 Enter 看範例
+        run: |
+          "" | cmd /c "審圖.cmd"
+          if (-not (Test-Path "範例/排水溝（故意畫錯）_審圖.html")) { exit 1 }
+      - name: 拖一張 DWG 進去
+        run: |
+          "" | cmd /c "審圖.cmd" "cases\04_site_drainage\input\base_survey.dwg"
+          if (-not (Test-Path "cases/04_site_drainage/input/base_survey_審圖.html")) { exit 1 }
   agent:  # 別人的 agent 照 docs/agent/README.md 打的。Claude Code 用 Git Bash，Codex 用 PowerShell，兩種都要通
     strategy:
       fail-fast: false

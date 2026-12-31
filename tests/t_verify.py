@@ -76,6 +76,35 @@ say(
     "記下已知不改：不再列在要改，理由看得到",
     c["known"],
 )
+# 照著同一份清單一項一項記：號碼要是往前補，第二個以後的理由全部會記到別項去，真的錯就被蓋掉了
+L = {x["n"]: x["say"] for x in (*b["fix"], *b["look"])}
+more = list(L)[1:4]
+for n in more:
+    V.accept(T / "b.dxf", [n], f"測試：第 {n} 項的理由")
+c = V.run(T / "b.dxf")
+want = {L[1]: "測試：看過了，故意留著"} | {L[n]: f"測試：第 {n} 項的理由" for n in more}
+say(
+    len(more) == 3
+    and {x["say"]: x["why"] for x in c["known"]} == want
+    and {x["n"]: x["say"] for k in ("fix", "look", "known") for x in c[k]} == L,
+    "一項一項記，每個理由都記在清單上的那一項，號碼不會變",
+    (L, c["known"]),
+)
+o = io.StringIO()
+with contextlib.redirect_stdout(o), contextlib.redirect_stderr(o):
+    code = [V.main_known([str(T / "b.dxf"), *k]) for k in (["2", "--undo"], [], ["2", "--undo"])]
+c = V.run(T / "b.dxf")
+say(
+    code == [0, 0, 2]
+    and "拿掉了，第 2 項重新列出來：" + L[2] in o.getvalue()
+    and "第 3 項的理由" in o.getvalue()
+    and "沒有記過" in o.getvalue()
+    and {x["n"] for x in c["known"]} == {1, *more[1:]}
+    and L[2] in {x["say"] for k in ("fix", "look") for x in c[k]},
+    "記錯了拿得掉，看得到記過哪幾項",
+    (code, o.getvalue()),
+)
+[V.forget(T / "b.dxf", [n]) for n in more[1:]]
 d = ezdxf.readfile(T / "b.dxf")
 m = d.modelspace()
 m.add_text("再疊一行", height=0.3, dxfattribs={"layer": "G-TEXT", "insert": (12.25, 8.12)})
@@ -116,7 +145,7 @@ xrefs.attach(h, "ARCH", "base_arch.dwg")
 h.saveas(T / "圖/c.dxf")
 c = V.run(T / "圖/c.dxf")
 say(
-    any("ARCH" in x and "一起傳來" in x for x in say_("fix", c))
+    any("ARCH" in x and "請給圖的人傳來" in x for x in say_("fix", c))
     and any("撞到它們**沒有查**" in x for x in say_("fix", c))
     and len(c["ok"]) > 5
     and not c["pass"],

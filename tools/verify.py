@@ -1,4 +1,5 @@
-"""一次跑完所有檢查：檔案能不能接手、數字對不對得起來、有沒有撞到底圖、照圖上的數字放水走不走得過去、真的 CAD 開不開得起來。三類分開講：要改的、要看一下的、過了的。
+"""一次跑完所有檢查：檔案能不能接手、數字對不對得起來、有沒有撞到底圖、照圖上的數字放水走不走得過去、真的 CAD 開不開得起來。
+分開講：要改的、要看一下的、提醒（送件要附的、出圖設定、沒有算到的，不是畫錯）、過了的。
 
     python cad.py check 圖.dxf [--need 需求資料夾] [--map 圖層對照.csv] [--real] [--all] [--json]
 
@@ -7,6 +8,7 @@
     python cad.py check 圖.dxf --since v1      改別人的圖用這個：只列 v1 以後才有的毛病，原本就有的不算你的
 
     python cad.py known 圖.dxf 3 --why "上下隔 10 cm，D-02 有畫，列在待決定第 5 項"      第 3 項看過了、不改。理由會出現在審圖頁上，那一項的內容一變就要重新看
+    python cad.py known 圖.dxf                 記過哪幾項。記錯了加 --undo：known 圖.dxf 3 --undo。圖沒有改，號碼就不會變
 
 需求資料夾和圖層對照表會自己在圖旁邊找。結束碼 1 是有要改的。**過了只代表程式查得到的沒錯**：設計對不對、數字該是多少，程式不知道。"""
 
@@ -291,20 +293,54 @@ def runs(paths, need=None, table=None, real=False, sets=None):
     return [x if isinstance(x, Exception) else report(*x, K, round(time.time() - t, 1)) for x in got]
 
 
+BARE = "**沒有程式對過的"  # 「圖上 254 個數字：…沒有程式對過的 74 個」
+TOP = ("外部參照", "圖框上的工程名稱", "印的數字跟量到的", "四捨五入掉太多")  # 交接那邊查到的，這幾樣也是照著做會做錯
+# 不是畫錯：送件要附什麼、接手要用的設定、放水哪些沒有算到。別人的圖每一張都會有，排在最後，才不會蓋過真的錯
+ASIDE = ("送件：", "該附的圖", "接著標尺寸", "出圖設定", "放水有", "放水用了")
+
+
+def aside(x):
+    return x.get("by") == "檢查表" or x["say"].startswith(ASIDE) or BARE in x["say"]
+
+
+def design(ok, x):
+    """水路有疑問、圖上也沒寫：不是畫錯，要設計的人決定。拖圖進來的人那一頁，放水已經替它們出好題目了，不用再問一次。"""
+    from pour import UNSAID
+
+    return ok is None and x["by"] == "放水" and UNSAID in x["say"]
+
+
+def weight(ok, x):
+    """先講照著做會做錯的：少底圖、數字、水、撞到；字太小、線被切掉的放後面，再來是設計的事。不是查到什麼錯的，排最後。"""
+    return (
+        9
+        if BARE in x["say"]
+        else 8
+        if design(ok, x)
+        else 0
+        if x["say"].startswith(TOP)
+        else {"數字": 1, "放水": 2, "碰撞": 3}.get(x["by"], 4)
+    )
+
+
 def report(path, need, R, K, sec):
     """一個檔的結果，分成要改的、看一下的、已知不改的、過了的。"""
     flat = list(dict.fromkeys((k, ok, s) for k in K for ok, s in R[k][0]))
     W = known(path)
-    pick = lambda v: [{"by": NAMES[k], "say": s} for k, ok, s in flat if ok is v and s not in W]
+    pick = lambda *v: [(ok, {"by": NAMES[k], "say": s}) for k, ok, s in flat if ok in v]
+    # 說過不改的也佔一個號碼：記一項就往前補的話，照著清單一項一項記，後面的理由會全部記到別項去
+    every = sorted(pick(False, None), key=lambda q: (aside(q[1]), q[0] is None, weight(*q)))
+    for i, (ok, x) in enumerate(every, 1):
+        x |= {"n": i} | ({"aside": True} if aside(x) else {"design": True} if design(ok, x) else {})
     r = {
         "file": str(path),
         "need": need,
         "sec": sec,
-        "fix": pick(False),
-        "look": pick(None),
-        "known": [{"by": NAMES[k], "say": s, **W[s]} for k, ok, s in flat if ok is not True and s in W],
-        "ok": pick(True),
-        "pass": not pick(False),
+        "fix": [x for ok, x in every if ok is False and x["say"] not in W],
+        "look": [x for ok, x in every if ok is None and x["say"] not in W],
+        "known": [{**x, **W[x["say"]]} for _, x in every if x["say"] in W],
+        "ok": [x for _, x in pick(True)],
+        "pass": all(x["say"] in W for ok, x in every if ok is False),
         "cover": R["number"][1],
         "water": R["water"][1],
         "sheets": R["handoff"][1].get("sheets", ""),
@@ -312,8 +348,6 @@ def report(path, need, R, K, sec):
         "jobs": [] if any("工程名稱不一樣" in s for s in W) else R["handoff"][1].get("jobs", []),
         "forms": R["form"][1].get("forms", []),
     }
-    for i, x in enumerate((*r["fix"], *r["look"]), 1):
-        x["n"] = i
     return r
 
 
@@ -393,7 +427,7 @@ def accept(path, nums, why, who="agent", **k):
     if len(why.strip()) < 6:
         raise ValueError("--why 要寫清楚為什麼不改，審圖的人會看到")
     r = run(path, **k)
-    L = {x["n"]: x["say"] for x in (*r["fix"], *r["look"])}
+    L = {x["n"]: x["say"] for x in (*r["fix"], *r["look"], *r["known"])}
     miss = [n for n in nums if n not in L]
     if miss:
         raise ValueError(f"沒有第 {'、'.join(map(str, miss))} 項，先跑一次 check 看編號")
@@ -406,20 +440,39 @@ def accept(path, nums, why, who="agent", **k):
     return [L[n] for n in nums]
 
 
+def forget(path, nums, **k):
+    """記錯的拿掉，那一項會重新列出來。"""
+    L = {x["n"]: x["say"] for x in run(path, **k)["known"]}
+    if miss := [n for n in nums if n not in L]:
+        have = "記過的是第 " + "、".join(map(str, sorted(L))) + " 項" if L else "還沒有記過哪一項"
+        raise ValueError(f"第 {'、'.join(map(str, miss))} 項沒有記過不改。{have}")
+    f = Path(path).with_name(KNOWN)
+    d = json.loads(f.read_text(encoding="utf-8"))
+    [d[Path(path).name].pop(L[n]) for n in dict.fromkeys(nums)]
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
+    return {n: L[n] for n in nums}
+
+
 def say(r, all_=False):
     n = lambda k: len(r[k])
+    P = {(k, a): [x for x in r[k] if bool(x.get("aside")) == a] for k in ("fix", "look") for a in (False, True)}
+    tips = [("要改" if x in P["fix", True] else "看一下", x) for x in (*P["fix", True], *P["look", True])]
     L = [
-        f"{r['file']}　要改 {n('fix')} 項、要看一下 {n('look')} 項"
+        f"{r['file']}　要改 {len(P['fix', False])} 項、要看一下 {len(P['look', False])} 項"
+        + (f"、提醒 {len(tips)} 項" if tips else "")
         + (f"、已知不改 {n('known')} 項" if r["known"] else "")
         + f"、過了 {n('ok')} 項（{r['sec']} 秒）"
         + ("" if r["need"] else "。沒有找到需求資料夾，沒有拿需求的數字來對")
         + ("。" + r["water"]["why"] if "why" in r["water"] else "")
         + (f"。規定「該附的圖」沒有查：{r['sheets']}" if r["sheets"] else "")
     ]
+    line = lambda t, x: f"  {x['n']:>2} {t}　{x['say']}"
     for k, t in (("fix", "要改"), ("look", "看一下")):
-        L += few([f"  {x['n']:>2} {t}　{x['say']}" for x in r[k]], all_)
+        L += few([line(t, x) for x in P[k, False]], all_)
+    if tips:
+        L += ["     提醒，不是畫錯：送件要附的、出圖設定、沒有算到的"] + few([line(*q) for q in tips], all_)
     if all_:
-        L += [f"     已知　{x['say']}　不改：{x['why']}（{x['who']}，{x['time']}）" for x in r["known"]] + [
+        L += [line("已知", x) + f"　不改：{x['why']}（{x['who']}，{x['time']}）" for x in r["known"]] + [
             f"     過了　{x['say']}" for x in r["ok"]
         ]
     return "\n".join(L)
@@ -471,17 +524,31 @@ def main_known(argv=None):
         prog="cad.py known", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     a.add_argument("dxf", metavar="圖.dxf", help="剛剛查過的圖")
-    a.add_argument("nums", nargs="+", type=int, metavar="第幾項", help="check 印出來的號碼")
-    a.add_argument("--why", required=True, metavar="理由", help="為什麼不改。會印在審圖頁上")
+    a.add_argument("nums", nargs="*", type=int, metavar="第幾項", help="check 印出來的號碼。不寫就列出記過的")
+    a.add_argument("--why", metavar="理由", help="為什麼不改。會印在審圖頁上")
+    a.add_argument("--undo", action="store_true", help="記錯了，把這幾項拿掉，重新列出來")
     a.add_argument("--who", default="agent", metavar="誰", help="誰看的，不寫是 agent")
     where(a)
-    a = a.parse_args(argv)
+    p_, a = a, a.parse_args(argv)
+    k = {"need": a.need, "table": a.map, "real": a.real}
+    if a.nums and not a.undo and not a.why:
+        p_.error('要寫為什麼不改：--why "理由"')
+    if a.undo and not a.nums:
+        p_.error("要說拿掉第幾項。記過哪幾項：known 圖.dxf")
     try:
-        L = accept(a.dxf, a.nums, a.why, a.who, need=a.need, table=a.map, real=a.real)
+        if a.undo:
+            L = [f"拿掉了，第 {n} 項重新列出來：{x}" for n, x in forget(a.dxf, a.nums, **k).items()]
+        elif a.nums:  # 印出記的是哪一項，號碼看錯了當場就知道
+            L = [f"記下來了，第 {n} 項不改：{x}" for n, x in zip(a.nums, accept(a.dxf, a.nums, a.why, a.who, **k))]
+        else:
+            L = [
+                f"第 {x['n']} 項　{x['say']}　不改：{x['why']}（{x['who']}，{x['time']}）"
+                for x in run(a.dxf, **k)["known"]
+            ]
     except (ValueError, FileNotFoundError) as e:
         print(e, file=sys.stderr)
         return 2
-    print("\n".join(f"記下來了，不改：{x}" for x in L))
+    print("\n".join(L) or "還沒有記過哪一項")
     return 0
 
 

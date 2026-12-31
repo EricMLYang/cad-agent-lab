@@ -76,6 +76,13 @@ def choices(t):
     return None
 
 
+def send(it, w):
+    """這一題要去問 w：答案裡多一個「先問他」，按了就記著還沒有答案。"""
+    it |= {"who": THEM, "whom": w}
+    if not any(o[0].startswith(ASKED) for o in it["answers"]):
+        it["answers"] = [*it["answers"][:-1], [ASKED + w, 0], it["answers"][-1]]
+
+
 def answers(it):
     """圖上待決定的一條，可以按哪幾個。"""
     o = choices(it["q"]) or [KEEP, CHANGE]
@@ -190,9 +197,7 @@ def apply(ask, L, seen, quote, compute, plain=()):
         if split:
             it["first"]["split"] = [f"{x['by']}：{x.get('pick') or '沒有選'}。{x.get('why', '')}" for x in got]
         if want == THEM:
-            it["whom"] = a.get("whom") or it["whom"] or "別人"
-            if not any(o[0].startswith(ASKED) for o in it["answers"]):
-                it["answers"] = [*it["answers"][:-1], [ASKED + it["whom"], 0], it["answers"][-1]]
+            send(it, a.get("whom") or it["whom"] or "別人")
         why = (
             "兩份初審說的不一樣"
             if split

@@ -274,10 +274,12 @@ for make, model in ((run_draw.claude, "claude-opus-5-6"), (run_draw.codex, "gpt-
 
 # ---- 雙擊就能用的 ----
 for n in ("安裝", "審圖"):
-    w, m = (R / f"{n}.cmd").read_bytes(), (R / f"{n}.command").read_bytes()
+    w, m = (R / f"{n}.cmd").read_bytes(), (R / f"{n}（Mac）.command").read_bytes()
     say(w.isascii() and b"\r\n" in w and b"\n" not in w.replace(b"\r\n", b""), f"{n}.cmd 只用英文和 CRLF，哪一種語言的 Windows 都讀得懂")  # fmt: skip
-    say(m.startswith(b"#!/bin/") and b"\r" not in m, f"{n}.command 是 Mac 跑得起來的格式")
-mode = subprocess.run(["git", "ls-files", "-s", "安裝.command", "審圖.command"], cwd=R, capture_output=True).stdout
+    say(m.startswith(b"#!/bin/") and b"\r" not in m, f"{n}（Mac）.command 是 Mac 跑得起來的格式")
+mode = subprocess.run(
+    ["git", "ls-files", "-s", "安裝（Mac）.command", "審圖（Mac）.command"], cwd=R, capture_output=True
+).stdout
 say(mode.count(b"100755") == 2 or not mode, "Mac 的兩個檔在 git 裡是可以執行的", mode)
 
 # ---- 測試分份跑 ----
@@ -291,4 +293,42 @@ for k in "123":  # 一份跑完才跑下一份，跟三台電腦、三個視窗�
         suite.main(["records", "missed", "rules", "--part", f"{k}/3"])
     got += re.findall(r"^(?:過  |沒過) (\S+)　", o.getvalue(), re.M)
 say(sorted(got) == ["missed", "records", "rules"], "測試分成幾份先後跑，每一支剛好跑到一次", got)
+# ---- 編轉檔程式：.NET 的家目錄換成暫存的，它會當成第一次用，把暫存路徑寫進使用者永久的 PATH、裝一張開發用的憑證 ----
+import dwg  # noqa: E402
+
+real, saw = subprocess.run, {}
+subprocess.run = lambda c, **k: saw.update(k["env"]) or type("", (), {"returncode": 1, "stdout": "", "stderr": ""})
+try:
+    dwg._build("dotnet")
+except dwg.Bad:
+    pass
+finally:
+    subprocess.run = real
+say(
+    saw.get("DOTNET_ADD_GLOBAL_TOOLS_TO_PATH") == saw.get("DOTNET_GENERATE_ASPNET_CERTIFICATE") == "0",
+    "編轉檔程式不會改使用者的 PATH，也不會裝憑證",
+    {k: v for k, v in saw.items() if k.startswith("DOTNET")},
+)
+
+# ---- 哪一版的工具：ZIP 是打包的時候寫好的，git 抓的問 git。回報問題才知道用的是哪一份 ----
+box, ask, note = outfit.ROOT, outfit.edition.__wrapped__, T / "版本/tools/setup/version.txt"
+note.parent.mkdir(parents=True)
+got = []
+try:
+    outfit.ROOT = T / "版本"
+    for x in ("abc1234 2027-01-02\n", "$Format:%h %cs$\n"):  # 第二種是沒有 git、又不是 GitHub 打包的
+        note.write_text(x, encoding="utf-8")
+        got.append(ask())
+    note.unlink()
+    got.append(ask())
+finally:
+    outfit.ROOT = box
+say(got == ["abc1234 2027-01-02", "", ""], "說得出是哪一版的工具，看不出來就不說", got)
+say(
+    "tools/setup/version.txt export-subst" in (R / ".gitattributes").read_text(encoding="utf-8")
+    and "工具 " in cad.which(),
+    "GitHub 打包 ZIP 會寫進版本，當掉的紀錄也有",
+    cad.which(),
+)
+
 print(f"{sum(r)}/{len(r)}")

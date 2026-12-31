@@ -23,19 +23,21 @@ def layers(S, T, count):
     n = Counter(layer_of(e) for l in S.doc.layouts for e in l)
     own = {domain.same(l.dxf.name): l.dxf.name for l in S.doc.layers}  # 簡體寫的圖層名也算
     must = ["計畫範圍", "排水設施"] + ["滯洪沉砂池"] * any(re.search("滯洪.{0,3}池|沉砂池", t) for t in texts)
-    out = []
+    out, gone = [], []  # 「送件：」開頭的不是畫錯，是送水保計畫才要的格式，check 和審圖頁會排在最後
     for x in (x for x in S.D.draws if x["pack"] == ID):
         name, aci = own.get(x["layer"], x["layer"]), x["color"]
         if name not in S.doc.layers or not n[name]:
-            out += [f"水保配置圖：沒有「{name}」圖層，或上面沒有東西"] * (x["layer"] in must)
+            gone += [f"「{name}」"] * (x["layer"] in must)
             continue
         l = S.doc.layers.get(name)
         if l.color != aci and l.dxf.get("true_color") != int(x["rgb"], 16):
-            out.append(f"水保配置圖：「{name}」要用色號 {aci}，現在是 {l.color}")
+            out.append(f"送件：水保計畫的配置圖，圖層「{name}」要用色號 {aci}，現在是 {l.color}")
+    if gone:
+        out.insert(0, f"送件：水保計畫的配置圖要照格式分圖層，這張沒有{'、'.join(gone)}圖層，或上面沒有東西")
     P = [e.dxf.insert if e.dxf.hasattr("insert") else e.dxf.start for e in S.msp.query("LINE TEXT MTEXT INSERT")]
     if P and not any("TWD97" in t for t in texts):
         if not domain.grid(S.D, *(statistics.median(p[i] for p in P) / S.k for i in (0, 1))):
-            out.append("水保配置圖：坐標不是 TWD97，圖上也沒寫。核定時要交 TWD97 坐標的檔")
+            out.append("送件：坐標不是 TWD97，圖上也沒寫。水保計畫核定時要交 TWD97 坐標的檔")
     return out
 
 
@@ -52,12 +54,12 @@ def names(S, T, count):
         if not hit:
             odd.append(n)
         elif top and sc and sc[-1] > top * 1.001:
-            out.append(f"{n}：有 1:{sc[-1]} 的圖，水保計畫規定不能小於 1/{top}")
+            out.append(f"送件：{n}有 1:{sc[-1]} 的圖，水保計畫規定不能小於 1/{top}")
     if odd:
-        count.odd.append(f"送水土保持計畫的話，圖名要改成格式裡的統一圖名：{'、'.join(odd)}")
+        count.odd.append(f"送件：送水土保持計畫的話，圖名要改成格式裡的統一圖名：{'、'.join(odd)}")
     said = domain.same(" ".join(S.doc.layout_names())).replace(" ", "")
     if lack := [k for k in want if k not in said]:
         count.odd.append(
-            f"送水土保持計畫的話，格式列了 {len(want)} 種圖，這套對得上圖名的有 {len(want) - len(lack)} 種。沒有的（沒有那種設施就不用附）：{'、'.join(lack)}"
+            f"送件：送水土保持計畫的話，格式列了 {len(want)} 種圖，這套對得上圖名的有 {len(want) - len(lack)} 種。沒有的（沒有那種設施就不用附）：{'、'.join(lack)}"
         )
     return out

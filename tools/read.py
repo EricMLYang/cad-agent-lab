@@ -2303,8 +2303,20 @@ def ink(c):
     return tuple(int(255 * x * k) for x in r)
 
 
-def look(R, q=None, mark=(), px=1092, out=None, pad=None, gray=False):
-    """切一張小圖。q 是位置（不給就是全圖）；給圖名就照圖紙的樣子畫。mark 的每一個會標上紅色號碼。"""
+def window(v):
+    """這個視埠照到模型的哪一塊：四個角的坐標。"""
+    t, s, b = math.radians(v["twist"]), v["scale"], v["box"]
+    c, n, (tx, ty) = math.cos(t), math.sin(t), v["target"][:2]
+    out = []
+    for x, y in ((b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])):
+        p = (x - (b[0] + b[2]) / 2) / s + v["center"][0] + c * tx - n * ty
+        q = (y - (b[1] + b[3]) / 2) / s + v["center"][1] + n * tx + c * ty
+        out.append((c * p + n * q, c * q - n * p))
+    return out
+
+
+def look(R, q=None, mark=(), px=1092, out=None, pad=None, gray=False, edges=False):
+    """切一張小圖。q 是位置（不給就是全圖）；給圖名就照圖紙的樣子畫。mark 的每一個會標上紅色號碼。edges：模型上畫出每個視埠的邊（藍色虛線）。"""
     from PIL import Image, ImageChops, ImageDraw
     from PIL.PngImagePlugin import PngInfo
     from base_map import font
@@ -2464,6 +2476,14 @@ def look(R, q=None, mark=(), px=1092, out=None, pad=None, gray=False):
             im.paste(ImageChops.darker(im.crop((x, y, x + part.size[0], y + part.size[1])), part), (x, y))
 
     [draw(sp, v) for sp, v in panes]
+    for v in (v for s in R.sheets for v in s["views"]) if edges and panes[0][0] == "Model" else ():
+        C = [((edge + (x - box[0]) * k) * z, (H - (y - box[1]) * k) * z) for x, y in window(v)]
+        for (x0, y0), (x1, y1) in zip(C, C[1:] + C[:1]):  # 只畫看得到的那一段：視埠可以比這張小圖大一百倍
+            far = math.hypot(x1 - x0, y1 - y0)
+            u = np.linspace(0, 1, int(min(far, 4e5) / (6 * z)) + 2)
+            X = np.c_[x0 + (x1 - x0) * u[:-1], y0 + (y1 - y0) * u[:-1], x0 + (x1 - x0) * u[1:], y0 + (y1 - y0) * u[1:]]
+            X = X[::2][(X[::2, :2] >= 0).all(1) & (X[::2, 0] <= im.size[0]) & (X[::2, 1] <= im.size[1])]
+            [d.line(q_, fill=(30, 90, 220), width=2 * z) for q_ in X.tolist()]
     tags = []
     f1 = font(15 * z)
     paper = panes[0][0] != "Model"

@@ -270,7 +270,7 @@ def one(k):
     code = (
         "import json, runpy, sys; sys.argv = ['draw.py']; runpy.run_path('draw.py', run_name='__main__')\n"
         f"sys.path.insert(0, {str(R / 'tools')!r}); import pour\n"
-        "print('放水' + json.dumps([x for x in pour.report(pour.trial('output.dxf', need=pour.beside('output.dxf')))[0] if '圖上沒提' in x[1] or '對不上' in x[1]], ensure_ascii=False))"
+        "print('放水' + json.dumps([x for x in pour.report(pour.trial('output.dxf', need=pour.beside('output.dxf')))[0] if '圖上沒看到有寫' in x[1] or '對不上' in x[1]], ensure_ascii=False))"
     )
     # -O：畫圖程式自己會擋住不合理的設計，考試時要讓它畫得出來
     p = subprocess.run([sys.executable, "-O", "-c", code], cwd=d, capture_output=True, text=True, timeout=200)

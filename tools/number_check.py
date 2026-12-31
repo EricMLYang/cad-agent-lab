@@ -1016,10 +1016,10 @@ def sheets(S, T, count):
             group.append(q)
             continue
         ids = {id(g[2]) for g in group}
-        says = [t.replace("\n", " ").strip() for _, _, _, t, _, o in S.txt if id(o) in ids]
+        says = [(t.replace("\n", " ").strip(), h) for _, _, h, t, _, o in S.txt if id(o) in ids]
         solid = sum(g[2].dxftype() in ("LINE", "LWPOLYLINE", "HATCH", "DIMENSION") for g in group)
-        if solid >= 5 and any(re.search(rf"EL|{N}", t) for t in says):
-            yield f"有一塊圖沒有任何視埠照到，印不出來：模型 X {group[0][0] / S.k:.0f}～{group[-1][0] / S.k:.0f}，{len(group)} 個物件，裡面寫著 {'、'.join(f'「{t[:16]}」' for t in says[:4])}"
+        if solid >= 5 and any(re.search(rf"EL|{N}", t) for t, _ in says):
+            yield f"有一塊圖沒有任何視埠照到，印不出來：裡面寫著{'、'.join(f'「{t[:16]}」（#{h}）' for t, h in says[:4])}，一共 {len(group)} 個物件，在模型 X {group[0][0] / S.k:.0f}～{group[-1][0] / S.k:.0f}"
         group = [q] if q else []
 
 

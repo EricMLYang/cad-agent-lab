@@ -857,6 +857,23 @@ NAMED = {
 }
 
 
+TOLD = ".審圖/單位.json"
+
+
+def unit_told(p, name=None):
+    """拖圖的人在黑色視窗說過的單位，記在圖旁邊，下次不用再說；刪掉就回到程式自己看。給 name 就是記下來。"""
+    f = Path(p).resolve().parent / TOLD
+    try:
+        d = dict(json.loads(f.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        d = {}
+    if name:
+        f.parent.mkdir(exist_ok=True)
+        f.write_text(json.dumps(d | {Path(p).name: name}, ensure_ascii=False, indent=1), encoding="utf-8")
+        return name
+    return d.get(Path(p).name, "")
+
+
 def forced(p):
     """程式看錯單位的時候，看過圖的人或模型自己定：cad.py 的 --unit 公釐，或案子的 case.toml 寫 [units]，一行一個檔（"底圖.dwg" = "公分"，檔名可以用 *）。
     回傳 DXF 的代號，沒有指定是 0。每一支工具都照這個。"""
@@ -867,7 +884,7 @@ def forced(p):
     if not name or where and not any(p == Path(w) or Path(w) in p.parents for w in where):
         f = domain.case(p)
         U = domain.read(f).get("units", {}) if f else {}
-        name = next((v for k, v in U.items() if fnmatch.fnmatch(p.name, k)), "")
+        name = next((v for k, v in U.items() if fnmatch.fnmatch(p.name, k)), "") or unit_told(p)
     if name and name not in NAMED:
         raise domain.Bad(f"不認得單位「{name}」，要寫公釐、公分、公尺、英吋或英呎")
     return NAMED.get(name, 0)

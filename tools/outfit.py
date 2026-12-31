@@ -16,6 +16,20 @@ BOX = Path(os.environ.get("CAD_BOX") or ROOT / ".cad")
 WIN, MAC = os.name == "nt", sys.platform == "darwin"
 exe = lambda n: n + ".exe" if WIN else n
 
+
+@functools.cache
+def edition():
+    """這份工具是哪一版，像「e79e597 2026-12-31」。ZIP 是打包的時候寫好的，git 抓的問 git；看不出來是空的。"""
+    try:
+        s = (ROOT / "tools/setup/version.txt").read_text(encoding="utf-8").strip()
+        if s.startswith("$") and (ROOT / ".git").exists():
+            c = ["git", "-C", str(ROOT), "log", "-1", "--format=%h %cs"]
+            s = subprocess.run(c, capture_output=True, encoding="utf-8", timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return "" if s.startswith("$") else s
+
+
 # 名稱：(執行檔, 少了會怎樣, 網址, SHA-256, 只留這些, 執行檔放在解開後的哪裡)。換版本就改網址和指紋，tools/tech_check.py 會說有沒有新的
 GET = {
     "git": (
@@ -43,6 +57,7 @@ GET = {
         "",
     ),
 }
+FOR = {"git": "存版本、改圖用的程式", "poppler": "讀 PDF 用的程式", "LibreDWG": "核對 DWG 用的程式"}
 BREW = {"git": "xcode-select --install", "poppler": "brew install poppler", "LibreDWG": "brew install libredwg"}
 APT = {
     "git": "sudo apt install git",
@@ -55,8 +70,8 @@ RELEASES = f"https://builds.dotnet.microsoft.com/dotnet/release-metadata/{DOTNET
 
 def how(name):
     """這台電腦要怎麼補，一句話。"""
-    if name == ".NET" or WIN:
-        return "補上：python cad.py doctor --get"
+    if name == ".NET" or WIN:  # 拖圖進來的人不打指令，再裝一次也會補
+        return f"補上（要連網）：雙擊「{'安裝.cmd' if WIN else '安裝（Mac）.command'}」，或 python cad.py doctor --get"
     return ("Mac：" if MAC else "") + (BREW if MAC else APT)[name]
 
 
@@ -247,7 +262,7 @@ def get(say=print):
             fine = False
             continue
         try:
-            say(f"  {n}：下載中…")
+            say(f"  下載{FOR[n]}（{n}）…")
             fetch(url, code, BOX / n, keep)
             path()
             if not works(n):

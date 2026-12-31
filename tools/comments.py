@@ -1258,6 +1258,12 @@ def head(q):
     return nth([q["n"]]) + (f"（{x}）" if (x := by_(q)) else "")
 
 
+def theirs(q):
+    """拖圖進來的人對著回覆表看，表上是照人編號的：「李委員第 1 條」，不要再多一套從頭排的號碼。"""
+    who = q.get("who", "") + (f"（{q['part']}）" if q.get("part") else "")
+    return f"{who}第 {q['no']} 條" if who and str(q.get("no", "")).isdigit() else head(q)
+
+
 def same_topic(I):
     """好幾個人都在講的東西：[(什麼, [第幾條])]。回覆要一致，不要各說各話。"""
     T = {}
@@ -1337,7 +1343,7 @@ def tell(S, W, note=(), full=False, first=False):
     return "\n".join(out)
 
 
-def tell_check(done, lost, S, W, full=False):
+def tell_check(done, lost, S, W, full=False, head=head):
     n = {k: [d for d in done if d["ok"] == k] for k in ("✗", "空", "？", "✓", "—")}
     out = [
         f"回覆 {len(done)} 條：對得上 {len(n['✓'])}"
@@ -1525,7 +1531,15 @@ def dropped(figs, docs):
 
     if len(docs) > 1 or len(figs) != 1:
         key = "Command" if sys.platform == "darwin" else "Ctrl"
-        print(("審查意見要跟圖一起拖" if not figs else "一次一張圖、一份紀錄") + f"：按住 {key} 點兩個檔，一起拖過來。圖分成好幾個檔的，放進同一個資料夾，拖那個資料夾和紀錄", file=sys.stderr)  # fmt: skip
+        pdf = all(Path(d).suffix.lower() == ".pdf" for d in docs)
+        how = (
+            "一次一張圖、一份紀錄"
+            if figs
+            else "PDF 看不了，圖要 DXF 或 DWG。這份要是會議紀錄，就跟圖一起拖"
+            if pdf
+            else "審查意見要跟圖一起拖"
+        )
+        print(f"{how}：按住 {key} 點兩個檔，一起拖過來。圖分成好幾個檔的，放進同一個資料夾，拖那個資料夾和紀錄", file=sys.stderr)  # fmt: skip
         return 2
     fig, f = Path(figs[0]), Path(docs[0])
     try:
@@ -1540,9 +1554,9 @@ def dropped(figs, docs):
             bad = [d for d in done if d["ok"] in "✗？空"]
             say = {"✗": "說改了，對不上", "？": "看不出來，自己看一下", "空": "沒有回"}
             told = lambda d: "" if d["ok"] == "空" else f"　回「{d['reply']}」　{'；'.join(d['why'])}"
-            L = [(abs(d["n"]), f"{say[d['ok']]}　{head(d['q'])}：{d['q']['say']}{told(d)}", d["q"], " ".join(d["why"])) for d in bad]  # fmt: skip
+            L = [(abs(d["n"]), f"{say[d['ok']]}　{theirs(d['q'])}：{d['q']['say']}{told(d)}", d["q"], " ".join(d["why"])) for d in bad]  # fmt: skip
             n = to_cad(S, L, f"{f.name} 還要看的") if bad else 0
-            print(tell_check(done, lost, S, W).replace("**", ""))
+            print(tell_check(done, lost, S, W, head=theirs).replace("**", ""))
             print("\n".join([*in_cad(n, S), "  改好圖存檔，或改好回覆表，兩個檔再一起拖一次。"] if bad or lost else ["  每一條都對過了。"]))  # fmt: skip
             return int(bool(bad or lost))
         try:
@@ -1558,7 +1572,7 @@ def dropped(figs, docs):
                 kept = gather(W, minutes.read(last)["replies"])
         new, g, e = write(S, W, out)
         L = [q for q in r["items"] if q["hand"][0] != "無"]
-        n = to_cad(S, [(q["n"], f"第 {q['n']} 條　{by_(q)}：{q['say']}", q, "") for q in L if q["hand"][0] != "文" or q.get("at") or q.get("val")], f"{f.name} 的意見")  # fmt: skip
+        n = to_cad(S, [(q["n"], f"{theirs(q)}：{q['say']}", q, "") for q in L if q["hand"][0] != "文" or q.get("at") or q.get("val")], f"{f.name} 的意見")  # fmt: skip
         print(plainly(S, W, [*note, *S.bad], new, g, e, n, kept, new.name != out.name).replace("**", ""))
         outfit.open_it(new)
         return 0

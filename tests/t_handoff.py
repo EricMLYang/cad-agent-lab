@@ -6,7 +6,7 @@ from pathlib import Path
 
 R = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(R / "tools"))
-from handoff_check import check
+from handoff_check import check, told
 import domain, number_check, review_page
 
 T = Path(tempfile.mkdtemp())
@@ -110,7 +110,13 @@ d.saveas(T / "空白.dxf")
 q = check(T / "空白.dxf")["current_styles"]
 want("檔頭沒寫字型，CAD 會用 Standard，跟圖上不一樣還是要報", len(q) == 1 and style in q[0], q)
 w = swc(R / "cases/03_detention/opus56/output.dxf")[0]
-want("第一版圖名拆成兩行，水保格式照樣查得到", len(w) >= 3, w)
+want(
+    "第一版圖名拆成兩行，水保格式照樣查得到；缺的圖層併成一句，每一句都說是送件要的",
+    all(x.startswith("送件：") for x in w)
+    and any(all(k in x for k in ("計畫範圍", "排水設施", "滯洪沉砂池")) for x in w)
+    and any("TWD97" in x for x in w),
+    w,
+)
 d = ezdxf.readfile(D)
 q = list(d.modelspace().query("DIMENSION"))
 q[0].dxf.text = "3.50"
@@ -309,4 +315,19 @@ q = masked("蓋住", 10.1, (10, 14))
 want("說明蓋掉一段地界線：說得出蓋掉多長", q[:2] == (0, 1) and 10 < q[3][0][2] < 40, q)
 q = masked("沒事", 2.5, (10, 14)), masked("寫在線上", 10.0, (10, 14), "L=26.00 m")
 want("字和線各在各的位置、地界中間寫一行長度：都不報", all(x[:2] == (0, 0) for x in q), q)
+
+# 微軟正黑體沒有「≥」：可能印成方框，要請人看一下；在 CAD 裡打的、那個字自己換過字型的，不算
+k = Drawing("測試工程", unit="公尺", date="2026-12-31")
+v = k.view(k.sheet("T-01", "字型", "1:100"), (12, 60, 300, 200), (15, 10), 100, "平面")
+v.label("覆土 ≥ 1.0 m", (6, 14), 2.5)
+v.label("淨寬 ≧ 0.9 m", (6, 10), 2.5)
+v.label("坡度 QQ 2%", (6, 6), 2.5)
+k.save(T / "字型.dxf")
+d = ezdxf.readfile(T / "字型.dxf")
+for e in d.modelspace().query("MTEXT"):
+    e.text = e.text.replace("QQ", "{\\fArial|b0|i0|c0|p34;≥}")
+d.saveas(T / "字型.dxf")
+r = check(T / "字型.dxf")
+s = [(a, b) for a, b in told(r) if "字型裡沒有" in b]
+want("字型裡沒有的字：說得出是哪一句、改打什麼；換過字型的不算", r["text_lacking"] == 1 and s[0][0] is None and "覆土 ≥ 1.0 m" in s[0][1] and "改打「≧」" in s[0][1], (r["text_lacking_examples"], s))  # fmt: skip
 print(f"{ok}/{n}")

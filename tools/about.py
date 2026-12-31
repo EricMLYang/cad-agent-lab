@@ -31,7 +31,7 @@ def projects(R):
     """每張圖的圖簽寫的工程名稱：{哪一張: [名稱, …]}。圖簽用屬性的看屬性，沒有的找「工程名稱」那幾個字旁邊的。空圖紙上留著的也列。"""
     from template import FIELD
 
-    like = re.compile(FIELD["工程名稱"], re.I)
+    like, label = re.compile(FIELD["工程名稱"], re.I), re.compile("|".join(FIELD.values()), re.I)
     T = R.rows("text is not null and vis = 1 and ref is null and x0 is not null and length(text) < 60")
     B = [(s["name"], s["box"]) for s in R.sheets if s["space"] == "Model"]
     out = {}
@@ -55,6 +55,7 @@ def projects(R):
                 and q is not r
                 and 0 < q["x0"] - r["x0"] < 40 * (r["h"] or 0)
                 and abs(q["y"] - r["y"]) < 2 * r["h"]
+                and not label.fullmatch(trad(q["text"].strip(" \t:：")))  # 旁邊是「圖名」，那是另一格的名稱
             ]
             if m[1] or side:
                 put(r, t[m.start(1) :] if m[1] else min(side, key=lambda q: q["x0"])["text"])

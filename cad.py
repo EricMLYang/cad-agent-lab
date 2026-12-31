@@ -197,7 +197,8 @@ def main(argv):
 
             note.parent.mkdir(exist_ok=True)
             note.write_text(
-                f"python cad.py {' '.join(argv)}\n\n{''.join(traceback.format_exception(e))}", encoding="utf-8"
+                f"python cad.py {' '.join(argv)}\n{which()}\n\n{''.join(traceback.format_exception(e))}",
+                encoding="utf-8",
             )
         except OSError:
             raise e from None
@@ -208,6 +209,20 @@ def main(argv):
             file=sys.stderr,
         )
         return 3
+
+
+def which():
+    """哪一版的工具、哪一種電腦：把錯傳給別人的時候，先要知道這兩樣。"""
+    import platform
+
+    try:
+        sys.path.insert(0, str(TOOLS))
+        from outfit import edition
+
+        v = edition()
+    except Exception:  # 正在講別的錯，這裡不能再當掉
+        v = ""
+    return f"工具 {v or '看不出是哪一版'}，Python {platform.python_version()}，{platform.platform()}"
 
 
 class Bad(Exception):

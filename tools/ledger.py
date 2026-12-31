@@ -9,7 +9,7 @@
     "calc": ["圖上的體積：15.00*8.00*1.80 = 216.0 m³"]        算式，程式重算一次
 審過的題目，圖改了之後沒動到那個地方，就不用再問一次。"""
 
-import ast, gzip, hashlib, json, math, operator, os, re, subprocess, sys, time, unicodedata, zipfile
+import ast, gzip, hashlib, json, math, operator, os, re, shutil, subprocess, sys, time, unicodedata, zipfile
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -340,6 +340,7 @@ class Ledger:
             self.f.is_file()
             or (d / ".git").exists()
             or (d / ".cad-versions").exists()
+            or not shutil.which("git")
             or subprocess.run(["git", "-C", str(d), "check-ignore", "-q", str(self.f)], capture_output=True).returncode
             != 1
         )
@@ -394,7 +395,7 @@ class Ledger:
         out = {}
         for i, (q, a) in r["answers"].items():
             it = T.get(i)
-            if not it or squash(q)[:20] != squash(it["q"])[:20]:
+            if not it or not squash(q).startswith(squash(it["q"])[:20]):  # 題目後面可能還附了一行說明
                 raise Wrong(f"第 {i} 題的題目跟紀錄不一樣，可能是別份圖的回覆：{q[:30]}")
             hit = next(
                 (
@@ -591,7 +592,7 @@ def parse(text):
 def tasks(p, r):
     """回覆變成要做的事：決定了什麼、要改什麼、確認了什麼、還沒答的。"""
     T = {str(it["id"]): it for it in p["items"]}
-    out = {"要改": [], "決定": [], "確認": [], "先問別人": [], "看不出來": [], "沒回答": []}
+    out = {"要改": [], "決定": [], "確認": [], "不算錯": [], "先問別人": [], "看不出來": [], "沒回答": []}
     for i, it in T.items():
         a = r["answers"].get(i)
         then = next((x[2] for x in it.get("answers", []) if a and x[0] == a["a"] and len(x) > 2), "")
@@ -617,6 +618,8 @@ def tasks(p, r):
             if a["a"] in ("看不出來", "沒有逐一看")
             else "決定"
             if it.get("type") == "決定"
+            else "不算錯"
+            if it.get("type") == "查到" and not a["flag"]
             else "要改"
             if a["flag"] or it.get("type") == "意見" and a["note"] not in ("", "沒有")
             else "確認"
@@ -632,8 +635,15 @@ def say(p, r):
     L = [
         f"{r['by'] or '（沒寫名字）'}　{r['time'][:16].replace('T', ' ')}　看的是版本 {r['ver']}，{'核可了，可以往下做' if r.get('ok') else '沒有說核可'}"
     ]
+    if F := {
+        str(it["id"]) for it in p["items"] if it["type"] == "查到"
+    }:  # 畫圖的人自己拖圖進來看的：程式準不準看這一行
+        N = {k: sum(str(q["id"]) in F for q in t[k]) for k in ("要改", "不算錯", "看不出來", "沒回答")}
+        L.append(
+            f"程式查到 {len(F)} 處：真的錯 {N['要改']}、不算錯 {N['不算錯']}、看不出來 {N['看不出來']}、沒看 {N['沒回答']}；它沒查到、另外標的 {len(t['標出來的'])} 處"
+        )
     fast = [q for k in ("決定", "確認") for q in t[k] if q["bulk"]]
-    for k in ("決定", "要改", "標出來的", "先問別人", "看不出來", "沒回答", "確認"):
+    for k in ("決定", "要改", "標出來的", "不算錯", "先問別人", "看不出來", "沒回答", "確認"):
         T = [q for q in t[k] if not q.get("bulk")]
         if not T:
             continue
@@ -671,6 +681,7 @@ def after(dxf, p, r):
     who = r["by"] or "他"
     n = lambda k: "第 " + "、".join(str(q["id"]) for q in t[k]) + " 題"
     now = hashlib.sha256(Path(dxf).read_bytes()).hexdigest()[:8]
+    drew = any(it.get("type") == "查到" for it in p["items"])  # 畫圖的人自己拖圖進來看的：不是來核可的
     out = []
     if now != r["ver"]:
         out.append(f"**圖已經改過了**：現在是 {now}，{who}看的是 {r['ver']}。動手前先看有沒有改到同一個地方")
@@ -693,9 +704,31 @@ def after(dxf, p, r):
                 + "　".join(f"（{i}）{q['ask']}" for i, q in enumerate((q for q in t["先問別人"] if q["whom"] == w), 1))
             )
     if t["看不出來"]:
-        out.append(f"{n('看不出來')}：{who}看不出來。在 review.json 補上根據（cite、from、calc），再問一次")
+        out.append(
+            f"{n('看不出來')}：{who}看不出來。"
+            + (
+                f"你去圖上看（python cad.py look {typable(dxf)} 編號），說得出是不是錯，再跟他講"
+                if drew
+                else "在 review.json 補上根據（cite、from、calc），再問一次"
+            )
+        )
+    if t["不算錯"]:
+        out.append(
+            f"{n('不算錯')}，{who}說不算錯。**一題一題看過圖，同意的才記**，記了就不會再報"
+            + (
+                "："
+                if now == r["ver"]
+                else f"。圖改過了，號碼會不一樣：先跑 check，照字找到那一項，再 known {typable(dxf)} 號碼 --why 理由"
+            )
+        )
+        if now == r["ver"]:  # 圖沒有改，他那一頁的號碼就是 check 的號碼
+            why = lambda q: " ".join(f"{who}說：{q['note'] or '不算錯，沒寫原因'}".replace('"', "'").split())
+            out += [f'  python cad.py known {typable(dxf)} {q["id"]} --why "{why(q)}"' for q in t["不算錯"]]
+        out.append("  好幾張圖、好幾個人都說同一種不算錯，是程式認錯：照 can 補正 改，不要一張一張記")
     if t["沒回答"]:
-        out.append(f"{n('沒回答')}還沒有回答")
+        W = [q["whom"] for q in t["沒回答"] if q.get("whom")]
+        ask = f"，其中 {len(W)} 題要問的是{'、'.join(dict.fromkeys(W))}，不是{who}" if W else ""
+        out.append(f"{n('沒回答')}還沒有回答{ask}")
     if K := re.findall(r"[^\s=]+=-?[\d.]+", r.get("tried", "").split("→")[0]):
         out.append(
             f"{who}試改過 {'、'.join(K)}，不是決定。要用的話先看整套會怎樣：python cad.py pour {typable(dxf)} --try {' '.join(K)}"
@@ -704,6 +737,8 @@ def after(dxf, p, r):
         out.append(
             f"決定好的寫回圖上：python cad.py reply {typable(dxf)} --write，會把待決定的那幾條改成「已決定：…（誰、哪一天）」。notes.md 也記一筆"
         )
+    if drew:
+        return out
     out.append(
         f"{who}沒有說核可，還不能交件。不要替{who}說"
         if not r.get("ok")

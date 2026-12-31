@@ -103,11 +103,11 @@ def index(P):
             "## 第一次來",
             "",
             "1. **下載**：`git clone https://github.com/EricMLYang/cad-agent-lab`，到那個資料夾裡下指令。",
-            "2. **安裝**：Windows 跑 `tools/setup/windows.cmd`，Mac 跑 `bash tools/setup/mac.sh`。1～3 分鐘、最多 600 MB，不用管理員權限，不會停下來問問題。**要連網**，你的沙盒擋住的話，請使用者准許這一個指令。最後印的清單說哪些好了、少了什麼、哪一項不能做。",
+            "2. **安裝**：Windows 跑 `tools/setup/windows.cmd`，Mac 跑 `bash tools/setup/mac.sh`。1～3 分鐘、最多 600 MB，不用管理員權限，不會停下來問問題。**要連網**，你的沙盒擋住的話，請使用者准許這一個指令。裝好會印「裝好了」，前面列的是還缺什麼：缺的只有那一項不能做。要看全部，跑 `doctor`。",
             "3. **讀規矩**：[`AGENTS.md`](../../AGENTS.md)，一千多字。在那個資料夾開的 agent 會自己讀到，在別的地方開的自己讀一次。",
             "4. **試一次**：Windows 打 `.venv/Scripts/python.exe cad.py map cases/04_site_drainage/opus56/output.dxf`，Mac 打 `.venv/bin/python cad.py map cases/04_site_drainage/opus56/output.dxf`，兩秒就說出這張圖有什麼。下面都簡寫成 `python cad.py`，這台電腦的 `python` 找不到，就照這裡的打。",
             "5. **做事**：`python cad.py can` 印出下面這張表；**動手前先跑 `can 改圖` 這樣**，印出那一件怎麼做。",
-            "6. **給使用者第一個結果**：`python cad.py review 他的圖.dwg`，圖的旁邊會多一頁 `他的圖_審圖.html`，打開給他看。原檔不會動。",
+            "6. **給使用者第一個結果**：`python cad.py review 他的圖.dwg --open`，瀏覽器會打開 `他的圖_審圖.html`（放在圖的旁邊），一處一處說哪裡對不起來。原檔不會動。你自己也要看過一次 `check 他的圖.dwg`，再跟他說哪幾處最要緊。",
             "",
             "## 能做什麼",
             "",
@@ -142,7 +142,7 @@ def main(argv=None):
         print("這個資料夾沒有帶 docs/agent/ 的說明，指令看 python cad.py", file=sys.stderr)
         return 2
     if a.write:
-        (PAGES / "README.md").write_text(index(P), encoding="utf-8")
+        (PAGES / "README.md").write_text(index(P), encoding="utf-8", newline="\n")
         print("寫好 docs/agent/README.md")
         return 0
     if a.what:

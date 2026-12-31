@@ -395,6 +395,7 @@ t("改好圖再拖一次：改了什麼自己填進草稿", "102.70" in G2["1"] 
 t("人寫過的回覆表不會被蓋掉，寫好的帶到新的那一份", (Y / "滯洪池_回覆表.docx").read_bytes() == mine and "第 3 章" in G2["2"] and "你寫好的 1 條" in o, (G2, o))  # fmt: skip
 c, o, e = drop(Y / "滯洪池.dxf", Y / "滯洪池_回覆表_2.docx")
 t("拖回覆表：說改了、還有一處沒改的抓得到，也寫進 AutoCAD 的清單", c == 1 and "#34A" in o and '"34A"' in (Y / "滯洪池.agent").read_text(encoding="ascii"), (c, o))  # fmt: skip
+t("拖圖的人看到的條號跟回覆表一樣，照人編", "甲委員第 1 條" in o and "第 1 條（甲委員" not in o, o)
 c, o, e = drop(Y / "紀錄.txt")
 t("只拖紀錄：說要跟圖一起拖", c == 2 and "一起拖" in e, (c, e))
 (Y / "兩案.txt").write_text(two, encoding="utf-8")
@@ -446,7 +447,7 @@ d.saveas(fig)
 c, o, e = drop(fig, minute)
 t("範例：只改平面圖那一處，草稿先寫好", c == 0 and "1 條照圖上改過的先寫了草稿" in o, (c, o, e))
 c, o, e = drop(fig, D4 / "output_回覆表.docx")
-t("範例：別的地方還寫著 22.72，核對會說第 1 條對不上", c == 1 and "✗ 第 1 條" in o and "舊的 22.72 還寫在" in o, (c, o, e))  # fmt: skip
+t("範例：別的地方還寫著 22.72，核對會說第 1 條對不上", c == 1 and "✗ 王委員第 1 條" in o and "舊的 22.72 還寫在" in o, (c, o, e))  # fmt: skip
 
 exe = next((p for k, p in realcad.engines() if k == "opencad"), None)
 if exe:  # 清單在 CAD 裡真的走一次：一條一條跳、回一句，圖不能變

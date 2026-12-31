@@ -7,6 +7,8 @@
 *.pdf binary
 *.xlsx binary
 *.docx binary
+# GitHub 打包 ZIP 的時候，會把裡面那一行換成提交編號和日期。回報問題才知道用的是哪一版
+tools/setup/version.txt export-subst
 # cmd 讀 LF 的批次檔會跳錯行
 *.cmd text eol=crlf
 # 給 Windows 的 AutoCAD 載入的

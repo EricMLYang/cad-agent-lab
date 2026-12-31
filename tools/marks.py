@@ -2854,8 +2854,13 @@ def tell(L, D=None, new=None, note=(), R=None):
             out.append(f"   理由：{q['no']}" if q.get("no") else f"   跟第 {q['same']} 件是同一件事，算在那一件")
             continue
         if q["ents"]:
+            W = q["what"][:4]
+            rest = [
+                e for e in q["ents"] if not any(w.startswith(f"{e} ") for w in W)
+            ]  # 說寫在 4 處，就要說得出是哪 4 處
             out.append(
-                f"   指的是 {'、'.join(q['what'][:4])}" + (f" 等 {len(q['ents'])} 個" if len(q["ents"]) > 4 else "")
+                f"   指的是 {'、'.join(W)}"
+                + (f"，還有 {'、'.join(rest[:12])}" + (f" 等 {len(rest)} 個" if len(rest) > 12 else "") if rest else "")
             )
         elif q.get("box"):
             out.append(f"   位置 {','.join(f'{v:g}' for v in q['box'])}@{short(q['sheet'])}")

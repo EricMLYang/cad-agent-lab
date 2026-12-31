@@ -295,7 +295,7 @@ class Domain:
         return (
             f"{q['name']}{'（' + q['by'] + '，' + str(q['date']) + '）' if q.get('by') else ''}{' ' + at if at else ''}，{q.get('read', '')} 讀的"
             if q
-            else f"{'這個案子自己定的' if str(x.get('pack', '')).startswith('case:') else '本 repo 的做法'}{'，' + at if at else ''}"
+            else f"{'這個案子自己定的' if str(x.get('pack', '')).startswith('case:') else '這套工具自己訂的，不是規定'}{'，' + at if at else ''}"
             if x.get("source") == "self"
             else "**沒有出處**"
         )

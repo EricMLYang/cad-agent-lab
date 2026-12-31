@@ -47,7 +47,9 @@ def missing(host, name, path):
         if q.suffix.lower() in (".dwg", ".dxf") and q.stem.lower() == want
     ]
     return f"外部參照 {name}（{path or '沒寫路徑'}）**不在圖旁邊，讀不到**。" + (
-        f"{near[0].relative_to(here).as_posix()} 同名，是它的話放到圖旁邊" if near else "請給圖的人一起傳來"
+        f"{near[0].relative_to(here).as_posix()} 同名，是它的話放到圖旁邊"
+        if near
+        else "把那個檔放到圖旁邊，沒有的話請給圖的人傳來"
     )
 
 

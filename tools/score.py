@@ -9,6 +9,7 @@
 
 兩個人各畫一次，編號、圖層、排版都不會一樣，所以比的是圖上寫的字：每個數字、誰的什麼是多少、有哪些小圖。
 2000 和 2.00、11.97 和 11.970、1/400 和 0.25% 算一樣。同一份檔改出來的，另外照編號一個一個物件比。
+線只比題目給了坐標的（中心線、地界、池子的框），差 2 公分以上就說，圖層叫什麼不管。
 
 評分基準寫在答案旁邊的 case.toml，不寫就照這樣：
     [score]
@@ -18,7 +19,7 @@
     free = []        # 本來就可以不一樣的，寫名字、數字或編號：["放流井底", "1.5 m", "#2D7"]
     by = ["usd", "turns", "sec"]     # 都過了的，照順序比哪一個省
 
-**跟答案不一樣，不等於錯**：同一題可以有好幾種對的畫法。線畫在哪裡，只有同一份檔改出來的才比得出來。"""
+**跟答案不一樣，不等於錯**：同一題可以有好幾種對的畫法。各畫各的，其他的線要自己看。"""
 
 import argparse, difflib, json, re, sys
 from bisect import bisect_left
@@ -324,23 +325,39 @@ KIND = "尺寸 表格 標註 說明".split()
 as_num = lambda n: (n["k"], n["v"])
 
 
+def pairs(t):
+    """連著寫的兩個數字，都可能是一個坐標。1,234.5 是一個數字還是兩個看不出來，兩種都算。"""
+    out = []
+    for s in {t, re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", t)}:
+        v = [float(x) for x in re.findall(r"[-+]?\d+(?:\.\d+)?", s)]
+        out += zip(v, v[1:])
+    return out
+
+
 def given(need):
-    """題目給了哪些數字、寫了哪些字：需求資料夾裡讀得到字的檔都算。"""
+    """題目給了哪些數字、寫了哪些字、哪些可能是坐標：需求資料夾裡讀得到字的檔都算。
+    可能的坐標是 (一對一對的, 同一行兩個對角拼出來的框角)。真的是不是，看答案有沒有線照著畫。"""
     from ledger import pages
 
     L, said, lost, need = [], [], [], Path(need)
+    xy, box = set(), set()
     for f in sorted(need.rglob("*")) if need.is_dir() else [need]:
         if f.suffix.lower() not in (".md", ".csv", ".txt", ".docx", ".xlsx", ".pdf") or f.name.startswith(("~", ".")):
             continue
         try:
+            ends = []  # E 寫一行、N 寫下一行的
             for _, t in pages(f):
+                xy |= set(q := pairs(t))
+                box |= {(a[0], b[1]) for a in q[:12] for b in q[:12] if a != b}
+                ends += [q[0][0], q[-1][1]] if q else re.findall(r"[-+]?\d+(?:\.\d+)?", t)
                 t = t.replace(",", " , ") if f.suffix.lower() == ".csv" else t
                 # 沒寫單位的，照字面或公尺
                 L += [(k, v[:2] if v[0][2] == "*" else v) for k, v, _ in nums(t, every=True)]
                 said.append(tight(t))
+            xy |= {(float(a), float(b)) for a, b in zip(ends, ends[1:])}
         except Exception as e:  # 壞掉的、有密碼的、這台電腦讀不了的
             lost.append(f"題目 {f.name} 讀不了：{str(e)[:80]}")
-    return Pool(L), " ".join(said), lost
+    return Pool(L), " ".join(said), lost, (xy, box)
 
 
 def called(n):
@@ -416,8 +433,9 @@ def compare(A, B, need=None, rule=None, K=None):
     """A 是答案、B 是結果。回傳少了什麼、哪裡不一樣、多了什麼；數字一樣的只算一個。
     need 是 given() 的結果；K 是 kin() 的結果，同一份檔改出來的才有。"""
     rule = RULE | (rule or {})
-    P, said, lost = need or (None, "", [])
+    P, said, lost, near = need or (None, "", [], None)
     edit = bool(K and K["old"])
+    lines = staked(A, B, near) if not K else (0, K["lines"])
     free = [tight(x) for x in map(str, rule["free"])]
     let = [n[:2] for x in map(str, rule["free"]) if not re.fullmatch(r"\s*#[\w.|]+\s*", x) for n in nums(x, every=True)]
     ok = lambda name, n: (
@@ -483,7 +501,8 @@ def compare(A, B, need=None, rule=None, K=None):
         "given": [len(must) - len(gone), len(must)],
         "own": [len(every) - len(must) - (len(miss) - len(gone)), len(every) - len(must)],
         "differ": [{"name": k, "a": a, "b": b, "given": known(a)} for a, b, k in pairs],
-        "lines": [q for q in K["lines"] if not let_go(q)] if K else [],
+        "lines": [q for q in lines[1] if not let_go(q)],
+        "staked": lines[0],
         "looks": K["looks"] if K else [],
         "note": dict(K["note"]) if K else {},
         "miss": sorted((q for q in miss if not q["told"]), key=lambda q: (not q["given"], KIND.index(q["in"]))),
@@ -733,6 +752,92 @@ def _kin(K, f, RA, RB, x, one, two):
         put(K["looks"], "自己加" if one else "多了", zh(r), (), [r["handle"]])
 
 
+# ---------------- 各畫各的：題目給了坐標的線，要畫在那裡 ----------------
+NEAR = 0.02  # 公尺。差這麼多以內，算同一個位置
+
+
+def chains(path):
+    """一份圖的線，一條一條：[(圖層, 編號, 線段 n×4)]，公尺。圖塊裡面的也算，編號是最外面那一個。"""
+    import numpy as np
+    import xrefs
+    from flat import flat
+
+    d, k, out = xrefs.open_ref(Path(path)), Reader(path, quiet=True).k, []
+    for l, L in flat(d, d.modelspace()).seg.items():
+        for S, h in L:
+            S = S[np.hypot(S[:, 2] - S[:, 0], S[:, 3] - S[:, 1]) > 0]
+            cut = np.flatnonzero(np.abs(S[1:, :2] - S[:-1, 2:]).max(1) > 1e-9 * (1 + np.abs(S[1:, :2]).max(1))) + 1
+            out += [(l, h, q * k) for q in np.split(S, cut) if len(q)]
+    return out
+
+
+def drawn(S):
+    """一份圖的每一條線：[(檔, 圖層, 編號, 線段)]。好幾個結果共用一份答案，只算一次。"""
+    if "drawn" not in S:
+        S["drawn"] = [(f, *c) for f, p in S["by"].items() for c in chains(p)]
+    return S["drawn"]
+
+
+def staked(A, B, near):
+    """答案照題目的坐標畫的線，結果是不是也在那裡；圖層、編號不管。near 是 given() 的坐標。回傳 (幾條, 對不上的)。
+    看的是轉折點：牆開了一個口、線拆成好幾段都沒關係，轉折點跑掉才算。"""
+    import numpy as np
+    import shapely
+    from base_diff import rest, size
+    from scipy.spatial import cKDTree
+
+    L = drawn(A) if near and near[0] else []
+    if not L:
+        return 0, []
+    P, X = (np.array(sorted(q), float).reshape(-1, 2) for q in near)
+    P = np.vstack([P, P[:, ::-1]])  # N 寫在 E 前面的
+    dot, corner = cKDTree(P), cKDTree(np.vstack([P, X]))
+    given = lambda tree, V: tree.query(V)[0] < 0.006
+    cut = lambda S, T: rest(S, np.zeros(len(S)), T, np.zeros(len(T)), NEAR)[0]  # S 裡 T 沒有蓋到的
+    row = lambda S: shapely.linestrings(S.reshape(-1, 2, 2))
+    tips = [given(corner, np.array(q)) for q in ([c[3][0, :2] for c in L], [c[3][-1, 2:] for c in L])]
+    n, bad, seen, T, tree = 0, [], set(), None, None
+    for i in np.flatnonzero(tips[0] & tips[1]):
+        f, layer, h, S = L[i]
+        V = np.vstack([S[:1, :2], S[:, 2:]])
+        u, w = S[:-1, 2:] - S[:-1, :2], S[1:, 2:] - S[1:, :2]
+        turn = np.abs(u[:, 0] * w[:, 1] - u[:, 1] * w[:, 0]) > 1e-4 * size(S[:-1]) * size(S[1:])
+        C = np.unique(np.round(V[np.r_[True, turn, True]], 3), axis=0)  # 直線中間的點不用題目給
+        box = len(C) == 4 and len({*C[:, 0]}) == len({*C[:, 1]}) == 2
+        if len(C) < 2 or tuple(C.ravel()) in seen or not given(corner if box else dot, C).all():
+            continue
+        seen.add(tuple(C.ravel()))
+        n += 1
+        if T is None:
+            T = drawn(B)
+            SB = np.concatenate([c[3] for c in T]) if T else np.zeros((0, 4))
+            who = np.repeat(np.arange(len(T)), [len(c[3]) for c in T])
+            tree = shapely.STRtree(row(SB))
+        left = cut(S, SB)
+        shut, all_ = np.allclose(V[0], V[-1]), size(S).sum()
+        V = V[:-1] if shut else V
+        # 一個點兩邊的線都對不上，才是這個點跑掉；線的兩頭只有一邊
+        side = (np.hypot(*(V[:, None] - left.reshape(-1, 2)[None]).T) <= NEAR).sum(0)
+        ends = np.array([not shut and j in (0, len(V) - 1) for j in range(len(V))])
+        off = np.flatnonzero(side >= np.where(ends, 1, 2))
+        if not len(off) and size(left).sum() <= 0.1 * all_:
+            continue
+        at = V[off[0]] if len(off) else left[np.argmax(size(left))].reshape(2, 2).mean(0)
+        near_ = np.unique(who[tree.query(row(S), predicate="dwithin", distance=NEAR)[1]])
+        part = {j: size(cut(S, T[j][3])).sum() for j in near_}
+        j = min(part, key=part.get, default=None)  # 結果裡是哪一條畫歪了：重疊最多的那條；沒有重疊就不猜
+        twin = T[j] if j is not None and part[j] < 0.9 * all_ else None
+        far_ = max((shapely.distance(row(twin[3]), shapely.Point(p)).min() for p in V[off]), default=0) if twin else 0
+        say = f"{len(V)} 點有 {len(off)} 點對不上" if len(off) else f"有 {size(left).sum():.1f} m 沒有畫到"
+        say += f"，最遠差 {far_:.2f} m" if far_ > NEAR else "" if twin else "，結果那裡沒有線"
+        to = twin[0] if twin else next(iter(B["by"]))
+        bad.append({"how": "線的位置不一樣", "say": f"線（{layer}），題目給了坐標：{say}", "n": 1, "file": f, "to": to})
+        bad[-1] |= {"a": [f"#{h}"], "b": [f"#{twin[2]}"] if twin else []}
+        k = [Reader(q["by"][g], quiet=True).k for q, g in ((A, f), (B, to))]
+        bad[-1]["at"] = tuple(tuple(float(x) / z for x in at) for z in k)
+    return n, bad
+
+
 # ---------------- 過不過、哪一個省 ----------------
 COST = {"usd": "費用", "turns": "來回", "sec": "時間", "tokens": "token"}
 
@@ -781,6 +886,7 @@ def judge(r, rule, own=(), chk=None):
         L.append((None, "答案沒有改到數字，只比了線"))
     n = len(r["differ"]) + len(r["lines"])
     line = f"，線、編號不一樣 {len(r['lines'])} 處" if r["how"] in ("改圖", "同一份檔") else ""
+    line = f"；題目給了坐標的線 {r['staked']} 條，位置不一樣 {len(r['lines'])} 條" if r["staked"] else line
     L.append((n <= rule["differ"], f"同一個東西、數字不一樣 {len(r['differ'])} 處{line}" + (f"，最多 {rule['differ']:g} 處" if rule["differ"] or n else "")))  # fmt: skip
     if r["figs"]["all"]:
         lost = r["figs"]["miss"]
@@ -884,7 +990,8 @@ def marked(r):
             have[k] = put("不一樣", d["name"], (a["file"], a["id"], None), (b["file"], b["id"], None), say, more)
     for q in r["lines"]:
         t = f"，共 {q['n']} 個" if q["n"] > 1 else ""
-        a, b = ((q["file"], q[k][0], p) if q[k] else None for k, p in zip("ab", q["at"]))
+        F = q["file"], q.get("to", q["file"])
+        a, b = ((g, q[k][0], p) if q[k] else None for g, k, p in zip(F, "ab", q["at"]))
         put(q["how"] or ("不一樣" if q["say"].startswith("字") else "線不一樣"), q["say"] + t, a, b)
     for q in r["miss"]:
         if q["given"]:
@@ -946,7 +1053,12 @@ def talk(r, most=12, every=False):
     side += [f"{'、'.join(r['split'])} 兩邊各編各的代號，不是同一個東西，沒有比"] if r["split"] else []
     if side:
         out += ["", "也不一樣，但不算錯：", *(f"  {x}" if x.startswith("  ") else f"  - {x}" for x in side)]
-    skip = [] if r["how"] in ("改圖", "同一份檔") else ["線畫在哪裡、長什麼樣：兩份圖不是同一份檔改出來的，只比得出寫的字，**線要自己看**"]  # fmt: skip
+    some = (
+        f"只比了題目給了坐標的 {r['staked']} 條，其他的"
+        if r["staked"]
+        else "兩份圖不是同一份檔改出來的，只比得出寫的字，"
+    )
+    skip = [] if r["how"] in ("改圖", "同一份檔") else [f"線畫在哪裡、長什麼樣：{some}**線要自己看**"]
     skip += r["skip"] + ([] if r["checked"] else ["沒有跑查錯"])
     out += ["", "沒有比的：", *(f"  - {x}" for x in skip[: most if every else 8])] if skip else []
     out += [f"  - …還有 {len(skip) - 8} 件，加 --all 看全部"] if len(skip) > 8 and not every else []

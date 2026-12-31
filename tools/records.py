@@ -126,7 +126,7 @@ def sniff(b, name="這個檔"):
     if b[:4] == b"PK\x03\x04":
         raise Bad(f"{name} 是壓縮檔，先解開")
     if b[:18] != b"AutoCAD Binary DXF" and not re.search(rb"(?m)^[ \t]*0[ \t]*\r?\n[ \t]*SECTION", b[:200_000]):
-        raise Bad(f"{name} 不是 DXF，也不是 DWG")
+        raise Bad(f"{name} 不是 DXF，也不是 DWG，或是檔案壞了。在 AutoCAD 打開、另存一份再試；打不開就請對方重傳")
     if not b[-200:].rstrip(b"\r\n \t\x00\x1a").endswith(b"EOF"):
         raise Bad(f"{name} 不完整，檔尾少了結束記號，多半是傳到一半斷掉。請對方重傳，或在 AutoCAD 重新另存")
 

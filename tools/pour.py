@@ -1935,8 +1935,11 @@ def place(q):
     return f"{short(q['sheet'])}{' 第 ' + q['no'] + ' 項' if q['no'] else ''}"
 
 
+UNSAID = "**圖上沒看到有寫**"  # verify.design 靠這一句認
+
+
 def gap(f):
-    return f"**{place(f['off'])}寫的是 {f['off']['off']}，對不上**" if f.get("off") else "**圖上沒提**"
+    return f"**{place(f['off'])}寫的是 {f['off']['off']}，對不上**" if f.get("off") else UNSAID
 
 
 def report(t):
@@ -1955,8 +1958,19 @@ def report(t):
         )
         for f in new
     ]
-    miss = [f"{a}（{b}）" for a, b in W.lack if a != "外水位"]
-    out += [(None, f"放水少了圖上的數字：{'；'.join(miss)}")] if miss else []
+    no, used = {}, []  # 圖上少了什麼：[所以沒有算什麼]；拿手冊的數字頂著用的。每一個的出處看 cad.py pour
+    for a, b in W.lack:
+        if a != "外水位" and re.search("沒有[算比]", b):
+            no.setdefault(a, []).append(re.sub("沒有[算比]", "", b))
+        elif a != "外水位":
+            used.append(a + b.split("，")[0])
+    if no:
+        n = sum(map(len, no.values()))
+        out.append(
+            (None, f"放水有 {n} 樣沒算到：" + "；".join(f"{'、'.join(L)}（圖上沒看到{a}）" for a, L in no.items()))
+        )
+    if used:
+        out.append((None, f"放水用了圖上沒寫的數字：{'、'.join(used)}。出處看 python cad.py pour"))
     out += [
         (
             None,

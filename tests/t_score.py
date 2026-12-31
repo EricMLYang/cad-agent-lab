@@ -87,6 +87,39 @@ f = changed(C2 / "gpt63/output.dxf", lambda d: d.entitydb["1D2"].dxf.__setattr__
 q = one(A, f, need=str(C2 / "input"))
 say([(d["name"], d["a"]["raw"], d["b"]["raw"], d["b"]["id"]) for d in q["differ"]] == [("0k+040 溝底", "12.220", "12.280", "#1D2")] and q["pass"] is False, "各畫各的，表格裡打錯一個高程要指得出來", (q["differ"], q["judge"]))  # fmt: skip
 
+# ---- 各畫各的：題目給了坐標的線，要畫在那裡。圖層、編號不一樣沒關係 ----
+P2, P3 = (C3 / f"{n}/output.dxf" for n in ("opus56", "gpt63"))
+q = {d["name"]: (d["staked"], d["lines"]) for d in D}
+say(q["opus56_r2"] == q["gpt63"] == (1, []), "別人畫的兩份，中心線都照測量坐標：不報", q)
+q = go(P2, P3, C3 / "opus56_r2")
+say(all(d["staked"] == 3 and not d["lines"] for d in q), "滯洪池的地界、平台、池框都對：牆上開的入水口不算畫歪", [(d["name"], d["staked"], d["lines"]) for d in q])  # fmt: skip
+road = lambda d: next(e for e in d.modelspace().query("LWPOLYLINE") if e.dxf.layer == "C-CNTR" and len(e) == 11)
+
+
+def drift(d):
+    """中心線的一個轉折點，往旁邊挪半公尺。"""
+    v = list((p := road(d)).get_points())
+    p.set_points([*v[:4], (v[4][0] + 0.15, v[4][1] - 0.48, *v[4][2:]), *v[5:]])
+
+
+f = changed(C2 / "gpt63/output.dxf", drift, "中心線畫歪.dxf")
+q = one(A, f)
+say(len(q["lines"]) == 1 and "11 點有 1 點對不上，最遠差 0.50 m" in q["lines"][0]["say"] and q["pass"] is False, "中心線一個點畫歪半公尺，要報", q["lines"])  # fmt: skip
+t = "\n".join(score.talk(q | {"page": None}))
+say("只比了題目給了坐標的 1 條" in t and "線要自己看" in t, "要說只比了哪幾條線", t[-400:])
+q = one(A, changed(C2 / "gpt63/output.dxf", lambda d: road(d).explode(), "中心線炸開.dxf"))
+say(not q["lines"], "同一條線炸成一段一段，不算畫歪", q["lines"])
+q = one(A, changed(C2 / "gpt63/output.dxf", lambda d: d.modelspace().delete_entity(road(d)), "沒有中心線.dxf"))
+say(len(q["lines"]) == 1 and "結果那裡沒有線" in q["lines"][0]["say"], "中心線沒畫，要報", q["lines"])
+S = T / "給坐標"
+(S / "需求").mkdir(parents=True)
+shutil.copy(A, S / "答案.dxf")
+rows = [x.split(",") for x in (C2 / "input/survey.csv").read_text(encoding="utf-8").split()]
+(S / "需求/坐標.csv").write_text("\n".join(f"{x[2]},{x[1]}" for x in rows), encoding="utf-8")
+(S / "case.toml").write_text('[score]\nfree = ["C-CNTR"]\n', encoding="utf-8")
+q = one(S / "答案.dxf", f)
+say(q["staked"] == 1 and not q["lines"], "北坐標寫在前面也認得；圖層寫進 free 就放過", (q["staked"], q["lines"]))
+
 # ---- 同一份檔改出來的：線、標註、外觀、圖號 ----
 line = lambda d: next(e for e in d.modelspace() if e.dxftype() == "LWPOLYLINE" and len(e) > 3)
 text = lambda d: next(e for e in d.modelspace() if e.dxftype() == "TEXT" and "箱涵入口" in e.dxf.text)

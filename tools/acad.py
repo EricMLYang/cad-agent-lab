@@ -280,12 +280,15 @@ def waiting(path):
     )
 
 
-def after_review(path, r):
-    """審圖頁做好，順便把同一份結果寫給他的 AutoCAD，不用再查一次。回傳跳得過去的有幾個地方；沒寫就是 None。"""
+def after_review(path, r, mine=False):
+    """審圖頁做好，順便把同一份結果寫給他的 AutoCAD，不用再查一次。回傳跳得過去的有幾個地方；沒寫就是 None。
+    mine：畫圖的人自己拖進來的，跟他那一頁一樣，設計的事不列。"""
     from read import Reader
 
     if waiting(path):
         return None
+    if mine:
+        r = {**r, **{k: [x for x in r[k] if not x.get("design")] for k in ("fix", "look")}}
     L, _ = checked(path, Reader(path, quiet=True), r=r)
     write(path, "CHECK", f"{Path(path).name} 查到的", L)
     return sum(len(x[2]) for x in L)
@@ -305,6 +308,8 @@ def checked(path, R, need=None, r=None):
     out = []
     for name, L in (("要改", r["fix"]), ("看一下", r["look"])):
         for x in L:
+            if x.get("aside"):  # 送件要附的、沒有算到的：圖上沒有地方可以跳
+                continue
             P = points(R, x["say"]) if "處：(" in x["say"] else spots(R, aimed(R, x["say"]))
             P = P or quoted(R, x["say"])
             more = f"（一共 {len(P)} 個地方，只帶前 {MOST} 個）" if len(P) > MOST else ""

@@ -79,10 +79,11 @@ v = verify.run(f)
 L = acad.beside(f, ".agent").read_text(encoding="ascii").splitlines()
 number = lambda L: sorted({int(m[1]) for l in L if (m := re.match(r"\((\d+) ", l))})
 items = number(L[2:])
+left = sorted(x["n"] for k in ("fix", "look") for x in v[k] if not x.get("aside"))
 say(
-    c == 0 and L[0].startswith('("CADAGENT" 1 "CHECK"') and len(items) == len(v["fix"]) + len(v["look"]),
-    "check 說幾項，清單就幾項",
-    (c, o[:200], len(items)),
+    c == 0 and L[0].startswith('("CADAGENT" 1 "CHECK"') and items == left and left,
+    "check 說要看哪幾項，清單就是哪幾項，號碼一樣；提醒和說過不改的不在裡面",
+    (c, o[:200], items, left),
 )
 g = T / "拖進來/基地排水.dxf"  # 繪圖員手上只有圖和底圖，沒有題目、沒有需求
 g.parent.mkdir()
@@ -134,7 +135,11 @@ say(
     hit[:1],
 )
 c, o = cli(f, "--json")
-say(re.match(r"(要改|看一下) 1　", json.loads(o[o.index("{") :])["items"][0]["say"]), "加 --json 給程式讀", o[:200])
+say(
+    re.match(rf"(要改|看一下) {left[0]}　", json.loads(o[o.index("{") :])["items"][0]["say"]),
+    "加 --json 給程式讀",
+    o[:200],
+)
 
 
 # ── 改好的：每一種都改一個 ──
@@ -371,7 +376,7 @@ else:
 b = acad.beside(f, ".picked")
 b.write_text(
     f"CADPICK 1 2 0 20261230.21024\nSHEET Model\nVIEW 100 200 180 260\nSAY {acad.enc('溝底改 22.70')}\n{text} TEXT\nFFFFF LINE\n"
-    f"CADPICK 1 0 1 20261230.2105\nSHEET {acad.enc('D-02 排水縱斷面圖')}\nVIEW 0 0 210 148\nITEM 2\nSAY {acad.enc('業主要求的，不改')}\n",
+    f"CADPICK 1 0 1 20261230.2105\nSHEET {acad.enc('D-02 排水縱斷面圖')}\nVIEW 0 0 210 148\nITEM {left[0]}\nSAY {acad.enc('業主要求的，不改')}\n",
     encoding="ascii",
 )
 c, o = cli(f, "--picked")
@@ -387,7 +392,7 @@ say(
     "他選的、說的都讀得到；圖裡沒有的、還沒存檔的說出來",
     (c, o),
 )
-say("要改 2" in o or "看一下 2" in o, "對清單第 2 項說的話，附上那一項是什麼", o)
+say(f"要改 {left[0]}" in o or f"看一下 {left[0]}" in o, "對清單某一項說的話，附上那一項是什麼", o)
 Q = Reader(f, quiet=True)
 say(
     Q.place("選的")["rows"][0]["handle"] == text and Q.place("畫面")["sheet"]["name"].startswith("D-02"),

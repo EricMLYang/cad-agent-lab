@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import domain
+import domain, outfit
 import dxf_diff as dd
 import graft
 from graft import KEY, alike, forget, own
@@ -37,6 +37,8 @@ class Vault:
         self.asked = Path(folder)
         self.dir = domain.home(folder)  # 圖放在案子的子資料夾裡，也存在同一個案子的版本
         self.store = self.dir / (ALT if (self.dir / ALT).is_dir() else ".git")
+        if not shutil.which("git"):  # 只看圖的人不需要它：審圖頁接得住這個 Stop，照樣做得出來
+            raise Stop(f"沒有 git，存不了版本、改不了圖。{outfit.how('git')}")
         if self.store.name == ALT:
             return
         q = subprocess.run(["git", "-C", str(self.dir), "rev-parse", "--show-toplevel"], capture_output=True)
@@ -1544,7 +1546,8 @@ def trial(q, argv):
     if q.json:
         print(back(o.getvalue()).rstrip())
     elif r != 2:
-        print(f"**試改，{p.name} 沒有動。真的改會這樣：**\n" + back(o.getvalue()).rstrip())
+        would = re.sub(r"(?<!會)存成 v(?=\d)", "會存成 v", back(o.getvalue()).rstrip())  # 還沒有存，不要說存了
+        print(f"**試改，{p.name} 沒有動，也沒有多存一版。真的改會這樣：**\n" + would)
         print("把對照圖和上面這幾件給他看，他點頭以後，拿掉 --try 再跑一次就是真的改。")
     return r
 

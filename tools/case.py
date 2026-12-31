@@ -111,17 +111,18 @@ def doctor():
     from importlib.metadata import PackageNotFoundError
 
     L = [
+        (True, "這份工具", outfit.edition() or "看不出是哪一版"),
         (
             sys.version_info >= (3, 12),
             "Python",
             platform.python_version() + ("" if sys.version_info >= (3, 12) else "，要 3.12 以上"),
-        )
+        ),
     ]
     for p, why in NEED.items():
         try:
             L.append((True, p, md.version(p)))
         except PackageNotFoundError:
-            L.append((False, p, f"沒裝。{why}"))
+            L.append((False, p, f"沒裝。{why}。在這個資料夾跑 uv sync"))
     for n, (cmd, why, *_) in outfit.GET.items():
         v = outfit.works(n)
         no = f"{'有裝但跑不起來' if shutil.which(cmd) else '沒有'}。{why}。{outfit.how(n)}"
@@ -152,7 +153,7 @@ def doctor():
                 "真的 CAD",
                 "、".join(f"{'AutoCAD' if k == 'autocad' else 'OpenCAD Studio'}（{x}）" for k, x in E)
                 if E
-                else "沒有。圖要拿給有 AutoCAD 的人開一次才知道"
+                else "這台電腦上沒找到 AutoCAD。不影響看圖、查錯；開檔會不會跳錯誤，要有 AutoCAD 的人開一次才知道"
                 + ("。python cad.py real --get 可以下載免費的 OpenCAD Studio" if outfit.MAC else ""),
             )
         )
@@ -184,9 +185,9 @@ def doctor():
 
 
 NEXT = "\n**裝好了。** 接下來：" + (
-    "把一張圖（DXF、DWG）拖到「審圖.cmd」上面放開，十幾秒後瀏覽器會打開審圖頁。"
+    "把一張圖（DXF、DWG）拖到「審圖.cmd」上面放開，十幾秒後瀏覽器會打開審圖頁。手上沒有圖，雙擊「審圖.cmd」再按 Enter，會用附的範例。"
     if os.name == "nt"
-    else "雙擊「審圖.command」，再把一張圖（DXF、DWG）拖進去，按 Enter。"
+    else "雙擊「審圖（Mac）.command」，再把一張圖（DXF、DWG）拖進去，按 Enter。手上沒有圖，直接按 Enter，會用附的範例。"
 )
 
 
@@ -212,8 +213,8 @@ def main_doctor(argv=None):
             if all(o for o, *_ in L)
             else "「缺」的少了也能做事，只是那一項不行。"
             if all(o is not False for o, *_ in L)
-            else "「不行」的要先裝好：在這個資料夾跑 uv sync"
+            else "「不行」的要先補好，怎麼補寫在後面。"
         )
         if a.get and all(o is not False for o, *_ in L):
-            print(NEXT)
+            print("\n裝好了。\n" if os.environ.get("CAD_DROP") else NEXT)  # 雙擊 審圖.cmd 順便裝的，下面馬上就請他拖圖
     return int(any(o is False for o, *_ in L))
