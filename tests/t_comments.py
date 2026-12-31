@@ -457,7 +457,7 @@ if exe:  # 清單在 CAD 裡真的走一次：一條一條跳、回一句，圖�
     [shutil.copy(p, Q4) for p in (*D4.glob("*.d[xw][fg]"), D4 / "output.agent", acad.LSP)]
     go = ["AIN"] * 9 + ["AIL", "3", "AIR", "外水位用 22.90 再算一次"]
     o = realcad.play(exe, Q4, [f"OPEN {Q4 / 'output.dxf'}", f'(load "{(Q4 / acad.LSP.name).as_posix()}")', *go, f"SAVEAS {Q4 / '存.dxf'}"])  # fmt: skip
-    at = [int(x) for x in re.findall(r"^\[(\d+)/9\] 第 \d 條", o, re.M)]
+    at = [int(x) for x in re.findall(r"^\[(\d+)/9\] \S+第 \d+ 條：", o, re.M)]  # 條號照人編：「王委員第 1 條」
     t("範例：真的 CAD 裡 AIN 一條一條走，每一條都印得出來", at[:9] == [*range(1, 10)] and "陰井 B2 溝底高程請改為 22.70" in o, o[-900:])  # fmt: skip
     shutil.copy(Q4 / "output.picked", fig.with_suffix(".picked"))
     p4 = acad.picked(fig)
