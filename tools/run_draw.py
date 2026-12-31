@@ -17,6 +17,7 @@ EXAM = {
     "run_draw",
     "run_edit",
     "run_review",
+    "score",
     "tech_check",
 }  # 出題和跑題用的，不給考生
 TOOLS = tuple(sorted(p.stem for p in (R / "tools").glob("*.py") if p.stem not in EXAM))

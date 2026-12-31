@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = ROOT / "docs/agent"
-ORDER = "看圖 查錯 改圖 畫新圖 底圖 審查意見 AutoCAD 給人審 換agent審 版本和交件 查規定 接手 補正 維護".split()
+ORDER = "看圖 查錯 改圖 畫新圖 底圖 審查意見 AutoCAD 給人審 換agent審 比答案 版本和交件 查規定 接手 補正 維護".split()
 HELP = ("補正", "維護")  # 不是使用者會叫你做的事，另外列
 FIELD = {"他會說": "say", "先跑": "run", "也用到": "also", "試到哪裡": "tried", "小心": "care"}
 TOP = """讀、查、改、畫 DWG 和 DXF，也收審查意見、寫回覆表。土木、水利、水保、建築的圖都讀得動，全部在這台電腦上跑，不用 AutoCAD。
