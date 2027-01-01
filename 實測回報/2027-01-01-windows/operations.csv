@@ -1,0 +1,17 @@
+﻿測項,指令,結束碼,秒,實測結果
+doctor,doctor,0,2.28,環境辨識成功
+map,map,0,1.5,中文含空格的 DWG 讀取成功
+find,find,0,1.69,標註與投影共命中 4 處，不代表管數
+what,what,0,2.66,定位指定文字成功
+diff,diff,0,1.74,新增 96，原有 322 未變
+same,diff,0,1.55,同檔無差異
+check,check,1,5.51,找到 2 類圖面問題
+pour,pour,0,1.89,缺高程資料，未執行計算
+review,review,0,8.68,產生單頁 HTML
+preview,preview,0,8.6,產生 PNG 和 PDF
+sample,check,1,10.33,範例預埋錯誤找到 8/10
+dwg,dwg,0,2.05,匯入成功，有樣式和尺寸關聯警告
+export,dwg,0,2.67,LibreDWG 回讀 532 個物件一致
+edit,edit,0,13.12,指定文字上移 1 公分，另存版本
+verify,diff,0,1.8,只改 1 個，其餘 417 個未變
+look,look,0,3.04,產生全圖 PNG
