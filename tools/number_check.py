@@ -240,11 +240,53 @@ def finder(items, at):
 
 def as_drawn(t, m):
     """手打的尺寸 t 跟量到的 m 一不一樣：公尺、公分、公釐都算。"""
-    return any(same(n, m * u) for n in re.findall(N, nfkc(t)) for u in (1, 1000, 100, 0.01, 0.001))
+    return any(same(n, m * u) for n in figures(nfkc(t)) for u in (1, 1000, 100, 0.01, 0.001))
+
+
+LEAST = rf"(?:[≥≧>]=?|不(?:得)?[小少]於|至少|最小|\bMIN\.?)\s*[:：]?\s*({N})|({N})\s*(?:mm|cm|m|公[釐分尺])?\s*\(?\s*(?:MIN\b|以上|最小)"
+MOST = rf"(?:[≤≦<]=?|不(?:得)?[大多]於|不(?:得)?超過|至多|最大|\bMAX\.?)\s*[:：]?\s*({N})|({N})\s*(?:mm|cm|m|公[釐分尺])?\s*\(?\s*(?:MAX\b|以下|以內|最大)"
+
+
+def within(t, m, k, fixed=False):
+    """「≥60」「60 以上」「MAX.30」只說界線，不是說它就是這麼長：量到的在界線的那一邊就對。不是這種寫法是 None。
+    k 是圖的 1 公尺幾個單位。界線不會剛好等於量到的，單位要另外猜：有一個單位讓兩邊差不多大（三倍以內）就照它比，沒有就寬一點，哪個單位成立都算對。"""
+    way, hit = next(((w, x) for w, p in ((1, LEAST), (-1, MOST)) if (x := re.search(p, t, re.I))), (0, None))
+    if not hit:
+        return None
+    n = val(hit[1] or hit[2])
+    L = [m * u for u in ({1} if fixed else {1, 1 / k, 100 / k, 1000 / k})]
+    L = [v for v in L if n and 1 / 3 <= v / n <= 3] or L
+    return any(way * (v - n) >= -1e-6 for v in L)
+
+
+def figures(t):
+    """尺寸的字裡面，是尺寸的那幾個數字。「A1 W=1.000 m」的 1 是橋台的名字，不算。"""
+    return re.findall(rf"(?<![A-Za-z\d.,]){N}", t) or re.findall(N, t)
+
+
+def scaled(off):
+    """好幾個不一樣長的尺寸，手打的跟量到的都差同一個倍數：那一塊是照別的比例畫的，不是每一個都打錯。
+    回傳 ([(倍數, 哪幾個)], 剩下的)。差不到一成的不算，那比較像真的打錯。"""
+    G, rest = [], []
+    for q in off:
+        _, t, m, _, ns = q
+        r = val(ns[0]) / m if len(ns) == 1 and m else 0
+        loose = ulp(ns[0]) / 2 / max(val(ns[0]), 1e-9) + 0.001  # 印的字只到小數幾位，倍數也就只準到這裡
+        g = r and abs(r - 1) > 0.1 and next((g for g in G if g[0] == q[0] and abs(r / g[1] - 1) <= loose + g[2]), None)
+        if g:
+            g[3].append(q)
+        elif r and abs(r - 1) > 0.1:
+            G.append((q[0], r, loose, [q]))
+        else:
+            rest.append(q)
+    same_ = [(r, L) for _, r, _, L in G if len({val(q[4][0]) for q in L}) > 1]
+    used = {id(q) for _, L in same_ for q in L}
+    return same_, [q for q in off if id(q) not in used]
 
 
 def typed_dims(S, T, count):
     """尺寸的數字是手打的，跟量到的不一樣。"""
+    off = []  # [(哪一張, 手打的字, 量到的, 物件, 裡面的數字)]
     loose = {}  # 寫了不按比例的小圖：{哪一張: [(手打的字, 量到的, 差幾倍, 物件)]}
     for where, e in S.dims:
         t = nfkc(fast_plain_mtext(e.dxf.get("text", "")))
@@ -265,8 +307,19 @@ def typed_dims(S, T, count):
                 loose.setdefault(where, []).append((t, m, val(ns[0]) / m, e, None))
             continue  # 圖名寫了 N.T.S.，量出來的長度本來就不算數。沒有對過，照樣標橘色
         count.hit("手打的尺寸", e.dxf.handle)
-        if not as_drawn(t, m):
-            yield f"尺寸寫 {t}，實際量是 {m:.4g}（{S.on(e.dxf.defpoint, e.dxf.layer) if where == 'Model' else where}，物件 #{e.dxf.handle}）"
+        ok = within(t, m, S.k or 1, times(e) != 1) if len(figures(t)) == 1 else None
+        if not (as_drawn(t, m) if ok is None else ok):
+            off.append((where, t, m, e, figures(t)))
+    on = lambda w, e: S.on(e.dxf.defpoint, e.dxf.layer) if w == "Model" else w
+    some, off = scaled(off)
+    for r, L in some:
+        count.odd.append(
+            f"有 {len(L)} 個手打的尺寸，都是量到的 {r:.3g} 倍，看起來那一塊是照別的比例畫的，沒有當成錯；應該照實際大小畫的話就是畫錯了："
+            + "、".join(f"寫 {t}、畫的是 {m:.4g}（{on(w, e)}，#{e.dxf.handle}）" for w, t, m, e, _ in L[:4])
+            + "…" * (len(L) > 4)
+        )
+    for w, t, m, e, _ in off:
+        yield f"尺寸寫 {t}，實際量是 {m:.4g}（{on(w, e)}，物件 #{e.dxf.handle}）"
     for (
         L
     ) in loose.values():  # 說是不按比例，其實多半還是照比例畫的：同一張圖差不多倍數都一樣，只有幾個不一樣，那幾個要看
@@ -1252,6 +1305,8 @@ HIGH = {
     "井底": r"(?:陰)?井底高?",
     "底高": r"(?<![況有進出入流])(?:設計)?(?:溝|渠|管)底高?|(?<![\u4e00-\u9fff])底高",
 }
+
+ANY = re.compile("|".join([*HIGH.values(), "底高"]))  # 圖上連一個都沒有，points() 就一定是空的，不用讀
 
 
 def mid(e, s):

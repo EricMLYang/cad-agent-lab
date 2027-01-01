@@ -82,6 +82,8 @@ SAFE = {
     "pixel_size",
     "text_width",
     "text_height",
+    "count_boundary_points",
+    "image_def_reactor_handle",
 }  # 換算方式不同、或不影響畫面的
 
 
@@ -282,8 +284,18 @@ def facts(e):
     return x
 
 
-def compare(a, b, limit=12):
-    """a 是原檔，b 是讀回來的。用物件編號對，回傳 (不同的地方, 物件數)。讀回來沒寫的，原值是 0 或規定的預設值才算一樣。"""
+# LibreDWG 會把圖層的這幾個色號讀成別的。2027-01-02 做 255 個圖層，一個一色，同一份 DWG 給 ACadSharp 和 OpenCAD Studio 讀都對，只有它錯這五個
+MISREAD = {(38, 178), (76, 176), (127, 174), (165, 172), (255, 5)}
+
+
+def solid(e):
+    """實體的幾何資料，新的是位元組、舊的是字。"""
+    return bytes(e.sab) if e.sab else " ".join(" ".join(e.sat).split())
+
+
+def compare(a, b, limit=12, libre=False):
+    """a 是原檔，b 是讀回來的。用物件編號對，回傳 (不同的地方, 物件數)。讀回來沒寫的，原值是 0 或規定的預設值才算一樣。
+    libre：b 是 LibreDWG 讀的，它自己會讀錯的不算我們寫錯。"""
     out = Counter()
     ex = {}
     n = 0
@@ -305,6 +317,14 @@ def compare(a, b, limit=12):
         for k in {*A, *O} - SAFE:
             dv = e.dxf.dxf_default_value(k) if e.dxf.is_supported(k) else None
             x, y = val(A.get(k, dv), k), val(O.get(k, dv), k)
+            if k == "color" and A.get("true_color") is not None and A["true_color"] == O.get("true_color"):
+                continue  # 有真彩色時，色號只是備用
+            if k in ("uid", "flags") and hasattr(e, "sab"):
+                continue  # 實體的識別碼，不是形狀；形狀在下面比
+            if k == "align_point":  # 一個字在 DWG 裡只有一個高程，跟插入點共用；靠左下的字，對齊點沒有用
+                if not any(v.get(c) for v in (A, O) for c in ("halign", "valign")):
+                    continue
+                x, y = (v and (*v[:2], 0.0) for v in (x, y))
             if k == "line_spacing_factor":
                 x, y = (v or 1.0 for v in (x, y))  # 沒寫就是 1.0
             if k == "flags" and t == "SPLINE":
@@ -313,6 +333,8 @@ def compare(a, b, limit=12):
                 x, y = (None if v == 0x20000FF else v for v in (x, y))  # 完全不透明，跟沒寫一樣
             if not same(x, y) and not (k not in O and zero(x)):
                 add(f"{t} 的 {k} 變了", h, x, y)
+        if hasattr(e, "sab") and (p := solid(e)) != (q := solid(o)) and (type(p) is type(q) or not (p and q)):
+            add(f"{t} 的形狀資料變了", h)
         X, Y = facts(e), facts(o)
         for k in X:
             if not same(X[k], Y.get(k)):
@@ -332,6 +354,8 @@ def compare(a, b, limit=12):
                 x, y = (color(x), color(y)) if p.startswith("dimclr") else (val(x, p), val(y, p))
                 if p == "dimtxsty":
                     x, y = ((v or "Standard").lower() for v in (x, y))  # 沒寫字型就是 Standard
+                if libre and name == "layers" and p == "color" and (abs(x), abs(y)) in MISREAD:
+                    continue
                 if p == "color" and P.get("true_color") is not None and P["true_color"] == Q.get("true_color"):
                     continue  # 有真彩色時，色號只是備用
                 if not same(x, y) and not (p not in Q and zero(x)) and not (p == "plot" and {x, y} == {None, 1}):
@@ -479,7 +503,7 @@ def to_dwg(src, out):
         if not libre(out, back):
             convert(out, back)
             who = f"ACadSharp 自己（{'LibreDWG 讀不出來' if shutil.which('dwg2dxf') else '沒裝 LibreDWG'}，比較不保險）"
-        return changed, *compare(doc, read(back)), who
+        return changed, *compare(doc, read(back), libre=who == "LibreDWG"), who
 
 
 def to_dxf(src, out):

@@ -1,9 +1,10 @@
 """用真的 CAD 開圖：打不打得開、有沒有錯、存一次掉了什麼、參照找不找得到、印出來字有沒有疊在一起。自己算得再準，也代替不了真的開一次。
-用法：python cad.py real 圖.dxf [--out 資料夾] [--json]      --which 看這台電腦有哪些 CAD；--get 下載免費的 OpenCAD Studio 到 .cad/，下載一次就好（只有 Apple 晶片的 Mac 核對過）
+用法：python cad.py real 圖.dxf [--out 資料夾] [--wait 秒] [--json]      --which 看這台電腦有哪些 CAD；--get 下載免費的 OpenCAD Studio 到 .cad/，下載一次就好（只有 Apple 晶片的 Mac 核對過）
 有 --out 就留下真的印出來的 PDF（AutoCAD 還會留下整串訊息）。CAD 自己找（repo 的 .cad/、裝好的 App），要指定就設環境變數 CAD_ENGINE。圖和參照先複製到暫存資料夾再開，原檔不動；macOS 上還會斷網，也讀不到你的個人資料夾。
-試過的只有 OpenCAD Studio 2026.53（GPL-3.0，另外執行，不跟這個 repo 綁在一起）。Windows 的 AutoCAD 照官方說明寫好了，還沒有人試過，第一次跑請加 --out，看那份 txt 停在哪一步。OpenCAD 沒問題，不等於 AutoCAD 沒問題，報告裡會寫是哪一套開的。"""
+整條跑完過的只有 OpenCAD Studio 2026.53（GPL-3.0，另外執行，不跟這個 repo 綁在一起）。Windows 的 AutoCAD LT 2026 在 2027-01-01、02 試過：開圖、檢查、另存、出圖都動了，出完圖卻退不出來。退不出來的那一行拿掉了，還沒有人重測過整條；有 AutoCAD 的電腦跑 python tests/run.py realcad 就會真的開一次。
+等太久會把它關掉，說停在哪一步，訊息照樣留下來。OpenCAD 沒問題，不等於 AutoCAD 沒問題，報告裡會寫是哪一套開的。"""
 
-import argparse, glob, hashlib, json, os, platform, re, shutil, subprocess, sys, tempfile, time
+import argparse, contextlib, glob, hashlib, json, os, platform, re, shutil, signal, subprocess, sys, tempfile, time
 from datetime import date
 from html import unescape
 from pathlib import Path
@@ -211,13 +212,17 @@ def opencad(exe, f, work):
         o.close()
 
 
-# ── AutoCAD（沒有人試過） ──
+# ── AutoCAD（2027-01 有人在 LT 2026 試過，改過之後還沒有人跑完整條） ──
 STEPS = ("open", "audit", "again", "print", "end")
+DOING = dict(zip(STEPS, ("開圖", "檢查", "另存", "出圖", "收尾")))
+WAIT = 600  # 最多等幾秒，圖大就用 --wait 加
+CODE = "mbcs" if os.name == "nt" else "utf-8"  # 指令檔只能用這台電腦的字碼
 
 
 def script(work):
     """給 accoreconsole 的指令檔。每一步前面印一個記號，跑到哪裡斷掉看得出來。
-    照 Autodesk 的說明：這裡不能用 ActiveX（vla-…），會跳對話框的指令要用「-」開頭的那種；-EXPORT 可以一次把全部圖紙印成一個 PDF。"""
+    照 Autodesk 的說明：這裡不能用 ActiveX（vla-…），會跳對話框的指令要用「-」開頭的那種；-EXPORT 可以一次把全部圖紙印成一個 PDF。
+    出完圖不要等 CMDACTIVE 變成 0：它是好幾個狀態加起來的，4 是「正在跑指令檔」，從指令檔裡看永遠等不到 0。以前在這裡一直空按 Enter，每按一次就重複上一個指令，跑不完。"""
     at = lambda k: f'(princ "\\n<<{k}>> ") (princ (getvar "DWGNAME")) (princ)'
     path = lambda n: (work / n).as_posix()
     return "\n".join(
@@ -232,7 +237,6 @@ def script(work):
             at("print"),
             '(setvar "TILEMODE" 0)',
             f'(command "_.-EXPORT" "_P" "_A" "{path("print.pdf")}")',
-            '(while (> (getvar "CMDACTIVE") 0) (command ""))',
             at("end"),
             "_.QUIT",
             "_Y",
@@ -241,72 +245,165 @@ def script(work):
     )
 
 
-def heard(text, name):
-    """讀 accoreconsole 印出來的字：走到哪一步、檢查結果、少哪些字型。"""
+def decoded(b):
+    """accoreconsole 印的多半是 UTF-16。中文多的時候裡面的 0 不多，照比例猜會猜錯，所以看自己印的「<<」是哪一種寫法。"""
+    i = b.find("<<".encode("utf-16-le"))
+    if i >= 0 or b.count(0) > len(b) // 4:
+        return b[max(i, 0) % 2 :].decode("utf-16-le", "replace")
+    try:
+        return b.decode()
+    except UnicodeDecodeError:
+        return b.decode(CODE, "replace")
+
+
+def audited(text):
+    """AUDIT 的結果：(那一行原文, 幾個錯)，還沒檢查完是 None。
+    AutoCAD 照它安裝的語言印，沒有英文語言包的電腦，叫它用英文也沒用。所以認不得字的時候看數字：檢查和另存之間，最後一行剛好有兩個整數的，就是「找到幾個、修正幾個」。
+    我們只看不改，修正的一定是 0，大的那個就是錯誤數。這個讀法是照英文的格式推的，還沒有拿真的中文輸出對過，所以把原文也留著。"""
+    body, done, _ = text.rpartition("<<audit>>")[2].partition("<<again>>")
+    if m := re.search(r"Total errors found (\d+).*", body):
+        return m[0].strip(), int(m[1])
+    L = [(l.strip(), re.findall(r"\d+", re.sub(r"(?<=\d),(?=\d{3})", "", l))) for l in body.splitlines()[1:]]
+    L = [(l, max(map(int, n))) for l, n in L if len(n) == 2]
+    return L[-1] if L and done else None
+
+
+def heard(text, name, code=0, wait=WAIT):
+    """讀 accoreconsole 印出來的字：走到哪一步、檢查結果、少哪些字型。code 是結束碼，等太久被我們關掉的是 None。"""
     done = [k for k in STEPS if f"<<{k}>>" in text]
-    m = re.search(r"Total errors found (\d+)", text)
-    shut = [l.strip() for l in text.splitlines() if re.search(r"error:|Unknown command|Invalid|cannot|Unable", l, re.I)]
+    a = audited(text)
+    shut = [
+        l.strip()
+        for l in text.splitlines()
+        if re.search(r"error:|Unknown command|Invalid|cannot|Unable|錯誤[:：]|未知的指令|無效|無法", l, re.I)
+    ]
     right = bool(re.search(rf"<<open>>\s*{re.escape(name)}", text, re.I))
     r = {
         "opened": right,
         "errors": [],
         "warnings": [],
-        "fonts_missing": sorted(set(re.findall(r"Substituting \[.*?\] for \[(.*?)\]", text))),
+        "audit": a and a[0],
+        "fonts_missing": sorted(  # 「拿 [甲] 代替 [乙]」，少的是後面那個
+            {
+                m[2]
+                for l in text.splitlines()
+                if (m := re.fullmatch(r"[^\[\]]*\[([^\[\]]+\.\w{3})\][^\[\]]*\[([^\[\]]+)\][^\[\]]*", l))
+            }
+        ),
     }
     if not right:
         r["errors"].append(
             f"{name} 沒有打開"
             + ("。說明書只寫 /i 收 DWG，先用 python cad.py dwg 轉成 DWG 再試" if name.lower().endswith(".dxf") else "")
         )
-    elif not m:
+    elif a is None:
         r["errors"].append("看不到 AUDIT 的結果")
-    elif m[1] != "0":
-        r["errors"].append(m[0])
+    elif a[1]:
+        r["errors"].append(f"AUDIT 找到 {a[1]:,} 個錯（原文：{a[0]}）")
     if done != list(STEPS):
-        r["errors"].append(f"只做到「{done[-1] if done else '沒有開始'}」就停了")
+        at = f"「{DOING[done[-1]]}」（{done[-1]}）" if done else "「沒有開始」"
+        r["errors"].append(
+            f"等了 {wait:g} 秒還沒做完，停在{at}，已經把它關掉。圖很大的話加 --wait {max(1800, int(wait) * 3)} 再試"
+            if code is None
+            else f"只做到{at}就停了，結束碼 {code}"
+        )
+        r["tail"] = [l.strip()[:200] for l in text.splitlines() if l.strip()][-8:]
+    elif code is None:
+        shut.insert(0, "每一步都做完了，但它沒有自己結束，等 30 秒後把它關掉")
     r["warnings"] = shut[:8]
     return r
 
 
-def autocad(exe, f, work):
-    """Windows 的 accoreconsole：跑一個指令檔，檢查、另存、全部圖紙印成一個 PDF。整串輸出留在 accoreconsole.txt。"""
-    code, here = "mbcs" if os.name == "nt" else "utf-8", work
-    try:
-        script(work).encode(code)
-    except UnicodeEncodeError:  # 指令檔只能用這台電腦的字碼；路徑有寫不進去的字，就到全英文的地方跑，做完再搬回來
-        here = Path(tempfile.mkdtemp(prefix="cad_", dir=os.environ.get("PUBLIC")))
-    s = here / "go.scr"
-    s.write_bytes(script(here).encode(code))
+def stop(p):
+    """把它和它開的程式一起關掉。只關我們自己開的這一個，不碰使用者正在用的 AutoCAD。"""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        p.wait(30)
+
+
+def shell(cmd, here, log, wait, rest=30):
+    """跑到它自己結束，或等到時間到。印的字直接寫進檔案，中途關掉也留得下來。
+    回傳 (結束碼，被我們關掉的是 None, {哪一步: 第幾秒開始})。收尾之後再等 rest 秒，還不結束就關掉。"""
+    t, at = time.time(), {}
+    with open(log, "wb") as f:
+        p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, cwd=here, start_new_session=os.name != "nt")
+        try:
+            while True:
+                over = p.poll() is not None
+                now, x = round(time.time() - t, 1), decoded(Path(log).read_bytes())
+                [at.setdefault(k, now) for k in STEPS if f"<<{k}>>" in x]
+                if over or now > wait or now - at.get("end", now) > rest:
+                    return p.returncode if over else None, at
+                time.sleep(0.2)
+        finally:
+            if p.poll() is None:
+                stop(p)
+
+
+def desk(work):
+    """在哪裡跑。指令檔只能用這台電腦的字碼，路徑有寫不進去的字，就換一個路徑寫得進去、也准我們寫檔的地方，做完再搬回來。"""
+
+    def fits(d):
+        try:
+            return bool(script(d).encode(CODE))
+        except UnicodeEncodeError:
+            return False
+
+    if fits(work):
+        return work
+    env = os.environ.get
+    for d in (
+        tempfile.gettempdir(),
+        env("PUBLIC"),
+        env("ProgramData"),
+        env("SystemDrive") and env("SystemDrive") + "\\",
+    ):
+        if d and fits(Path(d)):
+            with contextlib.suppress(OSError):  # 公司的電腦常常不准寫公用資料夾，換下一個
+                return Path(tempfile.mkdtemp(prefix="cad_", dir=d))
+    raise NoCad(
+        "AutoCAD 的指令檔寫不進這台電腦的暫存資料夾名稱，也找不到別的地方可以放。先把環境變數 TEMP 改到全英文、寫得進去的資料夾再跑"
+    )
+
+
+def autocad(exe, f, work, wait=WAIT):
+    """Windows 的 accoreconsole：跑一個指令檔，檢查、另存、全部圖紙印成一個 PDF。整串輸出留在 accoreconsole.txt，等太久關掉的也有。"""
+    here = desk(work)
+    s, raw = here / "go.scr", work / "accoreconsole.raw"
+    s.write_bytes(script(here).encode(CODE))
     t = time.time()
     try:
-        q = subprocess.run(
-            [str(exe), "/i", str(f), "/s", str(s), "/l", "en-US"], capture_output=True, timeout=600, cwd=here
-        )
+        code, at = shell([str(exe), "/i", str(f), "/s", str(s), "/l", "en-US"], here, raw, wait)
     finally:
         if here != work:
-            [shutil.move(x, work / x.name) for x in here.iterdir()]
-            here.rmdir()
-    b = q.stdout
-    text = b.decode("utf-16-le", "ignore") if b.count(0) > len(b) // 4 else b.decode(errors="ignore")
+            for x in list(here.iterdir()):
+                with contextlib.suppress(OSError):  # 剛關掉的程式偶爾還佔著檔
+                    shutil.move(x, work / x.name)
+            shutil.rmtree(here, ignore_errors=True)
+    text = decoded(raw.read_bytes())
     (work / "accoreconsole.txt").write_text(text, encoding="utf-8")
+    end = [*at.values(), round(time.time() - t, 1)]
     r = {
-        "engine": f"{exe.parent.name}（accoreconsole，這條路還沒有人試過）",
+        "engine": f"{exe.parent.name}（accoreconsole）",
         "fence": False,
-        "open_sec": round(time.time() - t, 2),
+        "open_sec": at.get("audit", end[-1]),
+        "steps": {DOING[k]: round(b - a, 1) for k, a, b in zip(at, [0, *end[1:]], end[1:])},
         "xrefs": [],
-        **heard(text, f.name),
+        **heard(text, f.name, code, wait),
         "log": work / "accoreconsole.txt",
-        "again": work / "again.dxf" if (work / "again.dxf").exists() else None,
+        "again": work / "again.dxf" if "print" in at and (work / "again.dxf").exists() else None,
     }
-    if (work / "print.pdf").exists():
-        import ezdxf
+    if "again" in at and not r["again"]:
+        r["save_error"] = "沒有另存出 DXF"
+    if "end" in at and (work / "print.pdf").exists():  # 沒做到收尾的，那份 PDF 可能只寫了一半
+        import handoff_check
 
         r["pdf"] = work / "print.pdf"
-        r["pages"] = (
-            [n for n in ezdxf.readfile(f).layout_names_in_taborder() if n != "Model"]
-            if f.suffix.lower() == ".dxf"
-            else []
-        )
+        r["pages"] = [n for n in handoff_check.read(f).layout_names_in_taborder() if n != "Model"]
     else:
         r["plot_error"] = "沒有印出 PDF"
     return r
@@ -445,8 +542,14 @@ def printed(pages, f, ours):
     return out
 
 
-def run(path, out=None, engine=None):
-    """開一次，回傳整理好的結果（寫成 JSON 也讀得回來）。"""
+def leaves(pdf):
+    """這份 PDF 有幾頁。"""
+    h = subprocess.run([outfit.pdftotext(), "-bbox", str(pdf), "-"], capture_output=True, check=True).stdout
+    return h.count(b"<page width=")
+
+
+def run(path, out=None, engine=None, wait=WAIT):
+    """開一次，回傳整理好的結果（寫成 JSON 也讀得回來）。wait 是 AutoCAD 最多等幾秒。"""
     f = Path(path).resolve()
     E = [engine] if engine else engines()
     if not E:
@@ -475,30 +578,27 @@ def run(path, out=None, engine=None):
                 k.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(p, k)
         kind, exe = E[0]
+        use = (lambda *a: autocad(*a, wait)) if kind == "autocad" else opencad
         r = {
             "file": f.name,
             "sha256": hashlib.sha256(f.read_bytes()).hexdigest(),
             "date": date.today().isoformat(),
             "autocad": kind == "autocad",
-            **(autocad if kind == "autocad" else opencad)(exe, g, W),
+            **use(exe, g, W),
         }
         again = r.pop("again", None)
         pdf = r.pop("pdf", None)
         log = r.pop("log", None)
         names = r.pop("pages", [])
-        if again and g.suffix == ".dxf":
+        if again:
             c = dxf_diff.compare(g, again)
-            r["lost"] = [
-                f"{c['where'].get(k, '')} {c['card'].get(k, k) if isinstance(c.get('card'), dict) else k}".strip()
-                for k in c["deleted"]
-            ]
-            r["altered"] = len(c["changed"])
-            r["alter_examples"] = (
-                [f"{k}：{v}"[:160] for k, v in list(c["changed"].items())[:5]]
-                if isinstance(c["changed"], dict)
-                else [str(v)[:160] for v in list(c["changed"])[:5]]
-            )
-        if g.suffix == ".dxf" and (P := pages.find(g)):  # 圖框在模型空間的，另外做一份排好圖紙的來印
+            lost = [f"{c['where'].get(k, '')} {c['say'].get(k, k)}".strip()[:160] for k in c["deleted"]]
+            moved = [f"{k}：{c['say'].get(k, v)}"[:160] for k, v in [*c["changed"].items()]]
+            if g.suffix == ".dxf":
+                r |= {"lost": lost, "altered": len(moved), "alter_examples": moved[:5]}
+            else:  # DWG 是拿我們讀到的，跟它讀到、存出來的比。不一樣可能是哪一邊讀錯，不是圖錯，所以只列出來、不判錯
+                r["read_apart"] = {"lost": len(lost), "altered": len(moved), "examples": [*lost[:3], *moved[:3]]}
+        if r.get("opened") and "tail" not in r and (P := pages.find(g)):  # 圖框在模型空間的，另外做一份排好圖紙的來印
             doc = handoff_check.read(g)
             for n in pages.lay_out(doc, g, P):  # 比例猜的那幾張，放一個不會印的點，才不會被當成沒人用的圖紙，再排一次
                 doc.paperspace(n).add_point((0, 0), dxfattribs={"layer": "Defpoints"})
@@ -508,11 +608,14 @@ def run(path, out=None, engine=None):
             [shutil.copy(p, to) for p in g.parent.iterdir() if p.is_file() and p != g and p.suffix in (".dwg", ".dxf")]
             g = to / "排成圖紙.dxf"
             doc.saveas(g)
-            q = (autocad if kind == "autocad" else opencad)(exe, g, to)
+            q = use(exe, g, to)
             pdf, names = q.get("pdf"), q.get("pages", [])
             r["plot_error"] = q.get("plot_error") or "；".join(q["errors"][:2]) or None
         L = [(n, pdf, i) for i, n in enumerate(names, 1) if n != "Model"] if pdf else []
-        if L and g.suffix == ".dxf":
+        if L and (k := leaves(pdf)) != len(names):
+            r["plot_error"] = f"印出 {k} 頁，圖紙有 {len(names)} 張，對不起來，沒有一張一張看"
+            L = []
+        if L:
             P = preview.render(g, W / "ours", 110)
             r["sheets"] = printed(L, g, dict(zip(pages.names(g), P)))
         if out:
@@ -557,7 +660,13 @@ def say(r):
         f"{r['file']}：用 {r['engine']} 開，{'打得開' if r.get('opened') else '打不開'}（{r.get('open_sec', 0)} 秒）"
         + ("" if r["autocad"] else "。這不是 AutoCAD")
     ]
-    L += [f"  錯誤：{e}" for e in r["errors"][:8]] or ["  檢查沒有錯誤"]
+    L += [f"  錯誤：{e}" for e in r["errors"][:8]] or [
+        "  檢查沒有錯誤" + (f"（原文：{r['audit']}）" if r.get("audit") else "")
+    ]
+    if r.get("tail"):
+        L += ["  它最後說的："] + [f"    {x}" for x in r["tail"]]
+    if r.get("steps"):
+        L.append("  每一步幾秒：" + "、".join(f"{k} {v:g}" for k, v in r["steps"].items()))
     L += [f"  警告：{e}" for e in r.get("warnings", [])[:5]]
     if r.get("xrefs"):
         bad = [x for x in r["xrefs"] if not x["ok"]]
@@ -573,6 +682,15 @@ def say(r):
                 if not r["lost"] and not r["altered"]
                 else f"掉了 {len(r['lost'])} 個，變了 {r['altered']} 個："
                 + "；".join([*r["lost"][:3], *r["alter_examples"][:3]])
+            )
+        )
+    if q := r.get("read_apart"):
+        L.append(
+            "  這份 DWG，我們讀到的跟它讀到的："
+            + (
+                "一樣"
+                if not q["lost"] + q["altered"]
+                else f"{q['lost'] + q['altered']} 個不一樣，可能是哪一邊讀錯，不算圖錯：" + "；".join(q["examples"])
             )
         )
     if r.get("fonts_missing"):
@@ -600,6 +718,7 @@ def main(argv=None):
     )
     a.add_argument("dxf", nargs="*", metavar="圖.dxf", help="可以一次給好幾個")
     a.add_argument("--out", metavar="資料夾", help="留下真的 CAD 印出來的 PDF 和訊息")
+    a.add_argument("--wait", type=float, default=WAIT, metavar="秒", help=f"AutoCAD 最多等幾秒，不寫是 {WAIT}")
     a.add_argument("--json", action="store_true", help="給程式讀的")
     a.add_argument("--which", action="store_true", help="只看這台電腦找得到哪些 CAD")
     a.add_argument(
@@ -629,7 +748,7 @@ def main(argv=None):
                 or "沒有找到"
             )
             return 0 if E else 1
-        R = [keep(run(p, a.out)) for p in a.dxf]
+        R = [keep(run(p, a.out, wait=a.wait)) for p in a.dxf]
     except (NoCad, subprocess.CalledProcessError) as e:
         print(f"{e}", file=sys.stderr)
         return 2

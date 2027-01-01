@@ -127,6 +127,47 @@ want(
 )
 
 
+# 只是讀法不同的，不能說成改過：LibreDWG 會把五個圖層色號讀錯、有真彩色時不理色號；一個字在 DWG 只有一個高程；實體的識別碼不是形狀
+# 2027-01-02 在 Windows 拿一份真的 DWG 試，說 55 個字、52 個 REGION、2 個圖層變了，AutoCAD 自己匯出卻都沒有變
+from ezdxf.acis import api as acis
+from ezdxf.render import forms
+
+
+def odd():
+    b = ezdxf.new("R2018", setup=True)
+    b.dimstyles.get("EZ_RADIUS_INSIDE").dxf.dimatfit = 3  # 這一個真的會掉，不是誤報，這裡不看它
+    m = b.modelspace()
+    [b.layers.add(f"L{i}", color=i) for i in range(1, 256)]
+    b.layers.get("L255").off()
+    m.add_line((0, 0), (5, 5), dxfattribs={"true_color": 0x123456, "color": 3})
+    for i, h in enumerate((0, 1, 2, 4)):  # 插入點有高程，對齊點寫 0：測量圖的高程字常常這樣
+        m.add_text(
+            f"{h}", height=2, dxfattribs={"insert": (20 * i, 7, 5.5), "halign": h, "align_point": (20 * i + 3, 8, 0)}
+        )
+    acis.export_dxf(m.add_region(), [acis.body_from_mesh(forms.cube())])
+    return b
+
+
+odd().saveas(T / "讀法.dxf")
+c, o = run(T / "讀法.dxf", T / "讀法.dwg")
+want("色號、真彩色、字的高程、REGION 的識別碼：只是讀法不同，不算變", c == 0 and "全部一樣" in o, o[-700:])
+b = odd()  # 真的變了的，每一種都還要說得出來
+b.layers.get("L30").color = 31
+b.layers.get("L38").color = 176  # 不是它會讀錯的那一種
+m = b.modelspace()
+m.query("LINE")[0].dxf.true_color = 0x123457
+t = m.query("TEXT")[1]
+t.dxf.align_point = t.dxf.align_point + ezdxf.math.Vec3(1, 0, 0)
+acis.export_dxf(m.query("REGION")[0], [acis.body_from_mesh(forms.cube().scale_uniform(2))])
+b.saveas(T / "真的變.dxf")
+L = " ".join(dwg.compare(dwg.read(T / "讀法.dxf"), dwg.read(T / "真的變.dxf"), libre=True)[0])
+want(
+    "真的變的照樣報：圖層色號兩個、真彩色、字的位置、REGION 的形狀",
+    all(k in L for k in ("2 個 layers 的 color", "LINE 的 true_color", "TEXT 的 align_point", "REGION 的形狀資料")),
+    L,
+)
+
+
 # 使用的人手上多半是 DWG：讀的指令直接吃得下，結果跟 DXF 一樣；要改的說清楚先轉檔
 import contextlib, io
 import cad, preview, verify

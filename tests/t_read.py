@@ -264,6 +264,17 @@ say(
     "寫集水井，也找得到陰井",
     R.find("集水井")["total"],
 )
+many = ezdxf.new("R2018", setup=True)
+many.blocks.new("陰井").add_circle((0, 0), 0.5)
+[many.modelspace().add_blockref("陰井", (3 * i, 0)) for i in range(950)]
+[many.modelspace().add_text("陰井", height=0.3, dxfattribs={"insert": (3 * i, 2)}) for i in range(30)]
+many.saveas(T / "很多.dxf")
+F = rd.Reader(T / "很多.dxf").find("陰井")
+say(
+    F["total"] == 980 and F["kinds"] == {"圖塊": 950, "字": 30} and len(F["hits"]) == 30,
+    "同一種圖塊插了九百多次，數量要全算，說出圖塊幾個、字幾個（以前數到 400 就停，也不說）",
+    (F["total"], F["kinds"]),
+)
 say(R.find("W1")["total"] == 1 and R.find("ｗ１")["total"] == 1, "全形半形、大小寫都一樣")
 F = R.find("陰井B9")
 say(not F["total"] and any("陰井" in q for q in F["like"]), "找不到就說最像的", F.get("like"))

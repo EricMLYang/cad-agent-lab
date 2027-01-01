@@ -1,7 +1,7 @@
 """口語交代：相對的（再低 5 公分）、不能動的（坡度不變）、搬東西、換一種、沒有代號的（二樓主臥的窗），還有先試改給人看。
 每一種都要：聽得懂的做對，不是這個意思的不亂動，守不住的會講。"""
 
-import contextlib, hashlib, io, json, os, shutil, sys, tempfile
+import contextlib, hashlib, io, json, os, re, shutil, sys, tempfile
 import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
@@ -209,7 +209,11 @@ try:
             here = str(f5.resolve())
             t(
                 "試改他的 DWG：路徑是他那個資料夾，照貼就能用",
-                (ledger.typable(here) in o and "\\u" not in o and o.count("private") <= 3 * here.count("private"))
+                (
+                    ledger.typable(here) in o
+                    and not re.search(r"\\u[0-9a-f]{4}", o)
+                    and o.count("private") <= 3 * here.count("private")
+                )
                 if not more
                 else str(f5.resolve().with_suffix(".dxf"))
                 in json.dumps(json.loads(o[o.index("{") :]), ensure_ascii=False).replace("\\\\", "\\"),  # noqa: E501

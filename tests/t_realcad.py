@@ -9,7 +9,8 @@ sys.path.insert(0, str(R / "tools"))
 T = Path(tempfile.mkdtemp()).resolve()
 import shutil, ezdxf, realcad as C, index, outfit
 
-mine = next((str(p) for k, p in C.engines() if k == "opencad"), None)
+ENG = C.engines()
+mine = next((str(p) for k, p in ENG if k == "opencad"), None)
 
 index.CACHE = T / "cache"
 r = []
@@ -47,8 +48,10 @@ say(
     and "layoutlist" not in s
     and "_.-EXPORT" in s
     and all(f"<<{k}>>" in s for k in C.STEPS)
+    and "CMDACTIVE" not in s
+    and "while" not in s
     and s.rstrip().endswith("_Y"),
-    "AutoCAD 的指令檔：沒有 ActiveX，每一步都有記號",
+    "AutoCAD 的指令檔：沒有 ActiveX，每一步都有記號，也不等 CMDACTIVE（從指令檔裡看永遠不是 0，會跑不完）",
     s,
 )
 log = lambda *k: "\n".join(
@@ -65,30 +68,155 @@ x = h("<<open>> Drawing1.dwg\n<<audit>> Drawing1.dwg\nTotal errors found 0 fixed
 say(not x["opened"] and "轉成 DWG" in x["errors"][0], "AutoCAD 的輸出：其實沒打開我們的檔，要說", x)
 x = h(log(*C.STEPS).replace("found 0", "found 3") + "\nSubstituting [simplex.shx] for [kaiu.shx].", "drawing.dxf")
 say("3" in x["errors"][0] and x["fonts_missing"] == ["kaiu.shx"], "AutoCAD 的輸出：錯誤數和少的字型", x)
+# 中文版的 AutoCAD：沒有英文語言包，叫它用英文也照樣印中文。下面的中文句子是自己編的，只用來試「不靠認字」，不是真的輸出
+zh = lambda a, b: "\n".join(
+    [
+        "<<open>> drawing.dwg",
+        "<<audit>> drawing.dwg",
+        "第 1 階段 已核查 400 個物件",
+        "第 2 階段 已核查 400 個物件",
+        f"核查到的錯誤總數 {a}，已修正 {b}",
+        "已刪除 0 個物件",
+        "<<again>> drawing.dwg",
+        "以 [simplex.shx] 取代 [chineset.shx]。",
+        "<<print>> drawing.dwg",
+        "<<end>> drawing.dwg",
+    ]
+)
+x, y = h(zh(0, 0), "drawing.dwg"), h(zh("1,010", 0), "drawing.dwg")
+say(
+    not x["errors"]
+    and "1,010 個錯" in y["errors"][0]
+    and "核查到的錯誤總數 1,010" in y["errors"][0]
+    and x["fonts_missing"] == ["chineset.shx"],
+    "AutoCAD 印中文：不認字也讀得出幾個錯，原文一起給",
+    (x, y),
+)
+x = h(zh(0, 0).split("核查到的")[0], "drawing.dwg")
+say("看不到 AUDIT 的結果" in x["errors"][0], "檢查做到一半就停：不能把「核查 400 個物件」當成結果", x)
+x = h(zh(0, 0).replace("已刪除", "; 錯誤: 引數類型\n已刪除"), "drawing.dwg")
+say(any("引數類型" in w for w in x["warnings"]) and not x["errors"], "中文的錯誤訊息列成警告", x)
+t = "中文說明很多的一段字，零很少" * 40 + zh(0, 0)
+say(
+    C.decoded(t.encode("utf-16-le")) == C.decoded(b"\n" + t.encode("utf-16-le")) == C.decoded(t.encode()) == t,
+    "訊息是 UTF-16、前面多一個位元組、或 UTF-8，都讀得對",
+    C.decoded(t.encode("utf-16-le"))[:60],
+)
 
-seen, was = {}, C.subprocess.run
+# 假的 accoreconsole：照指令檔說的地方放檔，照記號印字（UTF-16，中文）。FAKE 說它這次要怎麼出錯
+(T / "fake.py").write_text(
+    """import os, re, subprocess, sys, time
+from pathlib import Path
+b = Path(sys.argv[sys.argv.index("/s") + 1]).read_bytes()
+s = b.decode(os.environ["FAKE_CODE"]); how = os.environ["FAKE"]
+Path("跑的地方.txt").write_text(os.getcwd(), encoding="utf-8")
+def out(t): sys.stdout.buffer.write((t + "\\n").encode("utf-16-le")); sys.stdout.buffer.flush()
+for k in re.findall(r"<<(\\w+)>>", s):
+    out(f"<<{k}>> drawing.dxf")
+    if k == "audit": out("核查到的錯誤總數 0，已修正 0")
+    if k == "again": Path(re.search(r'DXFOUT" "(.*?)"', s)[1]).write_text("x")
+    if k == "print" and how == "卡在出圖":
+        c = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]); out(f"子程式 {c.pid}"); time.sleep(60)
+if how == "不肯結束": time.sleep(60)
+if how == "自己掛掉": sys.exit(5)
+""",
+    encoding="utf-8",
+)
+shell = C.shell
 
 
-def fake(cmd, **k):  # 假裝是 accoreconsole：記下在哪裡跑、指令檔寫了什麼，照指令檔說的地方放一個檔
-    b = Path(cmd[cmd.index("/s") + 1]).read_bytes()
-    seen.update(cwd=Path(k["cwd"]), text=b.decode("mbcs" if os.name == "nt" else "utf-8"))
-    (seen["cwd"] / "again.dxf").write_text("x")
-    return C.subprocess.CompletedProcess(cmd, 0, log(*C.STEPS).encode(), b"")
+def fake(how, work, wait=20, code=None, rest=1):
+    C.shell = lambda cmd, here, raw, w: shell([sys.executable, str(T / "fake.py"), *cmd[1:]], here, raw, w, rest)
+    was, C.CODE = C.CODE, code or C.CODE
+    os.environ |= {"FAKE": how, "FAKE_CODE": C.CODE}
+    try:
+        return C.autocad(T / "accoreconsole.exe", work / "drawing.dxf", work, wait)
+    finally:
+        C.shell, C.CODE = shell, was
 
 
-w = T / "技師ก的圖"  # 中文加泰文：不管這台 Windows 是哪一國的，總有一個字寫不進指令檔
-w.mkdir()
-C.subprocess.run = fake
-x = C.autocad(T / "accoreconsole.exe", w / "drawing.dxf", w)
-C.subprocess.run = was
+def alive(pid):
+    if os.name == "nt":
+        return str(pid) in C.subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True).stdout
+    return C.subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()[
+        :1
+    ] not in ("", "Z")
+
+
+def room(name):
+    (T / name).mkdir()
+    return T / name
+
+
+w = room("技師ก的圖")  # 中文加泰文：不管這台 Windows 是哪一國的，總有一個字寫不進指令檔
+at = tempfile.gettempdir
+# 公司的電腦常常不准寫公用資料夾（2027-01-01 在 Windows 遇到 WinError 5）：第一個寫不進去，就換下一個
+tempfile.gettempdir = lambda: str(T / "沒有這個資料夾")
+was = os.environ.get("PUBLIC")
+os.environ["PUBLIC"] = str(room("public"))
+x = fake("正常", w, code="cp950")
+os.environ["PUBLIC"] = str(T / "也沒有")
+try:
+    for k in ("ProgramData", "SystemDrive"):
+        os.environ["_" + k] = os.environ.pop(k, "")
+    y = C.NoCad("沒有說")
+    try:
+        fake("正常", room("技師ข的圖"), code="cp950")
+    except C.NoCad as e:
+        y = e
+finally:
+    for k in ("ProgramData", "SystemDrive"):
+        if v := os.environ.pop("_" + k):
+            os.environ[k] = v
+    tempfile.gettempdir = at
+    os.environ.pop("PUBLIC") if was is None else os.environ.update(PUBLIC=was)
+ran = (w / "跑的地方.txt").read_text(encoding="utf-8")
 say(
     not x["errors"]
     and x["again"] == w / "again.dxf"
+    and x["again"].is_file()
     and (w / "go.scr").is_file()
-    and seen["cwd"].as_posix() in seen["text"]
-    and (seen["cwd"] == w or not seen["cwd"].exists()),
-    "資料夾名稱有這台電腦寫不出來的字，AutoCAD 那一段也跑得動，結果還是放回原來的地方",
-    (x, seen),
+    and "public" in ran
+    and not Path(ran).exists()
+    and "TEMP" in str(y),
+    "資料夾名稱有這台電腦寫不出來的字：換到寫得進去的地方跑，結果放回原來的地方；都不行就說怎麼辦",
+    (x, ran, y),
+)
+x = fake("正常", room("一"))
+say(
+    not x["errors"] and x["audit"] and [*x["steps"]] == [*C.DOING.values()] and x["plot_error"],
+    "順利做完：說每一步幾秒；沒有印出 PDF 也要說",
+    x,
+)
+w = room("二")
+x = fake("卡在出圖", w, wait=8)  # GitHub 的 Windows 光開 Python 就可能要兩三秒
+o = (w / "accoreconsole.txt").read_text(encoding="utf-8")
+pid = int(o.partition("子程式 ")[2].split()[0]) if "子程式" in o else 0
+say(
+    "停在「出圖」" in x["errors"][-1]
+    and "--wait" in x["errors"][-1]
+    and "<<print>>" in o
+    and x["tail"]
+    and x["again"]
+    and "pdf" not in x
+    and pid
+    and not alive(pid),
+    "卡住了：時間到就關掉，連它開的子程式一起；說停在哪一步，印過的字都留著",
+    (x, pid and alive(pid)),
+)
+say(
+    "它最後說的" in C.say({"file": "圖", "autocad": True, **x})
+    and "出圖 " in C.say({"file": "圖", "autocad": True, **x}),
+    "卡住的報告看得到最後幾行和每一步的秒數",
+)
+x = fake("不肯結束", room("三"))
+say(not x["errors"] and "沒有自己結束" in x["warnings"][0], "都做完了卻不肯結束：關掉，結果照用，要說", x)
+x = fake("自己掛掉", room("四"))
+y = h(log("open"), "drawing.dxf", 5)
+say(
+    not x["errors"] and "結束碼 5" in y["errors"][-1] and "檢查" not in y["errors"][-1],
+    "做到一半自己停的：說結束碼",
+    (x, y),
 )
 box = lambda t, x, y: (t, (x, y, x + 10, y + 3))
 say(
@@ -135,6 +263,22 @@ if sys.platform == "darwin":  # 沙盒：工作資料夾是中文名也要寫得
     ok = subprocess.run([*k, "/usr/bin/touch", str(w / "裡面")], capture_output=True).returncode == 0
     no = subprocess.run([*k, "/usr/bin/touch", str(T / "外面")], capture_output=True).returncode != 0
     say(ok and no and not (T / "外面").exists(), "沙盒：中文資料夾裡面寫得進去，外面寫不進去", (ok, no))
+real = next((str(p) for k, p in ENG if k == "autocad"), None)
+if real and outfit.works(
+    "poppler"
+):  # 有 AutoCAD 的電腦：DXF 和 DWG 各真的開一次，走得完、讀得到檢查結果、另存沒掉東西、印得出來
+    import dwg
+
+    os.environ["CAD_ENGINE"] = real
+    for f in ("dxf", "dwg"):
+        w = room(f"真的_{f}")
+        shutil.copy(R / "cases/03_detention/opus56_r2/output.dxf", w / "圖.dxf")
+        if f == "dwg":
+            dwg.to_dwg(w / "圖.dxf", w / "圖.dwg")
+        g = C.run(w / f"圖.{f}", out=w, wait=240)
+        say(g["ok"] and len(g["sheets"]) == 6, f"真的 AutoCAD：{f.upper()} 走得完整條，六張都印得出來", C.say(g))
+else:
+    print("略過 真的用 AutoCAD 開一次（這台電腦沒有 AutoCAD）")
 if mine and outfit.works("poppler"):  # 真的開：一張好的，一張故意把字疊在一起的
     os.environ["CAD_ENGINE"] = mine
     from kit import Drawing
@@ -252,8 +396,13 @@ if mine and outfit.works("poppler"):  # 真的開：一張好的，一張故意�
     # 直接給 DWG：底圖要一起帶去；字典裡每個編號都要指得到東西，不然開得起來、卻不能另存成 DXF
     g = C.run(T / "寄回來_04/output.dwg")
     say(
-        g["ok"] and len(g["xrefs"]) == 3 and not g.get("save_error"),
-        "真的 CAD：直接給 DWG，三份底圖都找得到，也能另存成 DXF",
+        g["ok"]
+        and len(g["xrefs"]) == 3
+        and not g.get("save_error")
+        and len(g["sheets"]) == 5
+        and g["read_apart"]["lost"] == 0
+        and "我們讀到的跟它讀到的" in C.say(g),
+        "真的 CAD：直接給 DWG，三份底圖都找得到，也能另存成 DXF；每張印出來的也看，兩邊讀法不同只列出來、不算圖錯",
         C.say(g),
     )
 else:

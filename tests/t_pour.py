@@ -210,7 +210,22 @@ say(
 P = run("--try", "孔口=0.20")
 say(P.returncode == 2 and "看不懂" in P.stderr and "孔口直徑" in P.stderr, "名字打錯會說有哪些可以用", P.stderr)
 J = json.loads(run("--json").stdout)
-say(len(J["scenes"]) == 6 and all(c["facts"] for c in J["scenes"]), "--json 讀得回來，六種情況都有結果")
+say(J["ran"] and len(J["scenes"]) == 6 and all(c["facts"] for c in J["scenes"]), "--json 讀得回來，六種情況都有結果")
+# 一件都沒算，不能回 0：2027-01-01、02 兩次在 Windows 都遇到，照結束碼判斷的人會以為水走得過去
+none = lambda *a: subprocess.run(
+    [sys.executable, str(R / "cad.py"), "pour", str(T / "只有池底/圖.dxf"), *a], capture_output=True, text=True, cwd=T
+)
+P, J = none(), none("--json")
+J = J.returncode, json.loads(J.stdout)
+say(
+    P.returncode == J[0] == 1
+    and "放水沒有跑" in P.stdout
+    and J[1]["ran"] is False
+    and "有效面積" in J[1]["why"]
+    and run().returncode == 0,
+    "缺資料沒有算：結束碼 1，--json 也說沒有跑、為什麼；有算而且都過的還是 0",
+    (P.returncode, J, run().returncode),
+)
 
 # ---- 給網頁的那一包：網頁自己再算一次，要拿來對答案的值都在 ----
 v = pour.view(pour.trial(f4))

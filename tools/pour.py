@@ -2255,16 +2255,24 @@ def main(argv=None):
             return 2
         given[k] = float(v)
     t = trial(a.dxf, given, W)
+    ran = any(c["facts"] for c in t.scenes)
     print(
         json.dumps(
-            {"scenes": t.scenes, "lack": W.lack, "clash": [[k, dict(C)] for k, C in W.clash]},
+            {
+                "ran": ran,
+                **({} if ran else {"why": lost(W).replace("**", "")}),
+                "scenes": t.scenes,
+                "lack": W.lack,
+                "clash": [[k, dict(C)] for k, C in W.clash],
+            },
             ensure_ascii=False,
             indent=1,
         )
         if a.json
         else say(t)
     )
-    return 1 if any(f["ok"] is False and not f["told"] for c in t.scenes for f in c["facts"]) else 0
+    # 一件都沒算，不能回 0：照結束碼判斷的程式會當成水走得過去
+    return 1 if not ran or any(f["ok"] is False and not f["told"] for c in t.scenes for f in c["facts"]) else 0
 
 
 if __name__ == "__main__":

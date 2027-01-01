@@ -7,10 +7,10 @@
 哪一行的圖都一樣，不用設定。找到好幾個都像的，全部回傳，由問的人決定，這裡不猜。"""
 
 import math, re, unicodedata
-from pathlib import Path
 
 from han import trad
 
+BIG = 30e6  # 攤開成 DXF 比這大的檔，縱斷面和坐標表不逐個對
 TEXTS_ = ("TEXT", "MTEXT", "ATTRIB")
 FLAT = str.maketrans(
     {"，": "\ue000", "−": "-", "″": '"', "′": "'", "’": "'"} | dict.fromkeys("Φ⌀∅Øø", "φ")
@@ -598,9 +598,11 @@ def named(R):
     except Exception:  # 不是排水的圖，或數字讀不出來：沒有名字可以對，後面照字找
         pass
     try:
-        if Path(R.I.path).stat().st_size < 30e6:
-            import number_check as nc
+        import number_check as nc
 
+        # 整個檔要再讀一次，大圖要好幾秒：太大的不讀，圖上沒有寫高程的也不用讀
+        said = (t for (t,) in R.I.db.execute("select text from obj where text is not null"))
+        if R.m.get("plain", R.m["bytes"]) < BIG and any(nc.ANY.search(nc.nfkc(t)) for t in said):
             for (node, kind), L in nc.points(
                 nc.Sheet(R.I.path)
             ).items():  # 平面的引線、坐標表、縱斷面、詳圖，同一個點的同一個高程

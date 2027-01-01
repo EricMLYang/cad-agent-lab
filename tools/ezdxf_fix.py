@@ -69,6 +69,21 @@ npshapes.orient_paths = orient
 EVERYWHERE = (-math.inf, -math.inf, math.inf, math.inf)
 
 
+def union(B):
+    """好幾個外框合起來。一個都沒有是 None（什麼都不畫），有一個說不準就是說不準。"""
+    B = [b for b in B if b is not None]
+    return (min(b[0] for b in B), min(b[1] for b in B), max(b[2] for b in B), max(b[3] for b in B)) if B else None
+
+
+def content(doc, name):
+    """圖塊裡的東西最遠畫到哪，用圖塊自己的坐標。一個圖塊只算一次：插了幾千次的，不用每一次都拆開來量。"""
+    got = doc.__dict__.setdefault("_contents", {})
+    if name not in got:
+        got[name] = EVERYWHERE  # 圖塊裡又放了自己：說不準
+        got[name] = union(extent(x) for x in doc.blocks[name])
+    return got[name]
+
+
 def extent(e):
     """一個物件最遠畫到哪：(左, 下, 右, 上)，寧可大不要小。說不準的回整個平面，就是一定要畫。"""
     t = e.dxftype()
@@ -76,7 +91,26 @@ def extent(e):
         if t == "LINE":
             (a, b, _), (c, d, _) = e.dxf.start, e.dxf.end
             return min(a, c), min(b, d), max(a, c), max(b, d)
-        if t in ("TEXT", "MTEXT") and tuple(e.dxf.extrusion) == (0, 0, 1):
+        if t in ("CIRCLE", "ARC") and tuple(e.dxf.extrusion) == (0, 0, 1):
+            (x, y, _), r = e.dxf.center, 1.001 * abs(e.dxf.radius)  # 畫的時候是用曲線去湊的，會凸出去萬分之三
+            return x - r, y - r, x + r, y + r
+        if t == "LWPOLYLINE" and tuple(e.dxf.extrusion) == (0, 0, 1) and len(e):
+            P = np.array(e.get_points("xyseb"))
+            far = np.hypot(*(np.roll(P[:, :2], -1, 0) - P[:, :2]).T) * abs(P[:, 4]) / 2  # 弧最多鼓出去這麼遠
+            m = 1.001 * far.max() + max(e.dxf.get("const_width", 0), P[:, 2:4].max()) / 2
+            (x0, y0), (x1, y1) = P[:, :2].min(0) - m, P[:, :2].max(0) + m
+            return float(x0), float(y0), float(x1), float(y1)
+        if t == "INSERT" and e.mcount == 1 and e.dxf.name in e.doc.blocks:
+            b = content(e.doc, e.dxf.name)
+            if b and not all(map(math.isfinite, b)):
+                return EVERYWHERE
+            C = (
+                [(p.x, p.y) for p in e.matrix44().transform_vertices([(x, y, 0) for x in b[::2] for y in b[1::2]])]
+                if b
+                else []
+            )
+            return union([*((x, y, x, y) for x, y in C), *map(extent, e.attribs)]) or EVERYWHERE
+        if t in ("TEXT", "MTEXT", "ATTRIB") and tuple(e.dxf.extrusion) == (0, 0, 1):
             _, h, _, (x, y, w, k, _) = words(e)  # 字寬是用估的，所以四邊各放大一倍再多兩個字高
             r = 2 * math.hypot(w, k) + 2 * h
             return x - r, y - r, x + r, y + r

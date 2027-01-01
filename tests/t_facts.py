@@ -260,6 +260,56 @@ for t, L in SHAPE.items():
         if e.dxf.handle not in c["changed"] or not c["changed"][e.dxf.handle]:
             gap.append((t, name))
 say(not gap, f"頂點、邊界、引線內容、屬性、標註樣式這 {k} 種改法都報得出來", gap)
+
+
+# ---- 填充的邊界：寫法不同、形狀一樣的不算改 ----
+def hatch(*rings):
+    """每一圈是一串點（聚合線），或一串 ('線', 起, 迄)、('弧', 圓心, 半徑, 起始角, 結束角)。"""
+    e = ezdxf.new("R2018").modelspace().add_hatch(color=2)
+    for r in rings:
+        if isinstance(r[0][0], str):
+            p = e.paths.add_edge_path()
+            [p.add_line(*g[1:]) if g[0] == "線" else p.add_arc(*g[1:]) for g in r]
+        else:
+            e.paths.add_polyline_path(r, is_closed=True)
+    return facts.look(e)
+
+
+Q = [(2700000, 300), (2700100, 300), (2700100, 350), (2700000, 350)]  # 坐標很大也要對
+SEG = [("線", a, b) for a, b in zip(Q, Q[1:] + Q[:1])]
+HOLE = [(2700010, 310), (2700020, 310), (2700020, 320)]
+moon = [(0, 0, 1), (5000, 0, 0), (2500, -900, 0)]
+one = [hatch(r, HOLE) for r in (Q, Q + Q[:1], Q[2:] + Q[:2], Q[::-1], [Q[0], (2700040, 300), *Q[1:]], SEG, SEG[::-1])]
+two = [
+    hatch([(0, 0, 1), (5000, 0, 1)]),
+    hatch([("弧", (2500, 0), 2500, 0, 360)]),
+    hatch([("弧", (2500, 0), 2500, 30, 200), ("弧", (2500, 0), 2500, 200, 390)]),
+]
+three = [
+    hatch(moon),
+    hatch([("弧", (2500, 0), 2500, 180, 360), ("線", (5000, 0), (2500, -900)), ("線", (2500, -900), (0, 0))]),
+]
+wrong = [
+    (i, j, facts.differ(a, b))
+    for L in (one, two, three)
+    for i, a in enumerate(L)
+    for j, b in enumerate(L)
+    if facts.differ(a, b)
+]
+say(not wrong, "填充的邊界換起點、反過來走、頭尾重複、多切一刀、改用線和弧寫：形狀一樣就不算改", wrong[:2])
+far = [
+    hatch([(x + (0.01 if i == 2 else 0), y) for i, (x, y) in enumerate(Q[::-1])], HOLE),  # 一個角動了 1 公分
+    hatch([Q[0], Q[2], Q[1], Q[3]], HOLE),  # 四個角都在，連的順序不一樣
+    hatch(Q),  # 少一個洞
+    hatch(Q, [(x + 1, y) for x, y in HOLE]),
+]
+say(
+    all(facts.differ(one[0], b) for b in far)
+    and facts.differ(two[0], hatch([("弧", (2500, 0), 2500.5, 0, 360)]))
+    and facts.differ(two[0], hatch([("弧", (2500, 0), 2500, 0, 359)]))
+    and facts.differ(three[0], hatch([(0, 0, -1), *moon[1:]])),
+    "真的動過的照樣報：一個角、連的順序、少一個洞、洞移位、半徑、弧沒有繞滿、弧往另一邊鼓",
+)
 many = [v for v in c["changed"]]
 say(len(many) == 1, "改一個就報一個，不會連累別的", many)
 

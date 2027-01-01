@@ -923,6 +923,7 @@ def build(p, log=None):
             if f:
                 refs[str(f)] = [f.stat().st_mtime_ns, f.stat().st_size]
     db = named(p, sha, refs)
+    laps = [("讀檔", time.time())]
     if db.exists():
         return db, refs
     top = [u.key for u in D.units if u.sec == "ENTITIES" and u.kind not in ("SECTION", "ENDSEC")]
@@ -998,6 +999,7 @@ def build(p, log=None):
             take(R, np.concatenate(out) if out else np.zeros((0, 4)))
             X[name] = (f, where, ins, Q.meta)
     S = np.concatenate(S) if S else np.zeros((0, 4))
+    laps.append(("拆開圖塊", time.time()))
     tmp = db.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.unlink(missing_ok=True)
     c = sqlite3.connect(tmp)
@@ -1017,6 +1019,7 @@ def build(p, log=None):
         "file": p.name,
         "sha": sha,
         "bytes": p.stat().st_size,
+        "plain": len(D.data),  # 攤開成 DXF 有多大。DWG 是壓縮過的，10 MB 的攤開常常有三、四十 MB，多大算大檔要看這個
         "version": head.dxfversion,
         "insunits": head.header.get("$INSUNITS", 0),
         "layouts": [n for n in head.layout_names_in_taborder() if n != "Model"],
@@ -1039,8 +1042,10 @@ def build(p, log=None):
     c.executemany("insert into meta values(?, ?)", [(k, json.dumps(v, ensure_ascii=False)) for k, v in M.items()])
     c.commit()
     c.close()
+    laps.append(("寫索引", time.time()))
     I = Index(tmp, p, ro=False)
     extra = scan(I, rows, S, head)
+    laps.append(("認單位和圖框", time.time()))
     extra["seconds"] = round(time.time() - t0, 2)
     I.db.executemany(
         "insert or replace into meta values(?, ?)", [(k, json.dumps(v, ensure_ascii=False)) for k, v in extra.items()]
@@ -1049,7 +1054,11 @@ def build(p, log=None):
     I.db.close()
     settle(tmp, db)
     if log:
-        log(f"建好索引：{len(rows):,} 個物件、{len(S):,} 條線段，{extra['seconds']} 秒")
+        each = "、".join(f"{k} {b - a:.1f}" for (k, b), a in zip(laps, [t0, *(t for _, t in laps)]))
+        log(
+            f"建好索引：{len(rows):,} 個物件、{len(S):,} 條線段，{extra['seconds']} 秒"
+            + (f"（{each}）" if extra["seconds"] > 10 else "")  # 慢的時候才講慢在哪一段
+        )
     return db, refs
 
 
@@ -1131,6 +1140,7 @@ def patch(path, a, b, c):
                     big.write(S[r["a"] : r["a"] + r["n"]].tobytes())
         J.db.execute("update meta set v = ? where k = 'sha'", (json.dumps(sha),))
         J.db.execute("update meta set v = ? where k = 'bytes'", (json.dumps(p.stat().st_size),))
+        J.db.execute("update meta set v = ? where k = 'plain'", (json.dumps(len(b.data)),))
         J.db.commit()
         L = J.sql(f"select {', '.join(USED)} from obj order by id")
         for r in L:

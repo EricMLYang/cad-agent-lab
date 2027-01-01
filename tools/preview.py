@@ -2,7 +2,7 @@
 --pdf 整套合成一個檔，--pdf-each 一張一個檔，紙張都是實際大小。
 線寬、虛線和文字遮罩照出圖的樣子畫。預覽時字型換成這台電腦有的中文字型，不會改到 DXF。"""
 
-import argparse, io, json, sys
+import argparse, io, json, os, sys, tempfile
 from pathlib import Path
 from index import font_list
 
@@ -18,7 +18,7 @@ from ezdxf.addons.drawing import RenderContext, config
 from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
 from ezdxf_fix import Masked, Pipe, chinese, small
 from handoff_check import read, substitute
-from records import spread
+from records import Dxf, spread
 import pages, xrefs
 
 
@@ -31,14 +31,26 @@ def ready(path, got=None):
     return doc, lost
 
 
+# matplotlib 加一筆就重算一次範圍的那幾個函式。3.11 把 _update_patch_lim 改了名，不存在的名字不會有人說，所以測試會查
+LIMITS = [k for k in ("_update_patch_lim", "_update_patch_limits", "_update_line_limits", "_update_collection_limits", "_update_image_limits", "update_datalim") if hasattr(matplotlib.axes.Axes, k)]  # fmt: skip
+
+
+EACH = (
+    0.8e9,
+    38,
+)  # 一個程序要的記憶體：起碼這麼多，DXF 每 1 個位元組再加幾個。2027-01-02 量的：0.6 MB 的圖 825 MB，45 MB 的圖 2,535 MB
+
+
 def draw(doc, name):
     """一張圖紙畫成 matplotlib 的圖，大小跟紙一樣。"""
     lay = doc.paperspace(name)
     x, y, w, h = pages.paper(lay.dxf)
     fig = plt.figure(figsize=(w / 25.4, h / 25.4))
     ax = fig.add_axes([0, 0, 1, 1])
-    for k in ("_update_patch_lim", "_update_line_limits", "update_datalim"):
+    for k in LIMITS:
         setattr(ax, k, lambda *a, **k: None)  # 紙張大小是固定的，不用每加一筆就重算範圍，省一半時間
+    dot = ax.scatter
+    ax.scatter = lambda x, y, *a, **k: dot(x, y, *a, **k) if len(x) else None  # 每一批線它都再放一層點，多半是空的
     cfg = config.Configuration(
         background_policy=config.BackgroundPolicy.WHITE,
         color_policy=config.ColorPolicy.COLOR,
@@ -67,30 +79,65 @@ def path_ops(path, transform, clip=None, simplify=None, sketch=None):
 backend_pdf.PdfFile.pathOperations = staticmethod(path_ops)
 
 
+def join(parts, out, names):
+    """一張一個檔的 PDF 接成一份。每一張可以分開、同時畫，不用有一個程式把整套重畫一遍。
+    圖名寫在 Keywords：別人在 PDF 上加註解寄回來，才知道哪一頁是哪一張。"""
+    from pypdf import PdfWriter
+
+    w = PdfWriter()
+    [w.append(p) for p in parts]
+    w.add_metadata({"/Creator": "cad.py preview", "/Keywords": json.dumps({"sheets": names})})
+    w.write(out)
+    return str(out)
+
+
 def one(job):
-    """轉一張，或把整套裝成一個 PDF（names 是全部的圖名）。自己讀檔，可以跟別張同時跑。"""
-    path, out, names, dpi, each = job
+    """轉一張。png、pdf 是要寫到哪裡，不要的給 None。自己讀檔，可以跟別張同時跑。"""
+    path, png, pdf, name, dpi = job
     doc, _ = ready(path)
-    made = []
-    if isinstance(names, list):
-        with backend_pdf.PdfPages(
-            out, metadata={"Keywords": json.dumps({"sheets": names})}
-        ) as book:  # 別人在 PDF 上加註解寄回來，才知道哪一頁是哪一張
-            for n in names:
-                fig = draw(doc, n)
-                book.savefig(fig, facecolor="white")
-                plt.close(fig)
-        return [str(out)]
-    fig = draw(doc, names)
-    raw = io.BytesIO()
-    fig.savefig(raw, format="png", dpi=dpi, facecolor="white")
-    small(Image.open(raw)).save(f"{out}.png", optimize=True)
-    made.append(f"{out}.png")
-    if each:
-        fig.savefig(f"{out}.pdf", facecolor="white")
-        made.append(f"{out}.pdf")
+    fig = draw(doc, name)
+    if png:
+        raw = io.BytesIO()
+        fig.savefig(raw, format="png", dpi=dpi, facecolor="white")
+        small(Image.open(raw)).save(png, optimize=True)
+    if pdf:
+        fig.savefig(pdf, facecolor="white")
     plt.close(fig)
-    return made
+    return [f for f in (png, pdf) if f]
+
+
+def ram():
+    """這台電腦的記憶體有多少，位元組。問不到就當 8 GB。"""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class S(ctypes.Structure):
+                _fields_ = [
+                    ("n", ctypes.c_ulong),
+                    ("load", ctypes.c_ulong),
+                    *((k, ctypes.c_ulonglong) for k in "abcdefg"),
+                ]
+
+            q = S(n=ctypes.sizeof(S))
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(q))
+            return q.a or 8e9
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        return 8e9
+
+
+def most(path):
+    """可以同時轉幾張：每一張都要自己讀一次整份圖，圖大又一起開，記憶體會不夠。最多用掉一半。
+    照攤開成 DXF 的大小算，DWG 壓縮過，看它的大小會低估四、五倍。"""
+    return max(1, int(ram() / 2 / (EACH[0] + EACH[1] * len(Dxf.open(path).data))))
+
+
+def book(path, out, names):
+    """整套圖合成一份 PDF，不做圖片。交件用這個。"""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+        jobs = [(str(path), None, str(Path(t) / f"{i}.pdf"), n, 150) for i, n in enumerate(names)]
+        return join([f for L in spread(one, jobs, most=most(path)) for f in L], out, names)
 
 
 def render(path, out, dpi=150, pdf=False, only=None, each=False, exact=False):
@@ -107,11 +154,19 @@ def render(path, out, dpi=150, pdf=False, only=None, each=False, exact=False):
         for i, n in enumerate(doc.layout_names_in_taborder())
         if n != "Model" and (not only or (only == n if exact else only in n))
     ]
-    jobs = [
-        (str(path), str(out / (f"{i:02d}_" + "".join(c if c.isalnum() or c in "-_" else "_" for c in n))), n, dpi, each)
-        for i, n in names
-    ] + ([(str(path), str(out / f"{Path(path).stem}.pdf"), [n for _, n in names], dpi, False)] if pdf else [])
-    return [f for made in spread(one, jobs, most=max(1, int(60e6 / max(1, Path(path).stat().st_size)))) for f in made]
+    word = lambda i, n: f"{i:02d}_" + "".join(c if c.isalnum() or c in "-_" else "_" for c in n)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+        at = out if each else Path(t)  # 只要合成一份的，單張的不放輸出資料夾：那裡可能有他以前留的同名檔
+        jobs = [
+            (str(path), str(out / f"{word(i, n)}.png"), str(at / f"{word(i, n)}.pdf") if each or pdf else None, n, dpi)
+            for i, n in names
+        ]
+        made = [f for L in spread(one, jobs, most=most(path)) for f in L]
+        if pdf and names:
+            L = [f for f in made if f.endswith(".pdf")]
+            whole = join(L, out / f"{Path(path).stem}.pdf", [n for _, n in names])
+            made = [f for f in made if each or f not in L] + [whole]
+    return made
 
 
 def cli(argv=None):

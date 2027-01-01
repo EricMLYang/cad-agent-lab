@@ -8,6 +8,8 @@ CAD 存檔會重算插入點、補預設值、把角度寫成方向，畫面卻�
 不比的都列在 SAFE，並寫為什麼；沒列的只要有變就會報，寧可多報。"""
 
 import difflib, math, re
+import numpy as np
+from ezdxf.math import bulge_to_arc
 from handoff_check import unknown
 
 SAFE = {
@@ -161,6 +163,77 @@ XYZ = {
 }
 
 
+class Ring(tuple):
+    """填充的邊界。寫法不同不等於形狀變了：換一個起點、反過來走、頭尾各寫一次、多切一刀、用聚合線還是一段一段的線和弧寫，畫出來都一樣。
+    2027-01-02 有人拿 AutoCAD 另存的兩份來比，我們說 14 個填充邊界變了，量出來形狀一點都沒差。所以寫法不同的，再比線和弧的位置。"""
+
+    src = ()  # 原本的邊界，要比形狀的時候才拆
+
+    def __reduce__(s):  # 傳給別的程序時只帶寫法
+        return Ring, (tuple(s),)
+
+    def pieces(s):
+        """拆成直線 [(x0, y0, x1, y1)] 和圓弧 [(圓心 x, y, 半徑, 起始角, 轉幾度)]。有橢圓或曲線的是 None，只照寫法比。"""
+        L, C = [], []
+        for b in s.src:
+            if hasattr(b, "vertices"):
+                V = [tuple(map(float, v)) for v in b.vertices]
+                for (x0, y0, k), (x1, y1, _) in zip(V, V[1:] + V[:1]):
+                    if abs(k) > 1e-9 and math.dist((x0, y0), (x1, y1)) > 1e-9:
+                        o, a, z, r = bulge_to_arc((x0, y0), (x1, y1), k)
+                        C.append((o.x, o.y, r, math.degrees(a), math.degrees(z - a) % 360))
+                    else:
+                        L.append((x0, y0, x1, y1))
+                continue
+            for g in b.edges:
+                if type(g).__name__ == "LineEdge":
+                    L.append((g.start[0], g.start[1], g.end[0], g.end[1]))
+                elif type(g).__name__ == "ArcEdge":  # ezdxf 一律照逆時針存
+                    C.append(
+                        (
+                            g.center[0],
+                            g.center[1],
+                            g.radius,
+                            g.start_angle,
+                            (g.end_angle - g.start_angle) % 360 or 360.0,
+                        )
+                    )
+                else:
+                    return None
+        return np.array(L, float).reshape(-1, 4), np.array(C, float).reshape(-1, 5)
+
+    def like(s, o, tol=2e-4):
+        """形狀一不一樣：每一段的兩端和中間，都落在對方的線上，反過來也是；總長也一樣。"""
+        if not s.src or len(s.src) != len(o.src) or (a := s.pieces()) is None or (b := o.pieces()) is None:
+            return False
+        long = lambda q: (
+            np.hypot(q[0][:, 2] - q[0][:, 0], q[0][:, 3] - q[0][:, 1]).sum() + np.radians(q[1][:, 4]).dot(q[1][:, 2])
+        )
+        slack = 2 * tol * max(len(a[0]) + len(a[1]), len(b[0]) + len(b[1]))
+        return abs(long(a) - long(b)) <= slack and on(a, b, tol) and on(b, a, tol)
+
+
+def on(a, b, tol):
+    """a 的每一段，兩端和中間三個地方都落在 b 的線或弧上。"""
+    import shapely
+
+    t = np.linspace(0, 1, 5)[:, None]
+    (L, C), (M, D) = a, b
+    w = np.radians(C[:, 3] + t * C[:, 4])
+    X = np.concatenate([(L[:, 0] + t * (L[:, 2] - L[:, 0])).ravel(), (C[:, 0] + C[:, 2] * np.cos(w)).ravel()])
+    Y = np.concatenate([(L[:, 1] + t * (L[:, 3] - L[:, 1])).ravel(), (C[:, 1] + C[:, 2] * np.sin(w)).ravel()])
+    hit = np.zeros(len(X), bool)
+    if len(M):
+        m = shapely.multilinestrings(shapely.linestrings(M.reshape(-1, 2, 2)))
+        shapely.prepare(m)
+        hit |= shapely.dwithin(m, shapely.points(X, Y), tol)
+    for x, y, r, s, turned in D:
+        near = abs(np.hypot(X - x, Y - y) - r) <= tol
+        ahead = (np.degrees(np.arctan2(Y - y, X - x)) - s + 1e-3) % 360  # 角度放寬千分之一度，端點才不會差在進位
+        hit |= near & (ahead <= turned + 2e-3)
+    return bool(hit.all())
+
+
 def flat(v):
     return v.lower() if isinstance(v, str) else v
 
@@ -195,6 +268,8 @@ def same(x, y, tol=2e-4):
         return abs(x - y) <= tol
     if zero(x) and zero(y):
         return True
+    if isinstance(x, Ring) and isinstance(y, Ring):
+        return same(tuple(x), tuple(y), tol) or x.like(y, tol)
     if isinstance(x, (list, tuple)) and isinstance(y, (list, tuple)):
         if len(x) != len(y):
             n = max(len(x), len(y))
@@ -329,7 +404,7 @@ def look(e):
         x["點"] = tuple(tidy(p) for p in e.vertices)
         x["樣式覆寫"] = style_of(e)
     elif t == "HATCH" or t == "MPOLYGON":
-        x["邊界"] = tuple(
+        x["邊界"] = Ring(
             tuple(tuple(map(float, v)) for v in p.vertices)
             if hasattr(p, "vertices")
             else tuple(
@@ -355,6 +430,7 @@ def look(e):
             )
             for p in e.paths
         )
+        x["邊界"].src = tuple(e.paths)
         x["圖樣"] = (
             tuple(
                 (turn(l.angle), tidy(l.base_point), tidy(l.offset), tuple(l.dash_length_items)) for l in e.pattern.lines

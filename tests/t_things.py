@@ -319,6 +319,35 @@ say(
 )
 c, o = cad(th.main, T / "空.dxf")
 say(c == 0, "這種圖也不會壞掉", o)
+
+# ---------------- 大圖第一次讀：整個檔、整個模型不要一讀再讀 ----------------
+import names, number_check as nc
+
+S4 = R0 / "cases/04_site_drainage/opus56/output.dxf"
+N, Sheet = [], nc.Sheet
+nc.Sheet = lambda p: N.append(p) or Sheet(p)
+names.named(Reader(T / "空.dxf", quiet=True))
+a = len(N)
+Q = names.named(Reader(S4, quiet=True))
+say(a == 0 and len(N) == 1 and any(q["name"] == "井底" or "底" in q["name"] for q in Q), "圖上沒有寫高程的，不用為了找高程把整個檔再讀一次；有寫的照樣找得到", (a, N, len(Q)))  # fmt: skip
+R = Reader(S4, quiet=True)
+R.m["plain"] = names.BIG + 1
+say(len(N) == 1 and names.named(R) is not None and len(N) == 1, "攤開後太大的也不讀", N)
+nc.Sheet = Sheet
+
+R, W = Reader(S4, quiet=True), []
+L = R.rows("space = 'Model' and x0 is not null order by id")[::40]
+R.I.db.set_trace_callback(lambda q: W.append(q) if "VIEWPORT" in q else None)
+G = [[c["id"] for c in R.around("Model", (q["x0"], q["y0"]), 1.5)] for q in L]
+R.I.db.set_trace_callback(None)
+some = "space = 'Model' and n > 0 and kind not in ('TEXT', 'MTEXT', 'ATTRIB', 'DIMENSION', 'MULTILEADER', 'LEADER', 'VIEWPORT')"
+K = [[c["id"] for c in R.rows(f"{some} and x0 <= ? and x1 >= ? and y0 <= ? and y1 >= ? order by id", q["x0"] + 1.5, q["x0"] - 1.5, q["y0"] + 1.5, q["y0"] - 1.5)] for q in L]  # fmt: skip
+say(
+    len(L) > 20 and G == K and sum(map(len, G)) > 20,
+    "箭頭附近有什麼：一次讀進來比，跟一個一個查的一樣",
+    (len(L), sum(map(len, G))),
+)
+say(len(W) == 4, "幾十條引線，整個模型只掃四次", len(W))
 shutil.rmtree(T, ignore_errors=True)
 print(f"{sum(r)}/{len(r)}")
 sys.exit(0 if all(r) else 1)

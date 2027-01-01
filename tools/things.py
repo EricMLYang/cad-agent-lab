@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import domain, names
 from han import trad
 from index import CACHE, norm, tight
-from names import clean, sort_of, spoken, val
+from names import BIG, clean, sort_of, spoken, val
 from read import Lost, Reader, clip, f, files, ln, pt, short
 from records import rel, spread, swap_in, wording
 
@@ -32,7 +32,6 @@ WORDS = rf"{HAN}{{2}}|[\u3040-\u30ff\uac00-\ud7af]{{2}}|[A-Za-z\u0370-\u052f]{{3
 SPEC = r"(?<![A-Za-z])D\s?\d{1,3}\s*@\s*\d+(?:\s*(?:cm|mm|公分))?|#\d+\s*@\s*\d+(?:\s*(?:cm|mm|公分))?"  # 鋼筋：D13@200
 STUFF = r"混凝土|砂漿|鋼|筋|級配|水泥|瀝青|螺栓|焊|不[鏽銹锈]|塑膠|管材|PVC|HDPE|RCP|DIP"  # 材料和規格，不是東西的代號
 FIGURE = r"(?:圖|大樣|剖面|斷面|立面|平面|放大|DETAIL|SECTION|PLAN|ELEVATION)"
-BIG = 30e6  # 比這大的檔，縱斷面和坐標表不逐個對
 KEEP = 2  # 讀法改了就加一，舊的快取不用
 
 
@@ -277,7 +276,7 @@ class Things:
     def facts(s):
         """領域包和表格認得的「誰的什麼」：names.named()。大檔不逐個對。"""
         if "_facts" not in s.__dict__:
-            big = Path(s.R.I.path).stat().st_size > BIG
+            big = s.R.m.get("plain", s.R.m["bytes"]) > BIG
             if big:
                 s.skip.append("檔案太大，縱斷面和坐標表的高程沒有逐個對")
             s._facts = [] if big else names.named(s.R)

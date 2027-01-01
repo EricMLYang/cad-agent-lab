@@ -204,6 +204,7 @@ class Reader:
         s._on = {}
         s.untabled = False
         s._ruled = {}
+        s._boxes = {}
 
     def rows(s, where="1", *a):
         return s.I.sql(f"select * from obj where {where}", *a)
@@ -952,6 +953,21 @@ class Reader:
                         s._leads[1][l["id"]] = T[i]
         return s._leads
 
+    def around(s, space, p, t):
+        """p 附近 t 以內的線、圖塊（不算字、標註、引線），照順序排。
+        一張圖常有幾十條引線，每條都把整個模型掃過一次，大圖要多等好幾秒。所以問到第四次，就把外框一次讀進來比。"""
+        some = "space = ? and n > 0 and kind not in ('TEXT', 'MTEXT', 'ATTRIB', 'DIMENSION', 'MULTILEADER', 'LEADER', 'VIEWPORT')"
+        x0, y0, x1, y1 = p[0] - t, p[1] - t, p[0] + t, p[1] + t
+        B = s._boxes.get(space, 0)
+        if isinstance(B, int) and B < 3:
+            s._boxes[space] = B + 1
+            return s.rows(f"{some} and x0 <= ? and x1 >= ? and y0 <= ? and y1 >= ? order by id", space, x1, x0, y1, y0)
+        if isinstance(B, int):
+            q = s.I.db.execute(f"select id, x0, y0, x1, y1 from obj where {some} and x0 is not null", (space,))
+            B = s._boxes[space] = np.array([tuple(r) for r in q], float).reshape(-1, 5).T
+        I = B[0][(B[1] <= x1) & (B[3] >= x0) & (B[2] <= y1) & (B[4] >= y0)]
+        return s.rows(f"id in ({', '.join(str(int(i)) for i in I)}) order by id") if len(I) else []
+
     def led(s, r):
         """有引線的字：引線自己帶著字，或旁邊有一條舊式引線。"""
         return r["kind"] in ("MULTILEADER", "LEADER") or r["id"] in s.leads()[0]
@@ -989,14 +1005,7 @@ class Reader:
 
         for p in P[:4]:
             t = max(1.5 * (r["h"] or 0), 0.02 / s.k)
-            C = s.rows(
-                "space = ? and n > 0 and kind not in ('TEXT', 'MTEXT', 'ATTRIB', 'DIMENSION', 'MULTILEADER', 'LEADER', 'VIEWPORT') and x0 <= ? and x1 >= ? and y0 <= ? and y1 >= ?",
-                r["space"],
-                p[0] + t,
-                p[0] - t,
-                p[1] + t,
-                p[1] - t,
-            )
+            C = s.around(r["space"], p, t)
             if not C:
                 continue
             D = [
@@ -1041,7 +1050,7 @@ class Reader:
                 if (k := min((v for v in L if v is not None), default=None)) is not None:
                     [
                         hits.setdefault(r["id"], {**r, "rank": k + 1, "by": "圖塊名"})
-                        for r in s.rows("kind = 'INSERT' and name = ? limit 400", n)
+                        for r in s.rows("kind = 'INSERT' and name = ?", n)
                     ]
             for r in [h for h in hits.values() if h["kind"] == "ATTRIB" and h["parent"]]:  # 屬性算在它的圖塊身上
                 p = hits.get(r["parent"]) or s.get(r["parent"])
@@ -1101,7 +1110,15 @@ class Reader:
             R = sorted(keep, key=lambda r: r["dist_m"])
         else:
             R.sort(key=lambda r: (r["rank"], not r["vis"], r["space"] == "Model", r["id"]))
-        out = {"q": q, "words": W[1:8], "total": len(R), "hits": R[: None if all_ else limit], "layers": lays[:8]}
+        sort = Counter("字" if r["kind"] in KINDS["字"] else ZH.get(r["kind"], r["kind"]) for r in R)
+        out = {
+            "q": q,
+            "words": W[1:8],
+            "total": len(R),
+            "kinds": dict(sort.most_common()),
+            "hits": R[: None if all_ else limit],
+            "layers": lays[:8],
+        }
         if q and (v := amount(q)) and not (layer or kind or inside or near or side):
             had = {r["id"] for r in R}
             out["alike"] = [r for r in s.equal(*v) if r["id"] not in had]
@@ -2735,7 +2752,9 @@ def say(R, verb, r):
             out += ["", "要注意："] + [f"  {x}" for x in r["odd"]]
     elif verb == "find":
         out += [
-            f"「{r['q']}」{r['total']} 個" + (f"，也找了：{'、'.join(r['words'])}" if r["words"] else "")
+            f"「{r['q']}」{r['total']} 個"
+            + (f"（{'、'.join(f'{k} {n}' for k, n in r['kinds'].items())}）" if len(r["kinds"]) > 1 else "")
+            + (f"，也找了：{'、'.join(r['words'])}" if r["words"] else "")
             if r["q"]
             else f"{r['total']} 個"
         ] + L(r["hits"])

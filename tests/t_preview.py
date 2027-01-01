@@ -46,6 +46,9 @@ pool = tidy.pool(5)
 shot = lambda f, dpi=150, **k: pool.submit(pv.render, f, T / f"out_{f.stem}", dpi, **k)  # 先全部送去轉，再一張一張量
 CASES = ((1, 1, (2, 1)), (0, 0.1, (2, 1)), (0, 0.2, (4, 2)), (1, 2, (4, 2)))
 big = [shot(make(ps, lt), DPI) for ps, lt, _ in CASES]
+(T / "p").mkdir()
+old = T / "p" / "01_C-01_平面圖.pdf"  # 他以前用 --pdf-each 留下來的，只要合成一份的時候不能動到
+old.write_bytes(b"old")
 pdf = pool.submit(pv.render, R / "cases/02_channel/opus56_r2/output.dxf", T / "p", dpi=30, pdf=True)
 
 
@@ -160,6 +163,109 @@ got = len(box) == 3 and all(abs(w / 72 * 25.4 - 420) < 0.1 and abs(h / 72 * 25.4
 n += 1
 ok += got
 print("OK " if got else "錯 ", "PDF 三頁都是 A3", box[:1])
+# 整套 PDF 是一張一張分開畫、最後接起來的：頁的順序、每頁的圖名要對，中間的單頁檔要收掉；要單頁的就留著
+import json, matplotlib.axes
+from pypdf import PdfReader
+
+F = R / "cases/02_channel/opus56_r2/output.dxf"
+L = [l for l in ezdxf.readfile(F).layout_names_in_taborder() if l != "Model"]
+q = PdfReader(pdf.result()[-1])
+both = [Path(f).name for f in pv.render(F, T / "each", dpi=30, pdf=True, each=True)]
+got = (
+    json.loads(q.metadata["/Keywords"])["sheets"] == L
+    and [p.get_contents().get_data() for p in q.pages]
+    == [PdfReader(f).pages[0].get_contents().get_data() for f in sorted((T / "each").glob("0*.pdf"))]
+    and sorted(x.suffix for x in (T / "p").iterdir()) == [".pdf", ".pdf", ".png", ".png", ".png"]
+    and old.read_bytes() == b"old"
+    and old.name in [x.name for x in (T / "each").iterdir()]
+    and [x.rpartition(".")[2] for x in both] == ["png", "pdf"] * 3 + ["pdf"]
+    and len([*(T / "each").iterdir()]) == 7
+)
+n += 1
+ok += got
+print(
+    "OK " if got else "錯 ",
+    "整套 PDF：每頁是哪一張寫得對，單頁的有要才留，以前留的同名檔不動",
+    "" if got else (q.metadata, both),
+)
+# matplotlib 每加一筆就重算範圍，很慢，我們把那幾個函式關掉。它 3.11 改過名字，關到不存在的名字不會有人說
+a = {k for k in dir(matplotlib.axes.Axes) if re.fullmatch(r"_update_\w+_lim(its)?|update_datalim", k)}
+got = a == set(pv.LIMITS) and len(a) >= 3
+n += 1
+ok += got
+print("OK " if got else "錯 ", "matplotlib 重算範圍的函式都關到了", "" if got else (a, pv.LIMITS))
+# 視埠只畫框得到的：先估每個物件最遠畫到哪。估得太小，圖上就會少東西，所以一定要包得住真的範圍
+import random
+import ezdxf_fix
+from ezdxf import bbox
+
+g = random.Random(5)
+d = ezdxf.new("R2018", setup=True)
+m = d.modelspace()
+
+
+def stuff(s, k):
+    at = lambda: (g.uniform(-50, 50), g.uniform(-50, 50))
+    for _ in range(k):
+        s.add_line(at(), at())
+        s.add_circle(at(), g.uniform(1, 20))
+        s.add_arc(at(), g.uniform(1, 20), g.uniform(0, 360), g.uniform(0, 360))
+        s.add_lwpolyline(
+            [(*at(), g.choice((0, 0, 0.4, 1, -2.5))) for _ in range(4)], format="xyb", close=g.random() < 0.5
+        )
+        s.add_ellipse(at(), major_axis=(g.uniform(1, 20), 3), ratio=0.4)
+        s.add_spline([at() for _ in range(4)])
+        s.add_hatch().paths.add_polyline_path([at() for _ in range(3)])
+        s.add_circle(at(), 5, dxfattribs={"extrusion": (0, 0, -1)})
+    return s
+
+
+stuff(d.blocks.new("內"), 2)
+b = stuff(d.blocks.new("外", base_point=(7, -3)), 1)
+b.add_blockref("內", (30, 5), dxfattribs={"xscale": -2, "yscale": 0.5, "rotation": 33})
+stuff(m, 6)
+turn = lambda: {"xscale": g.choice((1, -1, 2.5)), "yscale": g.choice((1, -1, 0.3)), "rotation": g.uniform(0, 360)}
+for i in range(30):
+    m.add_blockref(g.choice("內外"), (g.uniform(-900, 900), g.uniform(-900, 900)), dxfattribs=turn())
+m.add_blockref("內", (0, 0), dxfattribs={"row_count": 2, "column_count": 3, "row_spacing": 90, "column_spacing": 80})
+m.add_blockref("外", (40, 40), dxfattribs={"extrusion": (0, 0, -1), "rotation": 20})
+d.blocks.new("自己").add_blockref("自己", (1, 1))
+m.add_blockref("自己", (0, 0))
+small_ = []
+for e in m:
+    x0, y0, x1, y1 = ezdxf_fix.extent(e)
+    if e.dxftype() == "INSERT" and e.dxf.name == "自己":
+        got = (x0, x1) == (-np.inf, np.inf)
+        continue
+    b = bbox.extents([e])
+    if not (
+        x0 <= b.extmin.x + 1e-6 and y0 <= b.extmin.y + 1e-6 and x1 >= b.extmax.x - 1e-6 and y1 >= b.extmax.y - 1e-6
+    ):
+        small_.append((e.dxftype(), (x0, y0, x1, y1), b))
+got = got and not small_
+n += 1
+ok += got
+print(
+    "OK " if got else "錯 ",
+    "估每個物件最遠畫到哪：轉過、鏡射、巢狀、排成陣列的圖塊都包得住；圖塊裡放自己的不會跑不完",
+    small_[:2],
+)
+d.blocks.new("字").add_attdef("NO", (1, 1), height=2)
+q = m.add_blockref("字", (500, 500))
+q.add_attrib("NO", "拉到很遠的屬性", (800, 520))
+got = ezdxf_fix.extent(q)[2] > 800
+n += 1
+ok += got
+print("OK " if got else "錯 ", "圖塊的屬性拉到外面，也要算進去")
+# 可以同時轉幾張看記憶體，不看檔案大小：DWG 壓縮過，以前拿它的大小算，會一次開太多
+was, pv.ram = pv.ram, lambda: 16e9
+got = 1 <= pv.most(F) <= 12 and was() > 1e9
+pv.ram = lambda: 1e9
+got = got and pv.most(F) == 1
+pv.ram = was
+n += 1
+ok += got
+print("OK " if got else "錯 ", "同時轉幾張看這台電腦的記憶體，再少也有一張")
 # 同一張圖每次轉出來都要一模一樣，不然不能拿畫面證明「別的都沒動」
 d = ezdxf.new("R2018", setup=True)
 p = d.layouts.get("Layout1")

@@ -48,7 +48,7 @@ def paper(dxf, out):
     import pages, preview
 
     names = pages.names(dxf)
-    preview.one((str(dxf), str(out), names, 150, False))
+    preview.book(dxf, out, names)
     got = len(re.findall(rb"/Type\s*/Page\b(?!s)", out.read_bytes()))
     if got != len(names):
         raise Stop(f"PDF 只有 {got} 張，圖有 {len(names)} 張")
