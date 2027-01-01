@@ -10,6 +10,9 @@
     python cad.py known 圖.dxf 3 --why "上下隔 10 cm，D-02 有畫，列在待決定第 5 項"      第 3 項看過了、不改。理由會出現在審圖頁上，那一項的內容一變就要重新看
     python cad.py known 圖.dxf                 記過哪幾項。記錯了加 --undo：known 圖.dxf 3 --undo。圖沒有改，號碼就不會變
 
+    python cad.py found 圖.dxf "#D18" "臥室寫 2.80×3.80，牆內量是 2.60×3.70"      這裡沒查到、你自己看圖看到的錯。記了才會進這份清單、審圖頁和 AutoCAD 的清單
+    python cad.py found 圖.dxf                 記過哪幾條。看錯了、改好了，拿掉：found 圖.dxf 26 --undo
+
 需求資料夾和圖層對照表會自己在圖旁邊找。結束碼 1 是有要改的。**過了只代表程式查得到的沒錯**：設計對不對、數字該是多少，程式不知道。"""
 
 import argparse, csv, io, json, re, sys, time
@@ -19,6 +22,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from records import rel
 
 KNOWN = "已知不改.json"
+SEEN = "看圖看到的.json"
+EYE, SAW, MOVED = (
+    "看圖",
+    "agent 看到的：",
+    "agent 看到過，那裡後來改過了，要再看一次：",
+)  # 程式沒有算過，每個地方都要看得出來
 NAMES = {"handoff": "交接", "number": "數字", "clash": "碰撞", "water": "放水", "form": "檢查表", "real": "真的 CAD"}
 KINDS = ("handoff", "number", "clash", "water", "form")
 
@@ -296,7 +305,7 @@ def runs(paths, need=None, table=None, real=False, sets=None):
 BARE = "**沒有程式對過的"  # 「圖上 254 個數字：…沒有程式對過的 74 個」
 TOP = ("外部參照", "圖框上的工程名稱", "印的數字跟量到的", "四捨五入掉太多")  # 交接那邊查到的，這幾樣也是照著做會做錯
 # 不是畫錯：送件要附什麼、接手要用的設定、放水哪些沒有算到。別人的圖每一張都會有，排在最後，才不會蓋過真的錯
-ASIDE = ("送件：", "該附的圖", "接著標尺寸", "出圖設定", "放水有", "放水用了")
+ASIDE = ("送件：", "該附的圖", "接著標尺寸", "出圖設定", "放水有", "放水用了", MOVED)
 
 
 def aside(x):
@@ -330,6 +339,7 @@ def report(path, need, R, K, sec):
     pick = lambda *v: [(ok, {"by": NAMES[k], "say": s}) for k, ok, s in flat if ok in v]
     # 說過不改的也佔一個號碼：記一項就往前補的話，照著清單一項一項記，後面的理由會全部記到別項去
     every = sorted(pick(False, None), key=lambda q: (aside(q[1]), q[0] is None, weight(*q)))
+    every += [(None, {"by": EYE, "say": x}) for x in seen(path)]  # 排最後，記一條，前面的號碼才不會動
     for i, (ok, x) in enumerate(every, 1):
         x |= {"n": i} | ({"aside": True} if aside(x) else {"design": True} if design(ok, x) else {})
     r = {
@@ -453,6 +463,83 @@ def forget(path, nums, **k):
     return {n: L[n] for n in nums}
 
 
+def drawn(R, h):
+    """這個編號現在指到的東西：[[種類, 名字, 字, 在哪裡…]]，刪掉了是空的。字的外框要看電腦有什麼字型，只記定位點。"""
+    from read import PATHS, Lost
+
+    try:
+        L = R.tagged(h)[:20]
+    except Lost:
+        return []
+    at = lambda r: ("x", "y", "x0", "y0", "x1", "y1", "len") if r["kind"] in PATHS else ("x", "y")
+    return [[r["kind"], r["name"] or "", r["text"] or "", *(r[k] for k in at(r))] for r in L]
+
+
+def moved(R, q):
+    """記過以後，指的那幾個東西有沒有改過、移過、刪掉。差不到半公釐的是存檔的誤差。"""
+    near = lambda a, b: a == b or isinstance(a, float) and isinstance(b, float) and abs(a - b) * R.k < 5e-4
+    alike = lambda A, B: len(A) == len(B) and all(len(a) == len(b) and all(map(near, a, b)) for a, b in zip(A, B))
+    return any(not alike(was, drawn(R, h)) for h, was in q["at"].items())
+
+
+def notes(path):
+    f = Path(path).with_name(SEEN)
+    return f, json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+
+
+def seen(path):
+    """agent 自己看圖看到、記下來的，一條一句。指的東西後來改過的，不再說它是錯的，改成提醒：要再看一次。"""
+    from read import Reader
+
+    L = notes(path)[1].get(Path(path).name, [])
+    R = L and Reader(path, quiet=True)
+    return [f"{MOVED if moved(R, q) else SAW}{q['say']}（物件 {'、'.join('#' + h for h in q['at'])}）" for q in L]
+
+
+def note(path, pairs, **k):
+    """記下看圖看到的：pairs 是 [(編號, 哪裡錯)]。回傳 [(第幾項, 說明, 程式有哪幾項也講到同一個東西)]。"""
+    from read import Reader
+
+    R, new = Reader(path, quiet=True), []
+    for at, what in pairs:
+        ids = [R.tag(r)[1:] for h in re.split(r"[\s,，、]+", at.strip()) if h for r in R.tagged(h.lstrip("#"))[:12]]
+        what = " ".join(what.split()).rstrip("。")
+        if len(what) < 6:
+            raise ValueError(f"「{what}」太短：寫的是什麼、量到的或應該的是什麼，都要說，看的人才判斷得了")
+        if not ids or any("|" in h for h in ids):
+            raise ValueError(f"「{at}」要是這張圖裡的物件編號。底圖裡的，寫這張圖上碰到它的那一個；沒畫的，寫旁邊的")
+        new.append({"say": what, "at": {h: drawn(R, h) for h in ids}, "time": time.strftime("%Y-%m-%d %H:%M")})
+    f, d = notes(path)
+    L = d.setdefault(Path(path).name, [])
+    for q in new:  # 同一個東西再記一次：一樣的、改過以後重看的，在原地換掉，號碼才不會動
+        old = (i for i, o in enumerate(L) if o["at"].keys() == q["at"].keys() and (o["say"] == q["say"] or moved(R, o)))
+        i = next(old, len(L))
+        L[i : i + 1] = [q]
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
+    r = run(path, **k)
+    every, out = [*r["fix"], *r["look"], *r["known"]], []
+    for q in new:
+        x = next(x for x in every if x["by"] == EYE and x["say"].startswith(f"{SAW}{q['say']}（物件 #{[*q['at']][0]}"))
+        hit = lambda s: any(re.search(rf"#{re.escape(h)}(?![\w.])", s) for h in q["at"])
+        out.append((x["n"], x["say"], [y["n"] for y in every if y["by"] != EYE and hit(y["say"])]))
+    return out
+
+
+def unsee(path, nums, **k):
+    """看錯的、改好的拿掉。"""
+    r = run(path, **k)
+    N = {x["n"]: x["say"] for a in ("look", "known") for x in r[a] if x["by"] == EYE}
+    if miss := [n for n in nums if n not in N]:
+        have = "記過的是第 " + "、".join(map(str, sorted(N))) + " 項" if N else "還沒有記過"
+        raise ValueError(f"第 {'、'.join(map(str, miss))} 項不是看圖記下來的。{have}")
+    f, d = notes(path)
+    gone, name = {N[n] for n in nums}, Path(path).name
+    d[name] = [q for q, x in zip(d[name], seen(path)) if x not in gone]
+    d = {a: L for a, L in d.items() if L}
+    f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n") if d else f.unlink()
+    return {n: N[n] for n in nums}
+
+
 def say(r, all_=False):
     n = lambda k: len(r[k])
     P = {(k, a): [x for x in r[k] if bool(x.get("aside")) == a] for k in ("fix", "look") for a in (False, True)}
@@ -549,6 +636,50 @@ def main_known(argv=None):
         print(e, file=sys.stderr)
         return 2
     print("\n".join(L) or "還沒有記過哪一項")
+    return 0
+
+
+def main_found(argv=None):
+    a = argparse.ArgumentParser(
+        prog="cad.py found", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    a.add_argument("dxf", metavar="圖.dxf", help="你看的那張圖")
+    a.add_argument(
+        "what",
+        nargs="*",
+        metavar='"#編號" "哪裡錯"',
+        help="兩個一組，可以一次給好幾組。編號把有關的都寫上（字和線），其中一個改過，這一條就會變成「要再看一次」。不寫就列出記過的",
+    )
+    a.add_argument("--undo", action="store_true", help="看錯了、改好了，把這幾項拿掉：後面寫 check 印出來的號碼")
+    where(a)
+    p_, a = a, a.parse_args(argv)
+    from read import Lost
+    from ledger import typable
+
+    k = {"need": a.need, "table": a.map, "real": a.real}
+    if a.undo and not (a.what and all(x.isdigit() for x in a.what)):
+        p_.error("要說拿掉第幾項。記過哪幾項：found 圖.dxf")
+    if not a.undo and len(a.what) % 2:
+        p_.error('要兩個一組："#編號" "哪裡錯"')
+    try:
+        if a.undo:
+            L = [f"拿掉了，第 {n} 項：{x}" for n, x in unsee(a.dxf, [*map(int, a.what)], **k).items()]
+        elif a.what:
+            L = []
+            for n, x, also in note(a.dxf, [*zip(a.what[::2], a.what[1::2])], **k):
+                L.append(f"記下來了，第 {n} 項　{x}")
+                if also:
+                    L.append(f"  第 {'、'.join(map(str, also))} 項也講到它。是同一件事，就把這一條拿掉：--undo {n}")
+            L.append(
+                f"審圖頁和 AutoCAD 的清單重做一次就有：python cad.py review {typable(a.dxf)}（他自己要看的加 --open）"
+            )
+        else:
+            r = run(a.dxf, **k)
+            L = [f"第 {x['n']} 項　{x['say']}" for t in ("look", "known") for x in r[t] if x["by"] == EYE]
+    except (ValueError, FileNotFoundError, Lost) as e:
+        print(e, file=sys.stderr)
+        return 2
+    print("\n".join(L) or '還沒有記過。看到程式沒查到的錯，這樣記：found 圖.dxf "#編號" "哪裡錯"')
     return 0
 
 

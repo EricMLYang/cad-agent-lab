@@ -74,7 +74,7 @@ def pack(case, v=None, draft=False):
         out.mkdir()
         for f, bases in H.items():
             d = V.export(n, f, Path(t, "讀", str(len(files))))
-            for q in (verify.KNOWN, "case.toml"):
+            for q in (verify.KNOWN, verify.SEEN, "case.toml"):
                 if (p := (V.dir / f).with_name(q)).is_file():
                     shutil.copy(p, d.with_name(q))
             r = verify.run(d, *verify.around(V.dir / f))  # 需求和人確認過的圖層對照，用案子裡的那一份

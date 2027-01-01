@@ -8,7 +8,7 @@ from pathlib import Path
 R = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(R / "tools"))
 import ezdxf
-import domain, ledger, outfit, review_page as rp
+import domain, ledger, outfit, review_page as rp, verify
 
 T = Path(tempfile.mkdtemp())
 r = []
@@ -108,13 +108,17 @@ K.f.unlink()
 d = ezdxf.readfile(f)
 d.entitydb["1F1"].dxf.text = "251435.856"
 d.saveas(f)
+verify.note(f, [("#F8", "淨寬寫 1.80 m，C-03 畫的是 2.00 m")])  # agent 自己看圖看到的，跟程式查到的分開算
 page = drop(f)
 L = act(page, "log(JSON.stringify(D.items.filter(done).map(i=>[i.q,i.answers[st.ans[i.id].v][0],st.ans[i.id].t])));log(dlg.innerText);", "甲")  # fmt: skip
 A = json.loads(L[0]) if L[0].startswith("[") else []
 still = {q["q"] for q in k["不算錯"]} & {q["q"] for q in ledger.from_html(page)["items"]}
 say(len(still) == len(k["不算錯"]) - 1 > 1 and {x[0] for x in A} == still and all(x[1] == "不算錯" for x in A) and any(x[2] == "配置名忘了改" for x in A) and "上次說的" in L[-1], "說過不算錯的不用再說，說真的錯的還在", L)  # fmt: skip
 say(f"{n - 1}\n程式查到" in L[-1] and "坐標寫" not in L[-1], "改好的那一處不見了", L[-1][:200])
-say(act(page, "log(JSON.stringify(D.items.filter(done).length))", "乙") == ["0"], "別人的瀏覽器從頭來")
+L = act(page, "log(JSON.stringify(D.items.filter(done).length));log(dlg.innerText);go(D.items.findIndex(i=>i.kind===SAW));await wait(300);log(card());B('真的錯').click();await wait(400);log(text())", "乙") + [""] * 3  # fmt: skip
+say(L[0] == "0", "別人的瀏覽器從頭來")
+say("1\nagent 看到" in L[1] and "agent 看圖看到的" in L[1] and "淨寬寫" in L[2] and "程式沒有算過" in L[2], "agent 看到的自己一組，說清楚程式沒有算過", L[1:3])  # fmt: skip
+say(f"程式查到 {n - 1} 處：真的錯 0、" in L[3] and "agent 看到 1 處：真的錯 1、不算錯 0" in L[3], "他的回答，程式的和 agent 的分開算", L[3][:300])  # fmt: skip
 
 # ---- 給負責的人看的那一頁 ----
 out, d, _ = rp.make(R / "cases/02_channel/opus56/output.dxf", out=T / "技師.html")

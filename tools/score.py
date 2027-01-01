@@ -31,7 +31,7 @@ import domain, names
 from after import DATE
 from han import trad
 from index import tight
-from names import clean, sort_of, spoken, val
+from names import clean, feet, sort_of, spoken, val
 from read import Lost, Reader, clip, ours
 from records import rel, spread
 
@@ -110,14 +110,6 @@ def nums(text, high=False, every=False, rest=None):
     if rest is not None:
         rest.append(t[end:])
     return out
-
-
-def feet(t):
-    """英呎英吋換成公尺：10'-6"、4 1/2"。"""
-    t = t.lstrip("+±-")
-    f, i = t.split("'", 1) if "'" in t else ("", t)
-    n = lambda s: sum(float(a) / float(b or 1) for a, b in re.findall(r"(\d+(?:\.\d+)?)(?:/(\d+))?", s))
-    return n(f) * 0.3048 + n(i) * 0.0254
 
 
 def same(a, b, exact=False):

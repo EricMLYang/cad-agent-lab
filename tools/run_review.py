@@ -98,9 +98,10 @@ def facts(path):
 
 
 def programs(path, need):
-    """程式查得出來的先查掉，審的人把時間留給要判斷的事。畫圖的人說「已知不改」的照樣列成注意，不附他的理由。"""
+    """程式查得出來的先查掉，審的人把時間留給要判斷的事。畫圖的人說「已知不改」的照樣列成注意，不附他的理由。
+    別的 agent 看圖看到的不給：各看各的，才知道是不是都看到同一個錯。"""
     r = verify.run(path, need)
-    return [f"注意：{x['say']}" for k in ("fix", "known", "look") for x in r[k]] + [
+    return [f"注意：{x['say']}" for k in ("fix", "known", "look") for x in r[k] if x["by"] != verify.EYE] + [
         f"沒問題：{x['say']}" for x in r["ok"]
     ]
 

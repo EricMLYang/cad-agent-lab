@@ -65,6 +65,7 @@ class Sheet:
         self.paths = None
         self.tables = None  # profiles() 讀到的縱斷面資料表
         self.axes = []  # scales() 找到的高程軸：(哪一張, 直的畫成橫的幾倍)
+        self.framed = set()  # 寫的長寬 slips.frames() 對過框了，rooms() 不用再對
         for name in d.layout_names_in_taborder():
             if name != "Model":
                 self.vp += [

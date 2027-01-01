@@ -635,12 +635,20 @@ def say(p, r):
     L = [
         f"{r['by'] or '（沒寫名字）'}　{r['time'][:16].replace('T', ' ')}　看的是版本 {r['ver']}，{'核可了，可以往下做' if r.get('ok') else '沒有說核可'}"
     ]
-    if F := {
-        str(it["id"]) for it in p["items"] if it["type"] == "查到"
-    }:  # 畫圖的人自己拖圖進來看的：程式準不準看這一行
-        N = {k: sum(str(q["id"]) in F for q in t[k]) for k in ("要改", "不算錯", "看不出來", "沒回答")}
+    if any(
+        it["type"] == "查到" for it in p["items"]
+    ):  # 畫圖的人自己拖圖進來看的：程式準不準看這一行，agent 看到的分開算
+        from review_page import SAW
+
+        def many(who, eye):
+            F = {str(it["id"]) for it in p["items"] if it["type"] == "查到" and (it["kind"] == SAW) == eye}
+            N = {k: sum(str(q["id"]) in F for q in t[k]) for k in ("要改", "不算錯", "看不出來", "沒回答")}
+            return f"{who} {len(F)} 處：真的錯 {N['要改']}、不算錯 {N['不算錯']}、看不出來 {N['看不出來']}、沒看 {N['沒回答']}"
+
+        eye = any(it["kind"] == SAW for it in p["items"])
         L.append(
-            f"程式查到 {len(F)} 處：真的錯 {N['要改']}、不算錯 {N['不算錯']}、看不出來 {N['看不出來']}、沒看 {N['沒回答']}；它沒查到、另外標的 {len(t['標出來的'])} 處"
+            "；".join([many("程式查到", False)] + [many("agent 看到", True)] * eye)
+            + f"；{'都' if eye else '它'}沒查到、另外標的 {len(t['標出來的'])} 處"
         )
     fast = [q for k in ("決定", "確認") for q in t[k] if q["bulk"]]
     for k in ("決定", "要改", "標出來的", "不算錯", "先問別人", "看不出來", "沒回答", "確認"):

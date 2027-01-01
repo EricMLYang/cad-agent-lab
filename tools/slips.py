@@ -11,6 +11,7 @@ import numpy as np
 from ezdxf.path import make_path
 
 from number_check import HIGH, N, mid, profiles, same, ulp, val
+from rooms import rooms
 
 PEG = r"(?<![\d.+])(\d{1,3})\s*[Kk]?\s*\+\s*(\d{3}(?:\.\d+)?)(?![\d.])"
 peg = lambda m: int(m[1]) * 1000 + float(m[2])
@@ -324,6 +325,7 @@ def frames(S, T, count):
         both = [r for r in near for k in U for w, d in (r, r[::-1]) if fits(m[1], w, k) and fits(m[2], d, k)]
         if both:
             count.hit("畫的長寬", h)
+            S.framed.add(h)
             continue
         half = []  # 一邊對得上，另一邊差一點，或兩個數字對調就對
         for w, d, k in ((w, d, k) for r in near for k in U for w, d in (r, r[::-1])):
@@ -333,6 +335,7 @@ def frames(S, T, count):
                     half.append((abs(math.log(off)), w, d))
         if half:
             _, w, d = min(half)
+            S.framed.add(h)
             yield f"寫 {m[0].strip()}，它那一框畫的是 {w:.2f}×{d:.2f} m（{where}，物件 #{h}）"
 
 
@@ -1030,6 +1033,6 @@ def strays(S, T, count):
 
 
 ALL = (
-    *(pegs, within, marks, titles, lengths, frames, legs, bends, stations, twins),
+    *(pegs, within, marks, titles, lengths, frames, rooms, legs, bends, stations, twins),
     *(areas, schedule, unmarked, strays, drawn, grids, lone, strange, beside, missing, ledger, joins),
 )

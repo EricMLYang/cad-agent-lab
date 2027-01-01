@@ -26,6 +26,7 @@
   audit 圖          另外開兩個 agent 各審一次。會花模型費用，先問使用者
   score 答案 結果    有正確的圖，比出結果差在哪、過不過；好幾次的一起給，排出哪次最好又最省。改圖的加 --from 原圖
   known 圖 3 --why  第 3 項看過了、不改，寫下理由
+  found 圖 "#2D7" "哪裡錯"      check 沒查到、你看圖看到的錯，記下來才會進審圖頁
   preview 圖        整張轉成圖片或 PDF
 
 繪圖員開著 AutoCAD
@@ -72,6 +73,7 @@ RUN = {  # 指令：(tools/ 裡的哪一支, 哪個函式)
     "edit": ("vault", "main_edit"),
     "check": ("verify", "main"),
     "known": ("verify", "main_known"),
+    "found": ("verify", "main_found"),
     "pour": ("pour", "main"),
     "form": ("form", "main"),
     "score": ("score", "main"),
@@ -102,7 +104,7 @@ RUN = {  # 指令：(tools/ 裡的哪一支, 哪個函式)
 }
 
 
-ONE = "what near in trace measure table look layers sql blocks edit known pour real record cloud dwg preview audit marks".split()  # 一次給一張圖的
+ONE = "what near in trace measure table look layers sql blocks edit known found pour real record cloud dwg preview audit marks".split()  # 一次給一張圖的
 
 
 def loose():

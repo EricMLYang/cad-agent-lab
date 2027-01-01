@@ -198,4 +198,4 @@
 | 分數怎麼評、考試怎麼考 | [能力等級](docs/能力等級.md)、[審圖標準](checks/審圖標準.md)、[判分規則](checks/rules.md) |
 | 用了什麼技術、哪支程式管什麼 | [程式怎麼分工](docs/程式怎麼分工.md)、[技術選型](docs/技術選型.md) |
 | 最近改了什麼、測試紀錄 | [更新紀錄](docs/更新紀錄.md) |
-| 接下來要做什麼、長期往哪裡走 | [願景和目標](docs/方向.md)、[HANDOFF](docs/HANDOFF.md)、[循環](docs/循環.md)、[錯誤清單](docs/錯誤清單.md)、[背景研究](docs/research/README.md) |
+| 接下來要做什麼、長期往哪裡走 | [願景和目標](docs/方向.md)、[越用越強](docs/越用越強.md)、[HANDOFF](docs/HANDOFF.md)、[循環](docs/循環.md)、[錯誤清單](docs/錯誤清單.md)、[背景研究](docs/research/README.md) |

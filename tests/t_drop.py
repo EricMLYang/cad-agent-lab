@@ -42,6 +42,7 @@ say(len(hit) == 7 and any("沒有任何視埠" in q["q"] for q in F), "故意畫
 where = lambda w: next(i for i, q in enumerate(F) if w in q["q"])
 say(where("坐標寫") < where("印出來小於 2 mm"), "照著做會做錯的排在字太小前面", [q["q"][:20] for q in F])
 say(all([a[0] for a in q["answers"]] == ["真的錯", "不算錯", "看不出來"] for q in F) and all(q.get("hi") for q in F if q["sheet"] is not None), "每一處都是三個答案，說得出位置的點得到")  # fmt: skip
+say(all(q["q"] for q in d["items"]) and rp.plain("它們的字多大**沒有查**，要在 CAD 裡看，或跑 check --real") == "它們的字多大沒有查，要在 CAD 裡看", "拿掉指令，不會把整題都拿掉")  # fmt: skip
 say(
     "cad.py" not in at and "**" not in at and "#" not in at and "物件 、" not in at and "（）" not in at,
     "不叫畫圖的人打指令，也不給他看物件編號",

@@ -46,6 +46,8 @@ import shapely
 HERE = Path(__file__).resolve().parent
 ORDER = ["查到", "交辦", "決定", "改動", "核對", "意見"]
 FOUND = "程式查到的"  # 數字對不上、還沒改的，合成一題
+SAW = "agent 看到的"  # agent 自己看圖看到、記下來的（cad.py found），跟程式算出來的分開
+NOT_SUM = "這是 agent 看圖看到的，程式沒有算過"
 PLAIN = [["沒問題", 0], ["有問題", 1], ["看不出來", 0]]  # 先問只有人能決定的
 CHECKS = {
     "沒問題",
@@ -826,7 +828,8 @@ def conflicts(V, g, skip=(), text=()):
     L += [
         x["say"]
         for x in V["look"]
-        if re.search("寫了不同的數字|跟畫的對不上|一個字都沒提到|這個檔裡找不到的尺寸", x["say"])
+        if x["by"] != verify.EYE
+        and re.search("寫了不同的數字|跟畫的對不上|一個字都沒提到|這個檔裡找不到的尺寸", x["say"])
     ]
     if not L:
         return []
@@ -863,6 +866,29 @@ def conflicts(V, g, skip=(), text=()):
     ]
 
 
+def noticed(V, g):
+    """agent 自己看圖看到的，一條一題，帶他到那個地方。程式沒有算過，要說清楚。"""
+    out = []
+    for x in V["look"]:
+        if x["by"] == verify.EYE and not x.get("aside"):
+            ids = re.findall(r"#([0-9A-F]+(?:\.\d+)?)", x["say"])
+            at = [s for h in ids if (s := seat(g, h))]
+            P = [[si, around(g.views[si][1][i], g.sheets[si]), []] for i, si in at[:12]]
+            out.append(
+                {
+                    "type": "核對",
+                    "kind": SAW,
+                    "q": noid(x["say"].removeprefix(verify.SAW)),
+                    "facts": [NOT_SUM],
+                    "answers": [["要改", 1], ["不用改", 0], ["看不出來", 0]],  # 只按「要改」，會追問是改字還是改圖
+                    "bind": ids,
+                    "seen": x["say"],
+                    **({"place": P, "hi": [i for i, _ in at][:60]} if P else {"whole": True}),
+                }
+            )
+    return out
+
+
 def findings(V, g, text, R):
     """拖圖進來的人要問的是「我的圖哪裡錯」：查到的一處一題，號碼跟 AutoCAD 裡打 AIN 看到的一樣。
     真的錯還是不算錯，他點一下就記下來，程式準不準也才算得出來。沒有程式對過的數字另外有一題，不在這裡。"""
@@ -876,7 +902,8 @@ def findings(V, g, text, R):
             # 不是畫錯的收在最後的提醒；設計的事，放水那邊已經出好題目，收在「要設計的人決定的」
             if x.get("aside") or x.get("design"):
                 continue
-            t = plain(x["say"])
+            saw = x["by"] == verify.EYE
+            t = plain(x["say"]).removeprefix(verify.SAW)
             q, _, more = t.partition("：")
             if (
                 not more or not 5 < len(q) < 33 or re.search("[「（#]", q)
@@ -899,11 +926,11 @@ def findings(V, g, text, R):
             out.append(
                 {
                     "type": "查到",
-                    "kind": kind,
+                    "kind": SAW if saw else kind,
                     "n": x["n"],
                     "q": noid(q),
                     "ids": "、".join(ids),  # 他看不到。上次說不算錯的，要同一個東西才算
-                    "facts": [f for f in (how and f"怎麼算的：{how}", noid(more), why) if f],
+                    "facts": [f for f in (how and f"怎麼算的：{how}", noid(more), why, saw and NOT_SUM) if f],
                     "answers": [["真的錯", 1], ["不算錯", 0], ["看不出來", 0]],
                     **pic,
                     **({"place": P[:12], "hi": [i for i, _ in at.values()][:60]} if P else {}),
@@ -917,7 +944,9 @@ TECH = r"(?:cad\.py|\.toml|review\.json|\[pour|(?<![\w-])--[a-z])"
 
 def plain(t):
     """check 講給 agent 聽的，變成給拖圖的人看的：他不打指令、不改設定檔，圖層也要說是圖層。"""
-    t = re.sub(rf"（[^（）]*{TECH}[^（）]*）", "", t.replace("**", ""))
+    t = re.sub(
+        rf"（[^（）]*{TECH}[^（）]*）|，或[^，。；]*{TECH}[^，。；]*", "", t.replace("**", "")
+    )  # 只是多給一條路的，前半句留著
     t = re.sub(rf"^(?:要確認|注意)：|。?[^。；]*{TECH}[^。；]*", "", t)
     return re.sub(r"^(\S+) (跨過地界 \d+ 處：.*)。只有放流口可以", r"圖層 \1 的線\2。是放流口就沒關係", t)
 
@@ -1114,7 +1143,8 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
     asks = tuple(ITEMS[k][0] for k in ("dims_stale", "dims_coarse")) if V.get("dims") else ()
     asks += ("圖框上的工程名稱",) if V.get("jobs") else ()
     clash = [] if mine else conflicts(V, g, asks, text)
-    told = {t for it in clash for t in it.pop("found")}  # 做成題目了，不用再列
+    eye = [] if mine else noticed(V, g)
+    told = {t for it in clash for t in it.pop("found")} | {it.pop("seen") for it in eye}  # 做成題目了，不用再列
     if mine:
         told = {x["say"].replace("**", "") for k in ("fix", "look") for x in V[k]}
     checks += [
@@ -1293,7 +1323,7 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         except Stop as e:
             wrong.append(str(e))
     lead = two_projects(V) + misprinted(V, g, {"m": " m", "mm": " mm", "cm": " cm"}.get(unit, "")) + clash
-    ask += [fit(0, it) for it in (findings(V, g, text, R) if mine else lead)]
+    ask += [fit(0, it) for it in (findings(V, g, text, R) if mine else [*lead, *eye])]
     ask += [fit(n, it) for n, it in enumerate(pending(R, g, spec["items"], V["water"]), len(ask) + 1)]
     early = first.load(path)
     for name, it in first.found(early):  # 初審自己加的題目：位置或引用對不起來的不放，說是哪一題
@@ -1443,6 +1473,7 @@ def build(path, items=None, brief="", notes="", title="", need=None, since=None,
         for q in sorted(
             ask,
             key=lambda q: (
+                mine and q[0]["type"] != "查到",
                 mine and q[0].get("n") or 1e9,
                 q[0]["type"] != "交辦",  # 他交代的排最前面，他最想先看這個
                 q[0]["kind"] not in LEAD,  # 再來是圖上寫錯的：數字錯了，後面的都不用談
@@ -2069,10 +2100,13 @@ def counted(d):
     """拖圖進來的人只要知道查到幾處、幾處要改。"""
     K = Counter(q["kind"] for q in d["items"] if q["type"] == "查到")
     a, b = K["要改"], K["看一下"]
+    saw = f"。agent 看圖另外看到 {K[SAW]} 處，程式沒有算過" if K[SAW] else ""
     if not a + b:
-        return "沒有查到錯。它查的是字、線、數字對不對得起來，設計對不對還是要人看"
+        return (
+            "程式沒有查到錯" + saw if saw else "沒有查到錯"
+        ) + "。它查的是字、線、數字對不對得起來，設計對不對還是要人看"
     how = f"{a} 處要改，{b} 處要看一下" if a and b else "都要改" if a else "都只是要看一下，不一定是錯"
-    return f"查到 {a + b} 處：{how}"
+    return f"查到 {a + b} 處：{how}{saw}"
 
 
 def measured(m):
