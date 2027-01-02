@@ -2272,6 +2272,13 @@ class Reader:
                     f"有 {len(away)} 個東西在圖框外面，沒有算進任何一塊圖"
                     + (f"，裡面有字：{'、'.join(t)}" if t else "")
                 )
+        for i, n in s.m.get("unseen", ()):
+            out["odd"].append(
+                f"**看起來還有 {n} 張圖的圖框沒認到**：框外面有 {n} 份圖簽的字"
+                if not i
+                else f"**第 {i} 塊裡看起來有 {n} 張圖**：圖簽的字有 {n} 份，圖框沒有全部認到"
+            )
+            out["odd"][-1] += "。用 look 看過，把框寫進 case.toml 的 [frames]"
         if s._bub:
             out["axes"] = [
                 f"{'直' if b['dir'] == 'V' else '橫'}：{'、'.join(t for _, t in b['ticks'][:14])}" for b in s._bub[:6]

@@ -164,6 +164,30 @@ def feet_inches(doc):
     return next(((u, eg[u]) for u, k in C.items() if n > 1 and k >= 0.8 * n), (0, ""))
 
 
+def two_ways(doc):
+    """標註印的字有兩種寫法嗎：(印呎吋的有哪些, 印小數而且跟量到的一樣的有哪些)。範本的設定說用呎吋，不一定真的用；一個檔也可能混了兩種單位。"""
+    inch, plain = [], []
+    for e in doc.modelspace().query("DIMENSION"):
+        if e.dimtype not in (0, 1) or not isinstance(v := measure(e), float) or not v:
+            continue
+        t = printed(e).strip()
+        if re.fullmatch(r"""[\d\s./'-]*\d\s*['"]""", t):
+            inch.append(t)
+        elif re.fullmatch(r"\d+[.,]\d+", t) and abs(float(t.replace(",", ".")) - abs(v)) < 0.01:
+            plain.append(t)
+    return inch, plain
+
+
+def soft_inch(R):
+    """英制的圖換成公釐的：圓弧半徑多半是半英吋（12.7）的整數倍，又不是 5 公釐的整數倍。R 是每個圓弧的半徑。回傳最常見的三個。"""
+    R = np.round(np.array([r for r in R if r > 6], float), 3)
+    off = lambda d: np.abs(R / d - np.round(R / d)) * d < 0.002
+    if len(R) < 15 or off(12.7).mean() < 0.6 or off(5).mean() > 0.3:
+        return []
+    best = [v for v, _ in Counter(R[off(12.7)].tolist()).most_common(3)]
+    return best if len(best) > 2 else []
+
+
 def printed(e):
     """標註印出來的字。索引那邊給的是精簡過的，字放在 said。"""
     if (t := getattr(e, "said", None)) is not None:
@@ -243,10 +267,16 @@ def units(doc, B, E, shown=0):
     else:
         clue.append("檔案沒寫單位" if not head else f"檔案寫的單位代號是 {head}，不常見")
     foot, eg = feet_inches(doc)
+    inch, plain = two_ways(doc)
+    if len(inch) >= 3 and len(plain) >= 10:
+        clue.insert(
+            0,
+            f"**標註有兩種寫法，{len(inch)} 個印呎吋（像 {inch[0]}）、{len(plain)} 個印小數（像 {plain[0]}），可能混了兩種單位，量之前先問**",
+        )
     if foot:
         vote[foot] += 12
         clue.append(f"{eg}，一個單位就是一{UNIT[foot][0]}")
-    elif head in (1, 2) and doc.header.get("$LUNITS", 2) in (3, 4):
+    elif head in (1, 2) and doc.header.get("$LUNITS", 2) in (3, 4) and not (len(plain) >= 5 and not inch):
         vote[1] += 9
         clue.append("尺寸用呎吋標，CAD 的呎吋格式一個單位就是一英吋")
     elif head in (1, 2) and shown and nice(25.4 / shown) and not nice(1 / shown):
@@ -267,6 +297,9 @@ def units(doc, B, E, shown=0):
             f"字高多半是 {h:g}，是{UNIT[u][0]}的話，1:{1000 * scale[u] / S if S else 100:.4g} 印出來是 {mm:.1f} mm，"
             + ("合理" if (1.5 <= mm <= 8 if S else far[u] < 0.4) else "偏小或偏大，這一條不太能信")
         )
+    if R := soft_inch([a[1] for a in B.arc]):
+        vote[4] += 6
+        clue.append(f"圓弧半徑多半是 12.7 的整數倍（{'、'.join(f'{r:g}' for r in R)}），是英制的圖換成公釐")
     if page := plotted(head, E, H, [t[4] for t in B.txt]):
         vote[1 if head == 1 else 4] += 3 if head in (1, 4) else 6  # 真的公尺要 1:1000 才會剛好一張紙，圖上又沒寫
         clue.append(
@@ -415,6 +448,127 @@ def frames(E, lo, hi):
     return keep
 
 
+def mostly(r, s):
+    """兩個框疊在一起的，有沒有超過小的那一個的一半。"""
+    w, h = min(r[2], s[2]) - max(r[0], s[0]), min(r[3], s[3]) - max(r[1], s[1])
+    return w > 0 and h > 0 and w * h > 0.5 * min((q[2] - q[0]) * (q[3] - q[1]) for q in (r, s))
+
+
+def papers(E, texts, known, long):
+    """比較小的圖框。一個檔並排好幾張，大小可以差十倍，frames() 只看得到大的；known 是已經認到的，回傳另外找到的。
+    短的線裡多的是表格、房間和家具，所以四邊要各是一整條線、長寬像紙或跟認到的一樣、裡面有字而且比框小得多、外圈是空的或也是圖框。"""
+    x, y = np.sort(E[:, [0, 2]], 1), np.sort(E[:, [1, 3]], 1)
+    dx, dy, X, Y = x[:, 1] - x[:, 0], y[:, 1] - y[:, 0], x.mean(1), y.mean(1)
+    left = np.ones(len(E), bool)
+    for k in known:
+        left &= ~inside(X, Y, k[:2], k[2:])
+    V = np.unique(np.c_[x[:, 0], y][left & (dy > long) & (dx < 0.002 * dy)].round(6), axis=0)
+    V = V[np.argsort(V[:, 1] - V[:, 2])][:4000]  # 太多就看最長的
+    V = V[np.argsort(V[:, 0])]
+    h = np.c_[y[:, 0], x][left & (dx > 0.5 * long) & (dy < 0.002 * dx)]
+    h = h[np.argsort(h[:, 0])]
+    side = lambda w, h: np.maximum(w, h) / np.minimum(w, h)
+    like = [side(k[2] - k[0], k[3] - k[1]) for k in known]
+    R = set()
+    for i, (a, y0, y1) in enumerate(V):
+        L, U = y1 - y0, V[i + 1 :]
+        t = 0.01 * L
+        U = U[(abs(U[:, 1] - y0) < t) & (abs(U[:, 2] - y1) < t) & (U[:, 0] > a + 0.5 * L), 0]
+        q = side(U - a, L)
+        for b in U[np.logical_or.reduce([(q > 1.36) & (q < 1.47), *(abs(q / k - 1) < 0.01 for k in like)])]:
+            ends = (h[slice(*np.searchsorted(h[:, 0], (v - t, v + t)))] for v in (y0, y1))
+            if all(((e[:, 1] < a + t) & (e[:, 2] > b - t)).any() for e in ends):
+                R.add((a, y0, b, y1))
+    T = np.array([t[1:4] for t in texts if t[3]], float).reshape(-1, 3)
+    wide = lambda r, m: (np.array(r[:2]) - m, np.array(r[2:]) + m)
+
+    def small(r):  # 字比框小很多：A4 印 3 公釐的字是 1.6%。正好是 A 系列的紙，只寫圖名的大字也算
+        tall = T[inside(T[:, 0], T[:, 1], r[:2], r[2:]), 2]
+        true = abs(side(r[2] - r[0], r[3] - r[1]) - 2**0.5) < 0.004
+        return len(tall) and np.median(tall) <= (0.06 if true else 0.02) * min(r[2] - r[0], r[3] - r[1])
+
+    R = [r for r in sorted(R, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]), reverse=True)[:3000] if small(r)]
+    if not R:
+        return []
+
+    def within(P):  # 照 x 排好，一個框只看自己那一段，兩百萬條線也不用每次看完
+        o = np.argsort(P[:, 0])
+        xs, ys = P[o, 0], P[o, 1]
+
+        def look(a, b):
+            i, j = np.searchsorted(xs, (a[0], b[0]))
+            return o[i + np.flatnonzero((ys[i:j] >= a[1]) & (ys[i:j] <= b[1]))]
+
+        return look
+
+    mids, ends, other = within(np.c_[X, Y]), within(np.r_[E[:, :2], E[:, 2:]]), np.r_[E[:, 2:], E[:, :2]]
+    C = {}
+    for r in R:
+        short, t = min(r[2] - r[0], r[3] - r[1]), 0.01 * (r[3] - r[1])
+        n = len(mids(r[:2], r[2:]))
+        # 從框裡穿到框外的線：圖框沒有，建物外牆會被軸線穿過
+        if n >= 20 and (~inside(*other[ends(*wide(r, -t))].T, *wide(r, t))).sum() <= 4:
+            k = mids(*wide(r, 0.03 * short))
+            C[r] = n, k[~inside(X[k], Y[k], *wide(r, 0.004 * short))]
+    meets = lambda Q, a, b: (Q[:, 0] < b[0]) & (Q[:, 2] > a[0]) & (Q[:, 1] < b[1]) & (Q[:, 3] > a[1])
+    while True:
+        Q, bad = np.array([*known, *C], float).reshape(-1, 4), []
+        for r, (n, k) in C.items():
+            for q in Q[meets(Q, *wide(r, 0.03 * max(r[2] - r[0], r[3] - r[1])))]:
+                if tuple(q) != r:
+                    k = k[~inside(X[k], Y[k], q[:2], q[2:])]
+            if len(k) > 5 + 0.001 * n:
+                bad.append(r)
+        if not bad:
+            break
+        C = {r: v for r, v in C.items() if r not in bad}
+    got = np.arange(len(Q)) < len(known)
+    for i, r in enumerate(C, len(known)):  # 大的先，框裡的框（圖框線、圖簽）不算
+        got[i] = not any(mostly(r, q) for q in Q[got & meets(Q, r[:2], r[2:])])
+    return [tuple(q) for q in Q[len(known) :][got[len(known) :]].tolist()]
+
+
+STAMP = (  # 圖簽上的格子，一張圖一份。後面三格圖目錄的表頭也會寫，不能只靠它們
+    r"工程名稱|計[畫劃]名稱|案名|PROJECT(NAME|TITLE)?",
+    r"設計者?|DESIGN(ED)?(BY)?",
+    r"審[核查定]|[校複]核|核[定准]|(CHECK|APPROV)(ED)?(BY)?",
+    r"繪圖者?|製圖者?|DRAWN(BY)?",
+    r"圖名|圖面名稱|((DWG|SHEET|DRAWING)\.?)?TITLE",
+    r"[圖張]號|圖面編號|(DWG|SHEET|DRAWING)\.?NO\.?",
+    r"比例尺?|SCALE",
+)
+
+
+def unseen(texts, parts):
+    """圖框有沒有漏認。圖簽上的字一張圖只有一份：一塊裡有好幾份，或框外面還有，就是有圖框沒認到。
+    texts 是（x, y, 字）。認到兩個框以上，就拿兩框同一個位置都有的字來找，不管是哪一國的字。回傳 [[第幾塊，0 是框外面, 有幾份]]。"""
+    tidy = lambda t: re.sub(r"[\s:：()（）]", "", unicodedata.normalize("NFKC", t)).upper()
+    X = np.array([t[:2] for t in texts], float).reshape(-1, 2)
+    home, W = np.zeros(len(X), int), [tidy(t[2]) for t in texts]
+    at = defaultdict(list)  # 一框只寫一次的字，在哪一框的哪個位置
+    for i, (_, a, b, _, framed) in enumerate(parts, 1):
+        k = np.flatnonzero(inside(*X.T, a, b) & (home == 0))
+        home[k] = i
+        C = Counter(W[j] for j in k) if framed else {}
+        for j, (u, v) in zip(k, (X[k] - a) / np.maximum(np.subtract(b, a), 1e-9)):
+            if C.get(W[j]) == 1 and len(W[j]) > 2:
+                at[W[j]].append((u, v))
+    half = max(2, sum(f > 0 for *_, f in parts) / 2)  # 一半以上的框，同一個位置都有的字才是圖簽
+    close = lambda L: (np.abs(L[:, None] - L[None]).sum(2) < 0.03).sum(1).max()
+    same = {w for w, L in at.items() if len(L) >= half and close(np.array(L)) >= half}
+    out = []
+    for i in range(len(parts) + 1):
+        C = Counter(W[j] for j in np.flatnonzero(home == i))
+        field = [max((n for w, n in C.items() if re.fullmatch(f, w)), default=0) for f in STAMP]
+        n = min(sorted(field)[-3], max(field[:4]))
+        like = sorted((C[w] for w in same if C[w]), reverse=True)
+        if len(like) >= max(3, 0.5 * len(same)):
+            n = max(n, like[len(like) // 2])
+        if n > (i > 0):
+            out.append([i, n])
+    return out
+
+
 def datum(txt, parts, k):
     """建築圖的高程多半是相對的（1FL +30）。找「GL ±0 = EL. 24.05」這種字，再把各樓層換成絕對高程。回傳要寫進說明的一行。"""
     said, floor = {}, {}
@@ -473,14 +627,15 @@ LIKE_PAPER = ((1.36, 1.46), (1.27, 1.32), (1.47, 1.57))  # A 系列、美國的 
 
 def grow(out, B):
     """分完塊，圖名、標題欄、旁邊的說明常常掉在外面，那樣審圖的人就看不到了。離哪一塊近、不會碰到別塊的，就算那一塊的。
-    框像一張紙的不動：紙外面的本來就印不出來。B 是每個東西的外框。"""
+    框像一張紙的、人自己框的不動：紙外面的本來就印不出來。B 是每個東西的外框。"""
     X = np.array([[*a, *b] for _, a, b, *_ in out], float).reshape(-1, 4)
     if not len(X) or not len(B):
         return out
     size = np.maximum((X[:, 2:] - X[:, :2]).max(1), 1e-9)
     side = [sorted(np.maximum(x[2:] - x[:2], 1e-9)) for x in X]
+    flag = [f[4 if len(f) > 4 else 3] for f in out]
     fixed = np.array(
-        [f[4 if len(f) > 4 else 3] and any(a < s[1] / s[0] < b for a, b in LIKE_PAPER) for f, s in zip(out, side)], bool
+        [f == 2 or f and any(a < s[1] / s[0] < b for a, b in LIKE_PAPER) for f, s in zip(flag, side)], bool
     )
     reach = 0.5 if len(X) == 1 else 0.12
     mid = (B[:, :2] + B[:, 2:]) / 2
@@ -538,9 +693,10 @@ def inside(x, y, a, b):
     return (x >= a[0]) & (x <= b[0]) & (y >= a[1]) & (y <= b[1])
 
 
-def sheets(E, texts, boxes=None):
+def sheets(E, texts, boxes=None, told=()):
     """模型空間常常並排好幾張圖：先照圖框切，剩下的塗在格子上，連在一起的算一塊。boxes 是每個字的外框，沒有就照字高估。
-    回傳（[(線段數, 左下, 右上, 圖名, 是不是圖框)], 離很遠的線段數, 沒歸到哪一塊的）。"""
+    told 是看過圖的人或模型自己框的：照用，不改大也不拿掉，跟它疊在一起的圖框不算；其他的照常自己找。
+    回傳（[(線段數, 左下, 右上, 圖名, 是不是圖框：1 是，2 是 told 的)], 離很遠的線段數, 沒歸到哪一塊的）。"""
     P = (E[:, :2] + E[:, 2:]) / 2
     lo, hi = span(P, P)
     w = (hi - lo).max() or 1
@@ -550,13 +706,18 @@ def sheets(E, texts, boxes=None):
     out = []
     least = max(20, 0.002 * len(Q))
     left = np.ones(len(Q), bool)
-    F = frames(E, lo, hi)
+    F = [f for f in frames(E, lo, hi) if not any(mostly(f, r) for r in told)]
     tall = max((f[3] - f[1] for f in F), default=0)
     for x0, y0, x1, y1 in F:
-        k = (Q[:, 0] >= x0) & (Q[:, 0] <= x1) & (Q[:, 1] >= y0) & (Q[:, 1] <= y1)
+        k = inside(*Q.T, (x0, y0), (x1, y1))
         if k.sum() >= 20 and (y1 - y0 > 0.4 * tall or k.sum() >= least):
-            out.append((int(k.sum()), np.array([x0, y0]), np.array([x1, y1]), True))
+            out.append((int(k.sum()), np.array([x0, y0]), np.array([x1, y1]), 1))
             left &= ~k
+    small, known = [], [*map(tuple, told), *((*a, *b) for _, a, b, _ in out)]
+    for i, r in enumerate([*told, *papers(E[ok], texts, known, 0.02 * min(hi - lo))]):
+        k = inside(*Q.T, r[:2], r[2:])
+        small.append((int(k.sum()), np.array(r[:2]), np.array(r[2:]), 2 if i < len(told) else 1))
+        left &= ~k
     Q = Q[left]
     if len(Q) >= least:
         cell = max(min(hi - lo) / 150, w / 2500)
@@ -595,18 +756,20 @@ def sheets(E, texts, boxes=None):
             c = int(G[sl][lab[sl] == i].sum()) + more.get(i, 0)
             if c >= max(least, 0.01 * len(P)):
                 out.append((c, *(lo + np.array([getattr(s, k) for s in sl]) * cell for k in ("start", "stop")), False))
+    out += small
     P = P[ok].T.copy()
     into = lambda a, b: inside(*P, a, b)
     for f in [*out]:
         _, a, b, framed = f
         inner = [g for g in out if g is not f and (g[1] >= a).all() and (g[2] <= b).all()]
         if (
-            len(inner) >= 3
+            framed != 2
+            and len(inner) >= 3
             and max(b - a) > 2.5 * min(b - a)
             and np.any([into(*g[1:3]) for g in inner], 0).sum() > 0.9 * into(a, b).sum()
         ):
             out = [g for g in out if g is not f]  # 把一排圖整個包起來的長框，不是一張圖
-        elif not framed and len(inner) == 1 and inner[0][3]:  # 圖框外面還有東西
+        elif not framed and len(inner) == 1 and inner[0][3] == 1:  # 圖框外面還有東西
             w, h = inner[0][2] - inner[0][1]
             paper = 1.36 < max(w, h) / min(w, h) < 1.46  # 像紙的，外面是零星的東西；不像的是圖廓，圖名和說明在它外面
             out = [g for g in out if g is not (f if paper else inner[0])]
@@ -760,12 +923,12 @@ def main(src, out, pick=0):
     for e in m.query("INSERT"):
         names[e.dxf.layer][e.dxf.name] += not e.dxf.name.startswith("*")
     unit, head, clue, grid = units(doc, B, every)
-    from index import forced
+    from index import forced, own_frames
 
     if by := forced(src):
         unit, clue = by, [f"單位是指定的，程式自己看是{UNIT.get(unit, ('不知道',))[0]}"]
     uname, k = UNIT.get(unit, ("不知道", 1))
-    parts, far, lost = sheets(every, B.txt)
+    parts, far, lost = sheets(every, B.txt, told=own_frames(src))
     parts = parts or [(len(every), every.reshape(-1, 2).min(0), every.reshape(-1, 2).max(0), [], False)]
     num = pick or 1 + max(range(len(parts)), key=lambda i: parts[i][0])
     L = {l.dxf.name: l for l in doc.layers}

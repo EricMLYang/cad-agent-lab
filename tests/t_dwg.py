@@ -1,6 +1,6 @@
 """DWG 轉檔：轉過去再讀回來要全部一樣；而且比對的程式真的抓得到掉東西。沒裝 .NET 就跳過。"""
 
-import os, shutil, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile, time
 import tidy  # noqa: F401  暫存的東西跑完自己收
 from pathlib import Path
 
@@ -40,6 +40,23 @@ c, o = run(T / "a.dwg", T / "c.dxf")
 a = dwg.read(D)
 bad, _ = dwg.compare(a, dwg.read(T / "c.dxf"))
 want("DWG 轉回 DXF：兩套程式讀到的數量一樣，內容跟原檔一樣", c == 0 and "都一樣" in o and not bad, (o[-160:], bad[:3]))
+
+
+# 從 DGN 貼過來的線型會在一個字典塞十幾萬筆零件。以前轉檔要筆數平方的時間，一張 14 MB 的圖跑不完
+d = dwg.ezdxf.new("R2018")
+d.modelspace().add_line((0, 0), (100, 0))
+junk = d.rootdict.add_new_dict("ACAD_DGNLINESTYLECOMP")
+for i in range(60000):
+    junk.add_xrecord(f"樣式-{i}")
+d.saveas(T / "dgn.dxf")
+t0 = time.time()
+c, o = run(T / "dgn.dxf", T / "dgn.dwg")
+t0 = time.time() - t0
+want(
+    "DGN 線型的零件堆了六萬筆，也很快轉完，而且說沒有帶過去",
+    t0 < 20 and "DGN 線型的零件" in o and (T / "dgn.dwg").exists(),
+    (round(t0), o[-300:]),
+)
 
 
 # 他在 AutoCAD 開著的 DWG：Windows 會擋住「不准別人寫」的開法，讀得到、收得回來才能用

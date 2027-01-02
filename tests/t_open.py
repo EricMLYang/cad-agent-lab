@@ -55,6 +55,46 @@ say(number_check.Sheet(f).k == 1000 and handoff_check.sized(f).said == 6, "檢�
 c, o = cad("--unit", "丈", "map", f)
 say(c == 2 and "公釐" in o, "不認得的單位要說，不能默默照舊的算", o)
 
+# ---- 圖框沒認到 ----
+(T / "框").mkdir()
+f = T / "框/圖.dxf"
+d = ezdxf.new("R2018", setup=True)
+m = d.modelspace()
+for x in (0, 430):  # 兩張 A3 貼著排，圖框只畫四個角，程式看不出來
+    for a, b, p, q in ((0, 0, 30, 20), (420, 0, 390, 20), (420, 297, 390, 277), (0, 297, 30, 277)):
+        m.add_lwpolyline([(x + p, b), (x + a, b), (x + a, q)])
+    [m.add_line((x + 40 + 9 * i, 60), (x + 60 + 9 * i, 200)) for i in range(30)]
+    for i, w in enumerate(("圖名", "圖號", "設計", "審核")):
+        m.add_text(w, height=4).set_placement((x + 300, 15 + 8 * i))
+m.add_line((20, 150), (830, 150))
+m.add_text("說明", height=4).set_placement((60, 215))  # 在下面自己框的那一張旁邊，程式會想收進來
+[m.add_line((60, 210 + i), (200, 210 + i)) for i in range(12)]
+d.saveas(f)
+c, o = cad("map", f)
+say("看起來有 2 張圖" in o and "[frames]" in o, "圖框認不全要講，也講怎麼補", o[-400:])
+(T / "框/case.toml").write_text('[frames]\n"*.dxf" = [[0, 0, 420, 297], [430, 0, 850, 297]]\n', encoding="utf-8")
+c, o = cad("map", f)
+say(
+    "有 2 張圖" in o and "看起來有 2 張圖" not in o and o.count("像 A3 1:1") == 2,
+    "框寫在 case.toml，就照寫的切",
+    o[-600:],
+)
+(T / "框/case.toml").write_text('[frames]\n"*.dxf" = [[0, 0, 420, 205], [430, 0, 850, 297]]\n', encoding="utf-8")
+
+
+def boxes():  # map 說模型空間切成哪幾塊
+    M = json.JSONDecoder().raw_decode(cad("map", f, "--json")[1])[0]
+    return [[round(v) for v in x["box"]] for x in M["sheets"] if x["name"].startswith("第")]
+
+
+say(boxes() == [[0, 0, 420, 205], [430, 0, 850, 297]], "長寬不像紙的，也照寫的切，不會自己改大", boxes())
+d.layout("Layout1").add_viewport((200, 150), (400, 250), (425, 150), 500)
+d.saveas(f)
+say(len(boxes()) == 2, "圖紙上有視埠照到模型的圖，寫的框照樣算", boxes())
+(T / "框/case.toml").write_text('[frames]\n"*.dxf" = [[420, 0, 0, 297]]\n', encoding="utf-8")
+c, o = cad("map", f)
+say(c == 2 and "左要比右小" in o, "框寫反了要說", o[-300:])
+
 # ---- 程式讀不到數字，或讀錯 ----
 f = case("指定", '[pour.set]\n"孔口直徑" = 0.10\n')
 c, o = cad("pour", f)

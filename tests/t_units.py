@@ -129,6 +129,31 @@ for k, fac, u in (("呎吋標註", 1, "英吋"), ("一單位一呎", 12, "英呎
     got[k], want[k] = read(d, k), u
 say("標註印 20'，量到 240，一個單位就是一英吋" in got["呎吋標註"][1], "呎吋標註說得出憑哪一個標註", got["呎吋標註"])
 
+d, m = new(1)  # 英制範本開的公尺立面：設定說用呎吋，印出來全是 2.75、6.45
+d.header["$LUNITS"] = 4
+[
+    text(m, t, 3 * i, 20, 0.3)
+    for i, t in enumerate(("FRONT ELEVATION", "GROUND FLOOR", "FIRST FLOOR", "ROOF", "PARAPET"))
+]
+for i, w in enumerate((2.75, 6.45, 3.8, 0.95, 2.4, 8.15, 3.3)):
+    m.add_linear_dim(base=(0, -3 * i - 1), p1=(0, -3 * i), p2=(w, -3 * i), text=f"{w:.2f}").render()
+got["範本說呎吋"], want["範本說呎吋"] = read(d, "立面"), "公尺"
+
+d, m = new(0)  # 英制的圖換成公釐：門、柱、圓角的半徑都是半英吋的倍數
+[text(m, t, 2000 * i, 0, 101.6) for i, t in enumerate(("2LF", "3LF", "CORRIDOR", "STAIR", "MECH ROOM"))]
+for i, a in enumerate((12.7, 50.8, 304.8, 355.6, 914.4) * 4):
+    m.add_arc((3000 * i, 5000), a, 0, 70)
+got["英制換公釐"], want["英制換公釐"] = read(d, "換算"), "公釐"
+
+d, m = new(1)  # 一個檔混了兩種單位：剖面是公尺，旁邊的平面是英吋
+d.header["$LUNITS"] = 4
+for i in range(12):
+    m.add_linear_dim(base=(0, -3 * i - 1), p1=(0, -3 * i), p2=(2.45 + i, -3 * i), text=f"{2.45 + i:.2f}").render()
+for i, (w, t) in enumerate(((240, "20'-0\""), (126, "10'-6\""), (9, '9"'), (60, "5'-0\""))):
+    m.add_linear_dim(base=(900, 40 * i - 9), p1=(900, 40 * i), p2=(900 + w, 40 * i), text=t).render()
+mix = read(d, "混用")
+say("標註有兩種寫法" in mix[1] and "4 個印呎吋" in mix[1], "一個檔混了兩種單位，要先講", mix)
+
 bad = {k: got[k] for k in want if got[k][0] != (want[k] or "不知道")}
 say(not bad, f"{len(want)} 張不同毛病的圖，單位都認對；沒有線索的說不知道", bad)
 say(

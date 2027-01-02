@@ -72,6 +72,7 @@ KEYS = {
     "limit",
     "form",
     "units",
+    "frames",
     "hand",
 }
 

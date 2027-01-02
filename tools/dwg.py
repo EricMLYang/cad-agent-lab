@@ -16,6 +16,7 @@ from records import Bad, gone, sniff, wording
 SRC = Path(__file__).resolve().parent / "dwg_src"
 EXE = SRC / "bin" / "dwg.dll"
 MARK = SRC / "bin" / "原始碼.txt"  # 照哪一份原始碼編的
+LONG = 600  # 一張圖最多轉幾秒。100 MB 的要半分鐘
 SKIP = {
     "SEQEND",
     "VERTEX",
@@ -155,13 +156,20 @@ def convert(a, b, fix=None):
     dotnet, v = outfit.runtime()
     if not dotnet:
         raise Bad(f"沒有 .NET，DWG 和 DXF 轉不了。{outfit.how('.NET')}，或請人用 AutoCAD 另存成 DXF")
-    q = subprocess.run(
-        [dotnet, str(EXE), str(a), str(b), *([str(fix)] if fix else [])],
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"},
-    )
+    try:
+        q = subprocess.run(
+            [dotnet, str(EXE), str(a), str(b), *([str(fix)] if fix else [])],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1"},
+            timeout=LONG,
+        )
+    except subprocess.TimeoutExpired:  # run() 已經把它關掉了
+        gone(b)
+        raise Bad(
+            f"{Path(a).name} 轉了 {LONG // 60} 分鐘還沒好，先停掉。多半是檔案裡堆了很多沒用到的東西，請對方在 AutoCAD 打 PURGE 清過再存，或另存成 2018 的 DXF"
+        ) from None
     if q.returncode or not Path(b).exists() or not Path(b).stat().st_size:
         gone(b)
         why = (q.stderr or q.stdout).split("\n   at ")[0].replace("Unhandled exception.", "").strip()
@@ -498,7 +506,8 @@ def to_dwg(src, out):
         changed = list(header(doc))
         Path(t, "fix").write_text("\n".join(fixes(doc)), encoding="utf-8")
         doc.saveas(f"{t}/a.dxf")
-        convert(f"{t}/a.dxf", out, Path(t, "fix"))
+        log = convert(f"{t}/a.dxf", out, Path(t, "fix"))
+        changed += [f"{k} 筆 {m}" for k, m in log if m.startswith("DGN")]  # 拿掉的要說
         back, who = Path(t, "back.dxf"), "LibreDWG"
         if not libre(out, back):
             convert(out, back)

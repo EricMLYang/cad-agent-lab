@@ -279,6 +279,61 @@ t0 = time.time()
 q, far, lost = base_map.sheets(E, [])
 t0 = time.time() - t0
 t("四十張很滿的圖擠在一個檔，也切得很快", len(q) == 40 and not lost and t0 < 6, (len(q), far, lost, round(t0, 1)))
+# 一個檔並排好幾張圖。大小可以差十倍，以前比整體矮很多的那幾張會不見，而且不會說
+rect = lambda a, b, c, d: [(a, b, c, b), (c, b, c, d), (c, d, a, d), (a, d, a, b)]
+
+
+def sheet(x, y, k, no, half=False):
+    """一張 A3：紙邊、圖框線、圖簽、裡面三十條斜線。k 是放大幾倍；half 的紙邊和圖框線只畫一半，認不出是框。"""
+    L = rect(0, 0, 420, 297) + rect(10, 10, 410, 287)
+    L = [(a, b, (a + c) / 2, (b + d) / 2) for a, b, c, d in L] if half else L
+    L += [(300, 40, 410, 40), (300, 10, 300, 40)] + [(20 + 8 * i, 60, 40 + 8 * i, 200) for i in range(30)]
+    T = [
+        (305, 30, 3, "Judul"),
+        (305, 20, 3, "Tanggal"),
+        (305, 12, 3, "Lembar"),
+        (360, 12, 5, no),
+        (60, 230, 3, "a wall"),
+    ]
+    return np.array(L, float) * k + (x, y, x, y), [("0", u * k + x, v * k + y, h * k, t, "") for u, v, h, t in T]
+
+
+def pile(*S):
+    return np.concatenate([e for e, _ in S]), [q for _, t in S for q in t]
+
+
+full = lambda P: sum(f for *_, f in base_map.sheets(*P)[0])
+left = lambda P: base_map.unseen([(q[1], q[2], q[4]) for q in P[1]], base_map.sheets(*P)[0])
+P = pile(*[sheet(450 * (i % 8), 330 * (i // 8), 1, f"S-{i}") for i in range(64)])
+t("8 列 8 行 64 張，張張認得到", (full(P), left(P)) == (64, []), (full(P), left(P)))
+at, row = 0, []
+for i, k in enumerate((20, 10, 7.5, 4, 4, 2.5, 1, 2.5)):
+    row.append(sheet(at, 0, k, f"S-{i}"))
+    at += 450 * k
+t(
+    "大小差二十倍的八張排一排，都認得到",
+    (full(pile(*row)), left(pile(*row))) == (8, []),
+    (full(pile(*row)), left(pile(*row))),
+)
+P = pile(*row, sheet(0, 7000, 4, "S-9", half=True), sheet(1720, 7000, 4, "S-10", half=True))
+t("圖框畫得不完整，認不出來，要說還有兩張", full(P) == 8 and sum(n for _, n in left(P)) == 2, (full(P), left(P)))
+E, W = sheet(0, 0, 100, "A-1")  # 一張平面圖，框裡有表格、床和一格一格的窗，長寬也像紙
+extra = rect(5000, 8000, 9240, 11000) + [(5000, 8000 + 300 * i, 9240, 8000 + 300 * i) for i in range(1, 10)]
+extra += [(5000 + 424 * i, 8000, 5000 + 424 * i, 11000) for i in range(1, 10)] + rect(12000, 8000, 14100, 9500)
+extra += [(12100 + 60 * i, 8100, 12100 + 60 * i, 9400) for i in range(25)]
+rows = [("0", 5050, 8050 + 300 * i, 200, "W1", "") for i in range(10)]
+t("框裡的表格和家具不算圖框", full((np.r_[E, np.array(extra, float)], W + rows)) == 1)
+out = (np.r_[np.array(extra, float), [(0, 0, 60000, 0), (0, 0, 0, 40000)]], rows)
+t("沒有圖框的圖，表格和家具也不會變成圖框", full(out) == 0, full(out))
+own = [(0, 7000, 1680, 8188), (1720, 7000, 3400, 8188)]
+for what, own, n_auto in (
+    ("漏掉的那兩張自己框，其他八張照樣自己找", own, 8),
+    ("切錯的那一張自己框，就換成寫的那一個", [*own, (0, 0, 8400, 4000)], 7),
+):
+    got = base_map.sheets(*P, told=own)[0]
+    mine = sorted((*a, *b) for _, a, b, _, f in got if f == 2)
+    more = base_map.unseen([(q[1], q[2], q[4]) for q in P[1]], got)
+    t(what, mine == sorted(own) and sum(f == 1 for *_, f in got) == n_auto and not more, (mine, len(got), more))
 d = ezdxf.new()
 d.blocks.new("B").add_text("國國國國", height=1).set_placement((0, 0))
 d.modelspace().add_blockref("B", (10, 10), dxfattribs={"rotation": 90, "xscale": 2, "yscale": 2})

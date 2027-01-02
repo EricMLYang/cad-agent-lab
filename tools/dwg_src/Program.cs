@@ -9,6 +9,16 @@ bool Dwg(string p) => p.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase);
 CadDocument d;
 if (Dwg(args[0])) { using var r = new DwgReader(args[0]); r.OnNotification += Note; r.Configuration.KeepUnknownEntities = r.Configuration.KeepUnknownNonGraphicalObjects = true; d = r.Read(); }
 else { using var r = new DxfReader(args[0]); r.OnNotification += Note; r.Configuration.KeepUnknownEntities = r.Configuration.KeepUnknownNonGraphicalObjects = true; d = r.Read(); }
+// 從 MicroStation（DGN）貼過來的線型，零件全堆在這個字典，常常十幾萬筆，AutoCAD 打 PURGE 也清不掉。ACadSharp 3.8.67 寫不出這些零件（只留下指到空的編號），
+// 寫字典又要筆數平方的時間：一張 14 MB、19 萬筆的圖，14 分鐘還沒寫完。線型本身在另外的表裡，不會動到
+const string Dgn = "ACAD_DGNLINESTYLECOMP";
+if (d.RootDictionary.TryGetEntry(Dgn, out CadDictionary junk)) { var n = junk.Count(); d.RootDictionary.Remove(Dgn, out _); Console.WriteLine($"{n}\tDGN 線型的零件沒有帶過來，那幾種線型在 AutoCAD 可能變成實線"); }
+// 會自動更新的字（FIELD）掛在 Civil 3D 的標籤上時，ACadSharp 3.8.67 讀不到標籤，FIELD 就沒有主人，寫 DXF 會整個停掉。主人先算在清單上
+if (d.RootDictionary.TryGetEntry("ACAD_FIELDLIST", out FieldList all)) {
+    var own = typeof(CadObject).GetProperty("Owner")!.GetSetMethod(true)!;
+    all.Fields.RemoveAll(f => f is null);
+    foreach (var f in all.Fields) if (f.Owner is null) own.Invoke(f, [all]);
+}
 foreach (var b in d.BlockRecords)
     foreach (var e in b.Entities.ToList()) {
         if (e is Seqend) b.Entities.Remove(e);   // 讀 DXF 時多出來的結束記號，留著就寫不出 DWG

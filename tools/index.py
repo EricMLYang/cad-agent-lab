@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from han import trad
 from records import CODE, gone, hit, said
 
-VERSION = 48
+VERSION = 50
 CAP = 100e6
 
 
@@ -732,7 +732,13 @@ class Index:
 
 
 note = lambda p: CACHE / f"{hashlib.sha1(str(p).encode()).hexdigest()[:16]}.json"  # 每張圖記一張小條：索引是哪一份
-stamped = lambda p: [p.stat().st_mtime_ns, p.stat().st_size, VERSION, *([u] if (u := forced(p)) else [])]
+stamped = lambda p: [
+    p.stat().st_mtime_ns,
+    p.stat().st_size,
+    VERSION,
+    *([u] if (u := forced(p)) else []),
+    *own_frames(p),
+]
 
 
 def noted(p):
@@ -756,7 +762,13 @@ def remember(p, stamp, db, refs):
 
 def named(p, sha, refs):
     """索引的檔名：圖、參照、程式版本和指定的單位都一樣，才是同一份。"""
-    key = sha + str(sorted(refs.items())) + str(VERSION) + (f"單位{u}" if (u := forced(p)) else "")
+    key = (
+        sha
+        + str(sorted(refs.items()))
+        + str(VERSION)
+        + (f"單位{u}" if (u := forced(p)) else "")
+        + (f"框{F}" if (F := own_frames(p)) else "")
+    )
     return CACHE / f"{hashlib.sha1(key.encode()).hexdigest()[:20]}.db"
 
 
@@ -888,6 +900,22 @@ def forced(p):
     if name and name not in NAMED:
         raise domain.Bad(f"不認得單位「{name}」，要寫公釐、公分、公尺、英吋或英呎")
     return NAMED.get(name, 0)
+
+
+def own_frames(p):
+    """圖框沒認到或認錯的時候，看過圖的人或模型自己框：case.toml 寫 [frames]，"底圖.dwg" = [[左, 下, 右, 上], …]，數字是圖上的坐標，檔名可以用 *。"""
+    import domain
+
+    p = Path(p).resolve()
+    F = domain.read(f).get("frames", {}) if (f := domain.case(p)) else {}
+    L = next((v for k, v in F.items() if fnmatch.fnmatch(p.name, k)), [])
+    try:
+        L = [[float(v) for v in b] for b in L]
+        if any(len(b) != 4 or b[0] >= b[2] or b[1] >= b[3] for b in L):
+            raise ValueError
+    except (TypeError, ValueError):
+        raise domain.Bad(f"{f} 的 [frames] 要寫成 [[左, 下, 右, 上], …]，左要比右小、下要比上小") from None
+    return L
 
 
 def build(p, log=None):
@@ -1229,6 +1257,7 @@ def scan(I, rows, S, head):
     if len(X) and seen and dims == {"Model"} and not tilt and not any(map(hits, seen)):
         out["idle"], seen = [s["name"] for s in sheets if s["views"]], []
         sheets = [s for s in sheets if not s["views"]]
+    own = own_frames(I.path)
     if len(E) >= 5:
 
         class Doc:  # 判斷單位只需要檔頭和標註的長度
@@ -1255,7 +1284,7 @@ def scan(I, rows, S, head):
             for r in M
             if r["kind"] in ("TEXT", "MTEXT", "ATTRIB") and r.get("text")
         ]
-        parts, far, lost = bm.sheets(E, B.txt, box) if len(E) >= 20 else ([], 0, 0)
+        parts, far, lost = bm.sheets(E, B.txt, box, own) if len(E) >= 20 or own else ([], 0, 0)
         said = Doc.header.get("$INSUNITS", 0)
         page = bm.plotted(said, E, [t[3] for t in B.txt if t[3] > 0], [t[4] for t in B.txt])
         page = page if u == (1 if said == 1 else 4) and not C else ""
@@ -1299,8 +1328,8 @@ def scan(I, rows, S, head):
 
     fits = [fit(p) for p in parts]
     if odd := [
-        i for i, (p, g) in enumerate(zip(parts, fits)) if p[4] and not g["paper"]
-    ]:  # 長寬像紙的框，對不上任何一種紙：那是房子的外牆，旁邊的說明也是它的
+        i for i, (p, g) in enumerate(zip(parts, fits)) if p[4] == 1 and not g["paper"]
+    ]:  # 長寬像紙的框，對不上任何一種紙：那是房子的外牆，旁邊的說明也是它的。人自己框的照用
         near = np.array(
             [[r["x0"], r["y0"], r["x1"], r["y1"]] for r in M if r.get("x0") is not None and r.get("parent") is None],
             float,
@@ -1316,7 +1345,7 @@ def scan(I, rows, S, head):
             for q in seen
             if q[0] < x1 and q[2] > x0 and q[1] < y1 and q[3] > y0
         ]
-        if seen and (not g["paper"] or sum(part) > 0.2 * (x1 - x0) * (y1 - y0)):
+        if seen and framed != 2 and (not g["paper"] or sum(part) > 0.2 * (x1 - x0) * (y1 - y0)):
             continue  # 圖紙的視埠有照到模型的檔，只補視埠沒照到的圖框
         sheets.append(
             {
@@ -1328,6 +1357,8 @@ def scan(I, rows, S, head):
                 **g,
             }
         )
+    if not seen:
+        out["unseen"] = bm.unseen([(r["x"], r["y"], r["text"]) for r in W], parts)
     out["sheets"] = sheets
     if u == 4 and not page and (F := [s for s in sheets if s["space"] == "Model"]) and all(s["scale"] == 1 for s in F):
         out["page"] = F[0]["paper"]  # 好幾張並排，每一張都是照紙的大小畫的
