@@ -54,8 +54,21 @@ c, o = run(T / "dgn.dxf", T / "dgn.dwg")
 t0 = time.time() - t0
 want(
     "DGN 線型的零件堆了六萬筆，也很快轉完，而且說沒有帶過去",
-    t0 < 20 and "DGN 線型的零件" in o and (T / "dgn.dwg").exists(),
+    t0 < 20 and "60000 筆 DGN 線型的零件" in o and (T / "dgn.dwg").exists(),
     (round(t0), o[-300:]),
+)
+# 上面那條看機器快慢，這一條不看：零件要先拿掉才交給轉檔程式，它讀 DXF 的字典要筆數平方的時間
+many = dwg.read(T / "dgn.dxf")
+rec = [sum(e.dxftype() == "XRECORD" for e in many.objects)]
+cut = dwg.undgn(many)
+rec.append(sum(e.dxftype() == "XRECORD" for e in many.objects))
+many.saveas(T / "undgn.dxf")
+want(
+    "DGN 線型的零件，交給轉檔程式以前就拿掉了",
+    cut == 60000 == rec[0] - rec[1]
+    and dwg.DGN not in (T / "undgn.dxf").read_text(encoding="utf-8")
+    and dwg.undgn(many) == 0,
+    (cut, rec),
 )
 
 

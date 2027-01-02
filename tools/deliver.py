@@ -99,10 +99,11 @@ def pack(case, v=None, draft=False):
             files.append((name, "跟核可的那一版一個位元組都不差" if not draft else f"就是 v{n}"))
             w = Path(name).with_suffix(".dwg").name
             try:
-                _, bad, count, who = dwg.to_dwg(d, out / w)
+                changed, bad, count, who = dwg.to_dwg(d, out / w)
                 if bad:
                     raise ValueError(f"轉完讀回來有 {len(bad)} 處不同：{bad[0]}")
                 files.append((w, f"由 DXF 轉，用 {who} 讀回來 {count:,} 個物件都一樣"))
+                notes += [f"{w}：{q}" for q in changed if dwg.LOST in q]
             except (Exception, SystemExit) as e:
                 (out / w).unlink(missing_ok=True)
                 notes.append(f"沒有附 {w}：{str(e)[:160]}")

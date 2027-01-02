@@ -7,7 +7,7 @@ from pathlib import Path
 R = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(R / "tools"))
 import ezdxf
-import deliver, vault as V
+import deliver, dwg, vault as V
 from kit import Drawing
 from xrefs import attach
 
@@ -59,6 +59,20 @@ say("沒有人核可過就不給交", "沒有人核可過" in t and not (W / "�
 r = deliver.pack(W, draft=True)
 s = (Path(r["folder"]) / "清單.txt").read_text(encoding="utf-8")
 say("草稿可以交，資料夾和清單都寫草稿", "草稿" in r["folder"] and "還沒有人核可" in s, s)
+
+# 轉 DWG 會拿掉 DGN 線型的零件，收件的人要知道
+G = T / "DGN"
+G.mkdir()
+D = Drawing("測試工程", date="2026-12-29")
+D.view(D.sheet("D-01", "測試圖", "1:400"), (20, 60, 260, 230), (45, 30), 400)
+D.pl([(10, 10), (80, 40)], "C-DRAN")
+junk = D.doc.rootdict.add_new_dict(dwg.DGN)
+for i in range(3):
+    junk.add_xrecord(f"樣式-{i}")
+D.save(G / "圖.dxf")
+V.Vault(G, make=True).save("第一版", check=False)
+s = (Path(deliver.pack(G, draft=True)["folder"]) / "清單.txt").read_text(encoding="utf-8")
+say("轉 DWG 拿掉的東西，清單會說", "圖.dwg：3 筆 DGN 線型的零件沒有帶過來" in s or "沒有附 圖.dwg" in s, s)
 
 C.approve("v1", "王技師", "第 1 版可以送", "電話 12/29")
 with V.edit(f, "工程名稱改了", check=False) as doc:

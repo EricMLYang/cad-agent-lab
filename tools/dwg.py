@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 import ezdxf
 from ezdxf import recover
-from ezdxf.entities import Dimension
+from ezdxf.entities import Dictionary, Dimension, DXFEntity
 import domain, outfit
 from records import Bad, gone, sniff, wording
 
@@ -499,15 +499,37 @@ def libre(src, out):
     return True
 
 
+LOST = "沒有帶過來"  # to_dwg 說的「改了什麼」裡有這幾個字，就是東西少了，交件時要告訴收件的人
+DGN = "ACAD_DGNLINESTYLECOMP"  # 從 MicroStation（DGN）貼過來的線型，零件全堆在這個字典
+
+
+def undgn(doc):
+    """拿掉 DGN 線型的零件，回傳幾筆。ACadSharp 3.8.67 寫不出它們，讀 DXF 的字典又要筆數平方的時間：12 萬筆要 20 秒。DWG 那個方向在 Program.cs 拿掉。"""
+    junk = doc.rootdict.get(DGN)
+    if not isinstance(junk, Dictionary):
+        return 0
+    n = len(junk)
+    for e in [e for _, e in junk.items() if isinstance(e, DXFEntity)]:
+        e.destroy()
+    doc.rootdict.discard(DGN)
+    junk.destroy()
+    doc.objects.purge()
+    doc.entitydb.purge()
+    return n
+
+
 def to_dwg(src, out):
     """DXF 轉成 DWG，再用另一套程式讀回來比。回傳（改了什麼, 哪裡不同, 比了幾個物件, 用誰讀的）。"""
     with tempfile.TemporaryDirectory() as t:
         doc = read(src)
-        changed = list(header(doc))
+        n = undgn(doc)
+        changed = [
+            *header(doc),
+            *([f"{n} 筆 DGN 線型的零件{LOST}，那幾種線型在 AutoCAD 可能變成實線"] if n else []),
+        ]  # 拿掉的要說
         Path(t, "fix").write_text("\n".join(fixes(doc)), encoding="utf-8")
         doc.saveas(f"{t}/a.dxf")
-        log = convert(f"{t}/a.dxf", out, Path(t, "fix"))
-        changed += [f"{k} 筆 {m}" for k, m in log if m.startswith("DGN")]  # 拿掉的要說
+        convert(f"{t}/a.dxf", out, Path(t, "fix"))
         back, who = Path(t, "back.dxf"), "LibreDWG"
         if not libre(out, back):
             convert(out, back)

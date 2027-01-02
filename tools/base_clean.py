@@ -152,10 +152,11 @@ def cli(argv=None):
         import dwg
 
         w = Path(a.out).with_suffix(".dwg")
-        _, no, n, _ = dwg.to_dwg(a.out, w)
+        changed, no, n, _ = dwg.to_dwg(a.out, w)
         print(
             f"{w}　{w.stat().st_size / 1e6:.1f} MB，掛外部參照用這個。"
             + (f"讀回來比 {n:,} 個物件，全部一樣" if not no else "**跟 DXF 不同** " + "；".join(no[:4]))
+            + "".join(f"。{q}" for q in changed if dwg.LOST in q)
         )
         bad += no
     else:
